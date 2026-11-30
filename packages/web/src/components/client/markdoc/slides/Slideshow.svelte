@@ -501,8 +501,8 @@
     .slideshow-wrapper:is(:fullscreen, .is-css-fullscreen) {
       .slideshow-content {
         padding: clamp(1rem, 3dvh, 2.5rem) clamp(1rem, 3vw, 3rem);
-        font-size: clamp(1.25rem, 2.2vw, 2rem);
-        line-height: 1.5;
+        font-size: clamp(1.4rem, 2.5vw, 2.35rem);
+        line-height: 1.6;
       }
 
       :global(.markdoc-slide) {
@@ -526,7 +526,7 @@
       }
 
       :global(.slide-content :is(p, li)) {
-        font-size: clamp(1.25rem, 2.2vw, 2rem);
+        font-size: clamp(1.4rem, 2.5vw, 2.35rem);
       }
 
       :global(.slide-content :is(h1, h2, h3)) {
@@ -535,11 +535,16 @@
       }
 
       :global(.slide-content :is(p, ul, ol)) {
-        margin-bottom: clamp(0.4rem, 1dvh, 1rem);
+        margin-bottom: clamp(1.25rem, 2.8dvh, 2.25rem);
       }
 
       :global(.slide-content li) {
-        margin-bottom: clamp(0.25rem, 0.8dvh, 0.6rem);
+        margin-bottom: clamp(0.75rem, 1.8dvh, 1.4rem);
+      }
+
+      /* Evita que el último párrafo añada espacio vacío abajo y dispare scroll innecesario */
+      :global(.slide-content :is(p, ul, ol, li):last-child) {
+        margin-bottom: 0;
       }
 
       :global(.markdoc-columns) {
@@ -582,7 +587,7 @@
       }
 
       :global(.flashcard-content) {
-        font-size: clamp(1.25rem, 2.2vw, 2rem);
+        font-size: clamp(1.35rem, 2.3vw, 2.15rem);
       }
 
       :global(.question-title) {
@@ -632,15 +637,19 @@
 
     :global(html.easy-to-read) .slideshow-wrapper:is(:fullscreen, .is-css-fullscreen) {
       .slideshow-content {
-        padding-block: clamp(0.5rem, 1.5dvh, 1.25rem);
+        padding-block: clamp(0.75rem, 2dvh, 1.5rem);
       }
 
       :global(.slide-content :is(p, ul, ol)) {
-        margin-bottom: 0.25rem;
+        margin-bottom: clamp(1.5rem, 3.5dvh, 2.75rem);
       }
 
       :global(.slide-content li) {
-        margin-bottom: 0.25rem;
+        margin-bottom: clamp(0.9rem, 2.2dvh, 1.75rem);
+      }
+
+      :global(.slide-content :is(p, ul, ol, li):last-child) {
+        margin-bottom: 0;
       }
     }
   }
