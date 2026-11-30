@@ -516,7 +516,7 @@
       }
 
       :global(.markdoc-slide:not([data-img-count="0"]):not([data-img-count="1"]):not([data-img-count="2"])) {
-        --slide-image-height: 15dvh;
+        --slide-image-height: 21dvh;
         --slide-image-width: 35dvh;
       }
 
@@ -557,7 +557,7 @@
       }
 
       :global(.markdoc-slide:not([data-img-count="0"]):not([data-img-count="1"]):not([data-img-count="2"]) .markdoc-column) {
-        --column-image-height: 15dvh;
+        --column-image-height: 21dvh;
       }
 
       :global(.markdoc-slide[data-img-count] .slide-content img:not(.cropped-image, .question-image, .answer-image)) {
