@@ -20,11 +20,4 @@
   .markdoc-column :global(.crop-wrapper) {
     margin-block: 0.5rem;
   }
-
-  /* Si un <p> dentro de la columna solo envuelve una imagen, quitamos sus márgenes de párrafo */
-  .markdoc-column :global(p:has(> img:only-child)) {
-    margin: 0;
-    display: flex;
-    justify-content: center;
-  }
 </style>
