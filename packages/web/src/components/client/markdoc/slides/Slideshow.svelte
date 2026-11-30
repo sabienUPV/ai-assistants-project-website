@@ -177,19 +177,71 @@
   // down until the active slide fits without vertical scrolling.
   const MIN_PRESENTATION_SCALE = 0.72;
   const PRESENTATION_SCALE_STEP = 0.04;
+  const spacedColumns = new Set<HTMLElement>();
 
-  function fitPresentationScale() {
+  function clearSlideSpacing() {
+    for (const column of spacedColumns) {
+      column.style.removeProperty('--slide-extra-spacing');
+      column.classList.remove('slide-spaced-list');
+    }
+    spacedColumns.clear();
+  }
+
+  function spaceTextAlongsideImages() {
+    const slide = container.querySelector('.slide-visible');
+    if (!slide) return;
+
+    for (const columns of slide.querySelectorAll<HTMLElement>('.markdoc-columns')) {
+      const children = Array.from(columns.children);
+      if (children.length !== 2) continue;
+      const [first, second] = children;
+      if (!(first instanceof HTMLElement) || !(second instanceof HTMLElement)
+        || !first.classList.contains('markdoc-column') || !second.classList.contains('markdoc-column')) continue;
+      const imageColumn = first.querySelector('img') && !second.querySelector('img') ? first
+        : second.querySelector('img') && !first.querySelector('img') ? second : null;
+      if (!imageColumn) continue;
+      const textColumn = imageColumn === first ? second : first;
+      const imageRect = imageColumn.getBoundingClientRect();
+      const textRect = textColumn.getBoundingClientRect();
+      if (imageRect.right > textRect.left && textRect.right > imageRect.left) continue;
+
+      const blocks = Array.from(textColumn.children);
+      let gaps = 0;
+      let isList = false;
+      if (blocks.length > 1 && blocks.every((block) => block.tagName === 'P')) {
+        gaps = blocks.length - 1;
+      } else if (blocks.length === 1 && (blocks[0].tagName === 'UL' || blocks[0].tagName === 'OL')
+        && !blocks[0].querySelector('p, ul, ol')) {
+        gaps = blocks[0].children.length - 1;
+        isList = true;
+      }
+      if (gaps <= 0) continue;
+
+      // Only use space already occupied by the taller image column.
+      const extraSpacing = Math.min(24, Math.max(0, (imageRect.height - textRect.height) / gaps));
+      if (extraSpacing > 0) {
+        textColumn.style.setProperty('--slide-extra-spacing', `${extraSpacing}px`);
+        if (isList) textColumn.classList.add('slide-spaced-list');
+        spacedColumns.add(textColumn);
+      }
+    }
+  }
+
+  function updateSlideLayout() {
     if (!wrapperEl || !container) return;
+    clearSlideSpacing();
     wrapperEl.style.removeProperty('--presentation-scale');
     const isPresentation = isFullscreen && !document.documentElement.classList.contains('easy-to-read');
-    if (!isPresentation) return;
 
     // Bounded loop: each step forces one synchronous layout, at most ~8 times
-    let scale = 1;
-    while (container.scrollHeight > container.clientHeight + 1 && scale > MIN_PRESENTATION_SCALE) {
-      scale = Math.max(MIN_PRESENTATION_SCALE, Math.round((scale - PRESENTATION_SCALE_STEP) * 100) / 100);
-      wrapperEl.style.setProperty('--presentation-scale', scale.toString());
+    if (isPresentation) {
+      let scale = 1;
+      while (container.scrollHeight > container.clientHeight + 1 && scale > MIN_PRESENTATION_SCALE) {
+        scale = Math.max(MIN_PRESENTATION_SCALE, Math.round((scale - PRESENTATION_SCALE_STEP) * 100) / 100);
+        wrapperEl.style.setProperty('--presentation-scale', scale.toString());
+      }
     }
+    spaceTextAlongsideImages();
   }
 
   $effect(() => {
@@ -201,26 +253,36 @@
     let frame = 0;
     const schedule = () => {
       cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(fitPresentationScale);
+      frame = requestAnimationFrame(updateSlideLayout);
     };
 
     schedule();
-    if (!isFullscreen) {
-      return () => cancelAnimationFrame(frame);
-    }
-
-    // Observe the viewport-driven container size (not the content, to avoid feedback loops with our own scaling)
-    const resizeObserver = new ResizeObserver(schedule);
+    // Ignore content-driven height changes outside fullscreen to avoid feedback loops.
+    let previousWidth = 0;
+    let previousHeight = 0;
+    const resizeObserver = new ResizeObserver(() => {
+      const { clientWidth, clientHeight } = container;
+      if (clientWidth !== previousWidth || (isFullscreen && clientHeight !== previousHeight)) {
+        previousWidth = clientWidth;
+        previousHeight = clientHeight;
+        schedule();
+      }
+    });
     resizeObserver.observe(container);
     const classObserver = new MutationObserver(schedule);
     classObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
     container.addEventListener('slidestatechanged', schedule);
+    container.addEventListener('load', schedule, true);
+    document.fonts.addEventListener('loadingdone', schedule);
 
     return () => {
       cancelAnimationFrame(frame);
       resizeObserver.disconnect();
       classObserver.disconnect();
       container.removeEventListener('slidestatechanged', schedule);
+      container.removeEventListener('load', schedule, true);
+      document.fonts.removeEventListener('loadingdone', schedule);
+      clearSlideSpacing();
       wrapperEl?.style.removeProperty('--presentation-scale');
     };
   });
@@ -550,11 +612,36 @@
   }
 
   @media screen {
+    @media (min-width: 650px) {
+      .slideshow-wrapper {
+        :global(.markdoc-columns:has(> .markdoc-column:nth-child(2):last-child):has(> .markdoc-column:first-child img):not(:has(> .markdoc-column:last-child img))) {
+          grid-template-columns: auto fit-content(55ch);
+        }
+
+        :global(.markdoc-columns:has(> .markdoc-column:nth-child(2):last-child):not(:has(> .markdoc-column:first-child img)):has(> .markdoc-column:last-child img)) {
+          grid-template-columns: fit-content(55ch) auto;
+        }
+      }
+    }
+
+    .slideshow-wrapper {
+      :global(.markdoc-column) {
+        row-gap: var(--slide-extra-spacing, 0px);
+      }
+
+      :global(.markdoc-column.slide-spaced-list > :is(ul, ol):only-child) {
+        display: flex;
+        flex-direction: column;
+        row-gap: var(--slide-extra-spacing, 0px);
+      }
+    }
+
     .slideshow-wrapper:is(:fullscreen, .is-css-fullscreen) {
-      /* Set by fitPresentationScale(); stays 1 in easy-to-read mode */
+      /* Set by updateSlideLayout(); stays 1 in easy-to-read mode */
       --ps: var(--presentation-scale, 1);
       --fs-body: clamp(1.4rem, 2.5vw, 2.35rem);
       --fs-title: clamp(2rem, 3.5vw, 3.5rem);
+      --slide-columns-gap: clamp(1rem, 2.5vw, 2.5rem);
 
       .slideshow-content {
         padding: clamp(1rem, 3dvh, 2.5rem) clamp(1rem, 3vw, 3rem);
@@ -605,7 +692,7 @@
       }
 
       :global(.markdoc-columns) {
-        gap: clamp(1rem, 2.5vw, 2.5rem);
+        gap: var(--slide-columns-gap);
         margin-block: clamp(0.5rem, 1.5dvh, 1.25rem);
       }
 
