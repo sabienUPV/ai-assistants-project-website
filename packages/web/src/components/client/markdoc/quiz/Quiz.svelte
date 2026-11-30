@@ -3,12 +3,8 @@
 
   interface Props {
     children?: Snippet;
-    embedded?: boolean;
-    localizedTexts?: {
-      scoreLabel?: string;
-    };
   }
-  let { children, embedded = false, localizedTexts }: Props = $props();
+  let { children }: Props = $props();
 
   // Quiz state is managed with Svelte 5.
   let score = $state(0);
@@ -73,16 +69,7 @@
   });
 </script>
 
-<div class="quiz-wrapper" data-embedded={embedded ? 'true' : 'false'} bind:this={wrapper}>
-  <!-- Quiz score -->
-  <div class="score-board">
-    <span>{localizedTexts?.scoreLabel || 'Score'}:</span>
-    <span class="score-numbers">
-      <strong>{score}</strong> / {totalAnswered}
-    </span>
-  </div>
-
-  <!-- Quiz slides are rendered here. -->
+<div class="quiz-wrapper" bind:this={wrapper}>
   <div class="quiz-content">
     {@render children?.()}
   </div>
@@ -90,32 +77,6 @@
 
 <style>
   .quiz-wrapper {
-    display: flex;
-    flex-direction: column;
-    gap: 1.5rem;
     margin: 2rem 0;
-  }
-
-  .score-board {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    background-color: var(--color-secondary, #1e293b);
-    color: white;
-    padding: 1rem 1.5rem;
-    border-radius: 8px;
-    font-size: 1.25rem;
-    box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
-  }
-
-  .score-numbers strong {
-    font-size: 1.5rem;
-    color: #4ade80; /* Highlight the correct-answer count. */
-  }
-
-  @media print {
-    .score-board {
-      display: none !important;
-    }
   }
 </style>

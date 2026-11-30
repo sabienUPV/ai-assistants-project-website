@@ -41,9 +41,8 @@
     container.dispatchEvent(new Event('resetquiz', { bubbles: true, composed: true }));
 
     const quizWrapper = container.closest<HTMLElement>('.quiz-wrapper');
-    const targetSlide = quizWrapper?.dataset.embedded === 'true'
-      ? quizWrapper.querySelector('.question-container')?.closest<HTMLElement>('.markdoc-slide')
-      : quizWrapper?.querySelector<HTMLElement>('.quiz-cover-slide .markdoc-slide');
+    const targetSlide = quizWrapper?.querySelector<HTMLElement>('.quiz-cover-slide .markdoc-slide')
+      ?? quizWrapper?.querySelector('.question-container')?.closest<HTMLElement>('.markdoc-slide');
     const slideshowContent = targetSlide?.closest<HTMLElement>('.slideshow-content');
     if (!targetSlide || !slideshowContent) return;
 

@@ -4,17 +4,17 @@ import Slideshow from '@components/markdoc/slides/Slideshow.astro';
 import QuizCover from './QuizCover.astro';
 import QuizResults from './QuizResults.astro';
 
-const { t } = Astro.locals;
-const { embedded = false } = Astro.props;
-
-const localizedTexts = {
-  scoreLabel: t('quiz_score_label'),
-}
+const { embedded = false, cover = false } = Astro.props;
 --- 
 
-<QuizApp client:load localizedTexts={localizedTexts} embedded={embedded}>
+<QuizApp client:load>
   {embedded ? (
     <>
+      {cover && (
+        <div class="quiz-cover-slide">
+          <QuizCover />
+        </div>
+      )}
       <slot />
       <div class="quiz-results-slide">
         <QuizResults />
@@ -22,9 +22,11 @@ const localizedTexts = {
     </>
   ) : (
     <Slideshow>
-      <div class="quiz-cover-slide">
-        <QuizCover />
-      </div>
+      {cover && (
+        <div class="quiz-cover-slide">
+          <QuizCover />
+        </div>
+      )}
 
       <slot />
 

@@ -327,7 +327,9 @@ const createComponents = (collectionName: string) => ({
     label: 'Quiz',
     description: markdocTagAttributes.quiz.description,
     children: ['question'],
-    schema: {},
+    schema: {
+      cover: fields.checkbox({ label: 'Show Cover Slide', defaultValue: false }),
+    },
   }),
   question: block({
     label: 'Question',

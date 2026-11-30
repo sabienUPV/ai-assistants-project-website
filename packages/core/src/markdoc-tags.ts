@@ -100,10 +100,10 @@ export const markdocTagAttributes = {
     contextForLLM: "Place quiz directly inside slideshow (never nested inside a slide tag, because each question renders its own locked slide). When consecutive slides form a quiz, merge each question and answer slide pair into one question inside a single quiz block.",
     children: ['question'],
     attributes: {
-      embedded: {
+      cover: {
         type: Boolean,
-        render: 'embedded',
         default: false,
+        description: "Whether to render the default quiz cover slide before the first question.",
       },
     },
   },
@@ -335,6 +335,14 @@ export function getMarkdocTags(fromProject: Project = 'web'): AstroMarkdocConfig
     },
     quiz: {
       ...markdocTagAttributes.quiz,
+      attributes: {
+        ...markdocTagAttributes.quiz.attributes,
+        embedded: {
+          type: Boolean,
+          render: 'embedded',
+          default: false,
+        },
+      },
       render: component(getPathPrefixAcrossProjects(fromProject, 'web') + 'src/components/markdoc/quiz/Quiz.astro'),
     },
     question: {
