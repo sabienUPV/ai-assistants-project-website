@@ -173,6 +173,58 @@
     return () => document.removeEventListener('fullscreenchange', onFullscreenChange);
   });
 
+  // Presentation auto-fit: in standard fullscreen (not easy-to-read), step --presentation-scale
+  // down until the active slide fits without vertical scrolling.
+  const MIN_PRESENTATION_SCALE = 0.72;
+  const PRESENTATION_SCALE_STEP = 0.04;
+
+  function fitPresentationScale() {
+    if (!wrapperEl || !container) return;
+    wrapperEl.style.removeProperty('--presentation-scale');
+    const isPresentation = isFullscreen && !document.documentElement.classList.contains('easy-to-read');
+    if (!isPresentation) return;
+
+    // Bounded loop: each step forces one synchronous layout, at most ~8 times
+    let scale = 1;
+    while (container.scrollHeight > container.clientHeight + 1 && scale > MIN_PRESENTATION_SCALE) {
+      scale = Math.max(MIN_PRESENTATION_SCALE, Math.round((scale - PRESENTATION_SCALE_STEP) * 100) / 100);
+      wrapperEl.style.setProperty('--presentation-scale', scale.toString());
+    }
+  }
+
+  $effect(() => {
+    // Re-run whenever the slide or fullscreen state changes
+    void currentIndex;
+    void isFullscreen;
+    if (!wrapperEl || !container) return;
+
+    let frame = 0;
+    const schedule = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(fitPresentationScale);
+    };
+
+    schedule();
+    if (!isFullscreen) {
+      return () => cancelAnimationFrame(frame);
+    }
+
+    // Observe the viewport-driven container size (not the content, to avoid feedback loops with our own scaling)
+    const resizeObserver = new ResizeObserver(schedule);
+    resizeObserver.observe(container);
+    const classObserver = new MutationObserver(schedule);
+    classObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+    container.addEventListener('slidestatechanged', schedule);
+
+    return () => {
+      cancelAnimationFrame(frame);
+      resizeObserver.disconnect();
+      classObserver.disconnect();
+      container.removeEventListener('slidestatechanged', schedule);
+      wrapperEl?.style.removeProperty('--presentation-scale');
+    };
+  });
+
   // Bloquea el scroll de la página mientras el fallback CSS está activo
   $effect(() => {
     if (!isCssFullscreen) return;
@@ -499,47 +551,52 @@
 
   @media screen {
     .slideshow-wrapper:is(:fullscreen, .is-css-fullscreen) {
+      /* Set by fitPresentationScale(); stays 1 in easy-to-read mode */
+      --ps: var(--presentation-scale, 1);
+      --fs-body: clamp(1.4rem, 2.5vw, 2.35rem);
+      --fs-title: clamp(2rem, 3.5vw, 3.5rem);
+
       .slideshow-content {
         padding: clamp(1rem, 3dvh, 2.5rem) clamp(1rem, 3vw, 3rem);
-        font-size: clamp(1.4rem, 2.5vw, 2.35rem);
+        font-size: calc(var(--fs-body) * var(--ps));
         line-height: 1.6;
       }
 
       :global(.markdoc-slide) {
-        --slide-image-height: min(65dvh, max(30dvh, calc(100dvh - 19rem)));
-        --slide-image-width: 65dvh;
+        --slide-image-height: calc(min(65dvh, max(30dvh, calc(100dvh - 19rem))) * var(--ps));
+        --slide-image-width: calc(65dvh * var(--ps));
       }
 
       :global(.markdoc-slide[data-img-count="2"]) {
-        --slide-image-height: 30dvh;
-        --slide-image-width: 45dvh;
+        --slide-image-height: calc(30dvh * var(--ps));
+        --slide-image-width: calc(45dvh * var(--ps));
       }
 
       :global(.markdoc-slide:not([data-img-count="0"]):not([data-img-count="1"]):not([data-img-count="2"])) {
-        --slide-image-height: 21dvh;
-        --slide-image-width: 35dvh;
+        --slide-image-height: calc(21dvh * var(--ps));
+        --slide-image-width: calc(35dvh * var(--ps));
       }
 
       :global(.slide-title) {
-        font-size: clamp(2rem, 3.5vw, 3.5rem);
-        margin-bottom: clamp(1rem, 2.5dvh, 2rem);
+        font-size: calc(var(--fs-title) * var(--ps));
+        margin-bottom: calc(clamp(1rem, 2.5dvh, 2rem) * var(--ps));
       }
 
       :global(.slide-content :is(p, li)) {
-        font-size: clamp(1.4rem, 2.5vw, 2.35rem);
+        font-size: calc(var(--fs-body) * var(--ps));
       }
 
       :global(.slide-content :is(h1, h2, h3)) {
-        font-size: clamp(1.5rem, 2.8vw, 2.5rem);
+        font-size: calc(clamp(1.5rem, 2.8vw, 2.5rem) * var(--ps));
         line-height: 1.25;
       }
 
       :global(.slide-content :is(p, ul, ol)) {
-        margin-bottom: clamp(1.25rem, 2.8dvh, 2.25rem);
+        margin-bottom: calc(clamp(1.25rem, 2.8dvh, 2.25rem) * var(--ps));
       }
 
       :global(.slide-content li) {
-        margin-bottom: clamp(0.75rem, 1.8dvh, 1.4rem);
+        margin-bottom: calc(clamp(0.75rem, 1.8dvh, 1.4rem) * var(--ps));
       }
 
       /* Evita que el último párrafo añada espacio vacío abajo y dispare scroll innecesario */
@@ -633,6 +690,12 @@
       :global(.restart-btn) {
         font-size: clamp(1.25rem, 2vw, 1.8rem);
       }
+    }
+
+    /* Standard presentation mode: larger ceiling so light slides look big; auto-fit scales dense ones down */
+    :global(html:not(.easy-to-read)) .slideshow-wrapper:is(:fullscreen, .is-css-fullscreen) {
+      --fs-body: clamp(1.5rem, 3vw, 3rem);
+      --fs-title: clamp(2.25rem, 4vw, 4.25rem);
     }
 
     :global(html.easy-to-read) .slideshow-wrapper:is(:fullscreen, .is-css-fullscreen) {
