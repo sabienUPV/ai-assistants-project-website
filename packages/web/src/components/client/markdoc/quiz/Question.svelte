@@ -226,17 +226,19 @@
     {/if}
 
     <!-- Note: We know that you can check the explanations if you check the CSS or print version, which could give away the answers. But since our courses are public, for educational purposes, and don't give any qualifications, we don't need anti-cheat measures. So if you cheat, it's your responsibility -->
-    <details class="explanations">
-      <summary class="explanations-summary">{localizedTexts?.printAnswerExplanationsLabel || 'Explanation of each answer'}</summary>
-      {#each answers as ans, index}
-        <p class="explanation" class:not-available={!ans.explanation}>
-          <span class="answer-number">{index + 1})</span><span class="answer-text">{ans.explanation || "*"}</span>
-        </p>
-      {/each}
-      {#if answers.some(ans => !ans.explanation)}
-        <p class="explanations-non-available-note not-available">(*) {localizedTexts?.printAnswerNoExplanationLabel || 'No explanation available for this answer'}</p>
-      {/if}
-    </details>
+    {#if answers.some(ans => ans.explanation)}
+      <details class="explanations">
+        <summary class="explanations-summary">{localizedTexts?.printAnswerExplanationsLabel || 'Explanation of each answer'}</summary>
+        {#each answers as ans, index}
+          <p class="explanation" class:not-available={!ans.explanation}>
+            <span class="answer-number">{index + 1})</span><span class="answer-text">{ans.explanation || "*"}</span>
+          </p>
+        {/each}
+        {#if answers.some(ans => !ans.explanation)}
+          <p class="explanations-non-available-note not-available">(*) {localizedTexts?.printAnswerNoExplanationLabel || 'No explanation available for this answer'}</p>
+        {/if}
+      </details>
+    {/if}
   </div>
 </div>
 
