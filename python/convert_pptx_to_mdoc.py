@@ -8,6 +8,7 @@ import sys
 import shutil
 import threading
 from pathlib import Path
+from urllib.parse import unquote
 from urllib.request import urlopen
 from dotenv import load_dotenv
 from openai import APIError, OpenAI
@@ -45,12 +46,15 @@ def build_parser():
     mode_group = parser.add_mutually_exclusive_group()
     mode_group.add_argument("--api", action="store_true", help="Generate Markdoc using the LLM API.")
     mode_group.add_argument("--manual", action="store_true", help="Print prompts and read responses from stdin.")
+    mode_group.add_argument("--clean-images-only", action="store_true", help="Check an existing unit for unused images without converting a PPTX.")
     parser.add_argument("--api-key", help="Override LLM_API_KEY.")
     parser.add_argument("--base-url", help="Override LLM_BASE_URL.")
     parser.add_argument("--model", help="Override LLM_MODEL.")
     parser.add_argument("-f", "--file", help="Process one .pptx file instead of scanning input/.")
-    parser.add_argument("-y", "--yes", action="store_true", help="Run without interactive prompts.")
-    parser.add_argument("--dry-run", action="store_true", help="Print prompts without calling the API or saving files.")
+    parser.add_argument("-y", "--no-prompt", action="store_true", help="Disable mode, configuration and deletion prompts; do not delete images unless --prune-images is set.")
+    parser.add_argument("--unit", help="Unit number for cleanup-only mode, e.g. 8.2 or 8-2.")
+    parser.add_argument("--prune-images", action="store_true", help="Delete detected unused images without confirmation.")
+    parser.add_argument("--dry-run", action="store_true", help="Print prompts or report unused images without writing or deleting files.")
     return parser
 
 
@@ -93,7 +97,7 @@ def mask_api_key(api_key):
 
 
 def configure_api(args, config):
-    interactive = sys.stdin.isatty() and not args.yes
+    interactive = sys.stdin.isatty() and not args.no_prompt
     complete_config = all(config.values())
     edit_requested = False
 
@@ -289,17 +293,95 @@ def _is_escaped(text, index):
     return backslashes % 2 == 1
 
 
-def postprocess_and_save(llm_output, unit_str, title_str, unit_folder, output_img_dir):
+def clean_unused_images(unit_folder, dry_run=False, prune_images=False, no_prompt=False):
+    mdoc_path = Path(CONTENT_DIR) / f"{unit_folder}.mdoc"
+    if not mdoc_path.is_file():
+        raise ValueError(f"Markdoc file not found: {mdoc_path}")
+
+    content_root = Path(CONTENT_DIR).parent.parent
+    contents = []
+    for path in content_root.rglob("*.mdoc"):
+        content = unquote(path.read_text(encoding="utf-8")).casefold().replace("\\", "/")
+        is_unit = path.parent.name == "courses" and path.name.casefold() == f"{unit_folder.casefold()}.mdoc"
+        contents.append((is_unit, content))
+    image_extensions = {
+        ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".tif", ".tiff",
+        ".emf", ".wmf", ".x-emf", ".x-wmf", ".avif", ".ico",
+    }
+    unused = []
+    for root in (Path(ASSETS_DIR) / unit_folder, Path(LOCAL_IMG_DIR) / unit_folder):
+        if root.is_symlink():
+            raise ValueError(f"Refusing to clean a symlinked image directory: {root}")
+        if root.is_dir():
+            for path in sorted(root.rglob("*")):
+                relative_path = path.relative_to(root).as_posix().casefold()
+                unit_reference = re.compile(
+                    rf"(?<![\w.-]){re.escape(unit_folder.casefold())}/{re.escape(relative_path)}"
+                )
+                if (path.is_file() and not path.is_symlink()
+                        and path.suffix.lower() in image_extensions
+                        and not any(
+                            (is_unit and path.name.casefold() in content)
+                            or unit_reference.search(content)
+                            for is_unit, content in contents
+                        )):
+                    unused.append(path)
+
+    if unused:
+        print("Unused image files:", file=sys.stderr)
+        for path in unused:
+            print(f"  {path}", file=sys.stderr)
+        delete = not dry_run and prune_images
+        if not dry_run and not prune_images and not no_prompt and sys.stdin.isatty():
+            delete = read_stderr_input("Delete these unused images? [y/N]: ").lower() in ("y", "yes")
+        if delete:
+            for path in unused:
+                path.unlink()
+                print(f"Deleted: {path}", file=sys.stderr)
+        else:
+            print("Unused images were not deleted.", file=sys.stderr)
+    else:
+        print(f"No unused images found for unit {unit_folder}.", file=sys.stderr)
+
+    return bool(re.search(r"\{%\s*arasaac\b", mdoc_path.read_text(encoding="utf-8")))
+
+
+def remind_arasaac():
+    print(
+        "ARASAAC tags detected. Run `npm run web:sync-arasaac` from the repository root "
+        "to fetch pictograms (runs sync-arasaac.mjs).",
+        file=sys.stderr,
+    )
+
+
+def postprocess_and_save(llm_output, unit_str, title_str, unit_folder, output_img_dir,
+                         extracted_images=None, prune_images=False, no_prompt=False):
     # --- POST-PROCESSING ---
 
     # 1. Resolve extracted image paths in Markdown and Markdoc attributes.
     astro_asset_path = f"@admin-assets/images/courses/{unit_folder}"
-    processed_mdoc = re.sub(
-        r'!\[([^\]]+)\]\([^\)]*\)',
-        rf'![\1]({astro_asset_path}/\1)',
-        llm_output
-    )
     extracted_image = r"slide_\d+_[^\"'\s]+\.(?:png|jpe?g|gif|webp|svg)"
+    image_names = set(extracted_images if extracted_images is not None else os.listdir(output_img_dir))
+
+    def resolve_markdown_image(match):
+        alt, destination = match.groups()
+        enclosed = destination.startswith("<") and destination.endswith(">")
+        image_path = destination[1:-1] if enclosed else destination
+        decoded_destination = unquote(image_path)
+        if decoded_destination in image_names or re.fullmatch(extracted_image, decoded_destination, re.IGNORECASE):
+            resolved_path = f"{astro_asset_path}/{image_path}"
+            return f"![{alt}]({'<' + resolved_path + '>' if enclosed else resolved_path})"
+        if (not destination or "." not in destination) and re.fullmatch(
+            r"[^/\\]+\.(?:png|jpe?g|gif|webp|svg)", alt, re.IGNORECASE
+        ):
+            return f"![{alt}]({astro_asset_path}/{alt})"
+        return match.group(0)
+
+    processed_mdoc = re.sub(
+        r'!\[((?:\\.|[^\]\\])*)\]\((<[^>\n]*>|(?:[^()]|\([^()]*\))*)\)',
+        resolve_markdown_image,
+        llm_output,
+    )
     processed_mdoc = re.sub(
         rf'(\bimage\s*[:=]\s*")({extracted_image})(")',
         rf'\1{astro_asset_path}/\2\3',
@@ -349,7 +431,7 @@ def postprocess_and_save(llm_output, unit_str, title_str, unit_folder, output_im
     os.makedirs(final_img_dir, exist_ok=True)
 
     copied_count = 0
-    for img_file in os.listdir(output_img_dir):
+    for img_file in sorted(extracted_images if extracted_images is not None else os.listdir(output_img_dir)):
         src_path = os.path.join(output_img_dir, img_file)
         dest_path = os.path.join(final_img_dir, img_file)
         shutil.copy2(src_path, dest_path)
@@ -357,6 +439,7 @@ def postprocess_and_save(llm_output, unit_str, title_str, unit_folder, output_im
 
     print(f"✔️ Copied {copied_count} images to: {final_img_dir}", file=sys.stderr)
     print(f"🎉 Unit {unit_str} fully processed and integrated!", file=sys.stderr)
+    return clean_unused_images(unit_folder, prune_images=prune_images, no_prompt=no_prompt)
 
 
 def extract_rich_text(shape):
@@ -408,7 +491,7 @@ def extract_rich_text(shape):
     return " \\n ".join(paragraphs_text)
 
 
-def extract_pptx_data(mode, dry_run, config, selected_file=None):
+def extract_pptx_data(mode, dry_run, config, selected_file=None, prune_images=False, no_prompt=False):
     """
     Extract slide text and images, then route generated prompts through the chosen mode.
     """
@@ -434,6 +517,7 @@ def extract_pptx_data(mode, dry_run, config, selected_file=None):
     # Regex to enforce patterns like: "8 - Name.pptx", "8.2 - Name.pptx", "8.2.1 - Name.pptx", etc.
     filename_pattern = re.compile(r'^(?P<unit>\d+(?:\.\d+)*)\s*-\s*(?P<title>.+)\.pptx$')
 
+    arasaac_found = False
     for pptx_path in pptx_files:
         filename = os.path.basename(pptx_path)
         
@@ -452,7 +536,9 @@ def extract_pptx_data(mode, dry_run, config, selected_file=None):
         
         # Local temp directory for images before post-processing
         output_img_dir = os.path.join(LOCAL_IMG_DIR, unit_folder)
-        os.makedirs(output_img_dir, exist_ok=True)
+        if not dry_run:
+            os.makedirs(output_img_dir, exist_ok=True)
+        extracted_images = set()
         
         spatial_data_output = []
 
@@ -618,16 +704,20 @@ def extract_pptx_data(mode, dry_run, config, selected_file=None):
                             image_name = f"slide_{i+1}_{name}.{ext}"
                             image_path = os.path.join(output_img_dir, image_name)
                             
-                            with open(image_path, "wb") as f:
-                                f.write(blob)
+                            if not dry_run:
+                                with open(image_path, "wb") as f:
+                                    f.write(blob)
+                                extracted_images.add(image_name)
                                 
                             # Prepare clean Markdown image syntax for LLM context (paths resolved in post-processing)
                             image_alt = " ".join(
                                 line.strip() for line in descr.splitlines() if line.strip()
-                            ) or image_name
+                            )
+                            image_alt = image_alt.replace("\\", "\\\\").replace("[", "\\[").replace("]", "\\]")
+                            image_destination = f"<{image_name}>" if any(c in image_name for c in "() ") else image_name
                             elements.append({
                                 "type": "Image", 
-                                "content": f"![{image_alt}]()",
+                                "content": f"![{image_alt}]({image_destination})",
                                 "x": center_x, 
                                 "y": center_y,
                                 "width": shape.width / slide_width,
@@ -697,7 +787,7 @@ If the fetched schema or its examples conflict with Rules 9, 10, or 12, follow t
 4. Paragraph Splitting (The Y Axis): A text block may contain multiple paragraphs separated by ` \\n `. Keep body text and a neighboring side illustration together in columns even if their center Y values differ. If multiple images are stacked vertically on one side and a single multi-paragraph text block is on the other, split the text by `\\n` and pair paragraphs with their corresponding images based on vertical position in separate {{% columns %}} blocks, preserving left-to-right order.
 5. Verbatim Easy Read Paragraph Spacing - CRITICAL: NEVER rewrite, paraphrase, summarize, add, or omit any words from the source text, except for splitting and adapting blank-containing prompts as described in Rule 12. Separate every standalone sentence, paragraph, and lead-in with a blank line (`\\n\\n`) so Markdoc renders distinct `<p>` blocks for Easy Read accessibility. For mid-sentence line wraps where ` \\n ` splits an incomplete sentence across lines (for example, `"Say what you **need,** the **place** and \\n the **time**"`), join the lines into one continuous sentence with a single space. Keep bullet lists (`- ...`) grouped together, with blank lines before and after each list.
 6. Rich Text Preservation: Preserve Markdown bold (`**text**`) and bullets (`- text`) from the extracted text exactly in the final output.
-7. Images and ARASAAC: Render regular illustrations using standard Markdown syntax based on the input data. Use the `descr` text supplied as the Markdown image alt text; when it is absent, use the provided filename. Do not alter filenames. For each `Arasaac: [ID: ..., Alt: "..."]` element, render a `{{% arasaac %}}` tag instead of Markdown image syntax, using the required `#<ID>` shortcut (equivalent to `id="<ID>"`) and required `alt` attribute. Add `size` in pixels only when the visual layout calls for a non-default size; otherwise use the schema default. Preserve the pictogram's spatial position in layouts such as `{{% columns %}}` and follow the quiz rules for question and answer illustrations. Never put an ARASAAC tag inside `{{% textInput %}}` or an invented non-card wrapper, and do not wrap it in a flashcard unless the slide genuinely contains a set of physical classroom game cards. Answer placeholders are the exception described in Rule 12.
+7. Images and ARASAAC: Render regular illustrations using the supplied Markdown image syntax, preserving the filename in the destination. Use the supplied `descr` as alt text when present; when absent, leave alt text empty. Never invent, guess, or infer image alt text from slide text or context when no `descr` is provided. Do not alter filenames. For each `Arasaac: [ID: ..., Alt: "..."]` element, render a `{{% arasaac %}}` tag instead of Markdown image syntax, using the required `#<ID>` shortcut (equivalent to `id="<ID>"`) and required `alt` attribute. Add `size` in pixels only when the visual layout calls for a non-default size; otherwise use the schema default. Preserve the pictogram's spatial position in layouts such as `{{% columns %}}` and follow the quiz rules for question and answer illustrations. Never put an ARASAAC tag inside `{{% textInput %}}` or an invented non-card wrapper, and do not wrap it in a flashcard unless the slide genuinely contains a set of physical classroom game cards. Answer placeholders are the exception described in Rule 12.
 8. Title Deduplication: Once a text block is used as the slide's `title` attribute, do not repeat it inside the slide body (for example, do not write `### Title` or `**Title**` at the top).
 9. Full-Width Interactive Components: Place each `{{% activity %}}` at the slide root, outside columns, with its immediate action prompts and `{{% textInput %}}` blocks inside it. Close any context or illustration columns before the activity. Standalone textInput blocks must also be full-width and outside columns. Follow Rule 11 for quizzes.
 10. Semantic Flashcard Conversion: Use `{{% flashcard %}}` strictly and exclusively for sets of printable, cuttable physical classroom game cards that learners with intellectual disabilities hold up or select, such as 2–4 parallel cards representing actions, feelings, needs, or scenarios. Do not use flashcards merely because a title contains "card" (for example, "My reflection card") or a frame is visible. Never wrap slide instructions, tips, callouts, or answer placeholders in flashcards.
@@ -739,6 +829,10 @@ Process the following slides and generate the clean Markdoc code. Do not include
             sys.stdout.flush()
 
         if dry_run:
+            if (Path(CONTENT_DIR) / f"{unit_folder}.mdoc").is_file():
+                arasaac_found |= clean_unused_images(unit_folder, dry_run=True)
+            else:
+                print(f"No existing Markdoc for unit {unit_folder}; skipping image cleanup check.", file=sys.stderr)
             continue
 
         if mode == "api":
@@ -765,22 +859,41 @@ Process the following slides and generate the clean Markdoc code. Do not include
             continue
             
         print("\n🔄 Starting post-processing...", file=sys.stderr)
-        postprocess_and_save(llm_output, unit_str, title_str, unit_folder, output_img_dir)
+        arasaac_found |= postprocess_and_save(
+            llm_output, unit_str, title_str, unit_folder, output_img_dir,
+            extracted_images, prune_images, no_prompt,
+        )
 
+    if arasaac_found:
+        remind_arasaac()
     return 0
 
 def main():
     try:
         parser = build_parser()
         cli_args = parser.parse_args()
+        if cli_args.clean_images_only:
+            if not cli_args.unit or not re.fullmatch(r"\d+(?:[.-]\d+)*", cli_args.unit):
+                parser.error("--clean-images-only requires --unit with a unit number, e.g. 8.2 or 8-2.")
+            if cli_args.file:
+                parser.error("--file cannot be used with --clean-images-only; select a unit with --unit.")
+            has_arasaac = clean_unused_images(
+                cli_args.unit.replace(".", "-"), cli_args.dry_run,
+                cli_args.prune_images, cli_args.no_prompt,
+            )
+            if has_arasaac:
+                remind_arasaac()
+            return 0
+        if cli_args.unit:
+            parser.error("--unit is only used with --clean-images-only.")
         resolved_config = resolve_config(cli_args)
 
         if cli_args.api:
             selected_mode = "api"
         elif cli_args.manual or cli_args.dry_run:
             selected_mode = "manual"
-        elif cli_args.yes:
-            print("--yes requires an explicit --api or --manual mode.", file=sys.stderr)
+        elif cli_args.no_prompt:
+            print("--no-prompt requires an explicit --api or --manual mode.", file=sys.stderr)
             return 1
         elif sys.stdin.isatty():
             selected_mode = interactive_menu()
@@ -794,11 +907,13 @@ def main():
             cli_args.dry_run,
             resolved_config,
             cli_args.file,
+            cli_args.prune_images,
+            cli_args.no_prompt,
         )
     except KeyboardInterrupt:
         print("\n⚠️ Extraction cancelled by user.", file=sys.stderr)
         exit_code = 130
-    except (ValueError, APIError) as error:
+    except (ValueError, OSError, APIError) as error:
         print(f"❌ {error}", file=sys.stderr)
         exit_code = 1
     return exit_code

@@ -31,7 +31,7 @@ class ExtractTests(unittest.TestCase):
         parser = extract.build_parser()
         args = parser.parse_args([
             "--api", "--api-key", "key", "--base-url", "https://example.test/v1",
-            "--model", "model", "-f", "1 - Example.pptx", "-y", "--dry-run",
+            "--model", "model", "-f", "1 - Example.pptx", "-y", "--dry-run", "--prune-images",
         ])
         self.assertTrue(args.api)
         self.assertFalse(args.manual)
@@ -39,7 +39,8 @@ class ExtractTests(unittest.TestCase):
         self.assertEqual(args.base_url, "https://example.test/v1")
         self.assertEqual(args.model, "model")
         self.assertEqual(args.file, "1 - Example.pptx")
-        self.assertTrue(args.yes)
+        self.assertTrue(args.no_prompt)
+        self.assertTrue(args.prune_images)
         self.assertTrue(args.dry_run)
         self.assertTrue(parser.parse_args(["--manual"]).manual)
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
@@ -85,7 +86,7 @@ class ExtractTests(unittest.TestCase):
         for is_tty in (True, False):
             for yes in (True, False):
                 with self.subTest(is_tty=is_tty, yes=yes):
-                    argv = ["convert_pptx_to_mdoc.py", "--dry-run"] + (["--yes"] if yes else [])
+                    argv = ["convert_pptx_to_mdoc.py", "--dry-run"] + (["--no-prompt"] if yes else [])
                     with patch.object(sys, "argv", argv), \
                             patch.object(sys.stdin, "isatty", return_value=is_tty), \
                             patch.object(extract, "resolve_config", return_value=config), \
@@ -95,7 +96,7 @@ class ExtractTests(unittest.TestCase):
                         self.assertEqual(extract.main(), 0)
                     menu.assert_not_called()
                     configure.assert_not_called()
-                    run.assert_called_once_with("manual", True, config, None)
+                    run.assert_called_once_with("manual", True, config, None, False, yes)
 
     def test_dry_run_generates_prompt_without_final_files(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -215,7 +216,7 @@ class ExtractTests(unittest.TestCase):
                                 patch.object(extract, "LOCAL_IMG_DIR", str(root / "images")), \
                                 patch.object(extract.glob, "glob", return_value=paths), \
                                 patch.object(extract, "urlopen", opener), \
-                                patch.object(extract, "postprocess_and_save"), \
+                                patch.object(extract, "postprocess_and_save", return_value=False), \
                                 patch.object(sys, "stdin", Mock(read=Mock(return_value="Markdoc"))), \
                                 contextlib.redirect_stdout(stdout), \
                                 contextlib.redirect_stderr(stderr):
@@ -247,7 +248,7 @@ class ExtractTests(unittest.TestCase):
                             return_value=io.BytesIO(response)
                         )
                         stderr = io.StringIO()
-                        with patch.object(sys, "argv", ["convert_pptx_to_mdoc.py", "--api", "--yes"]), \
+                        with patch.object(sys, "argv", ["convert_pptx_to_mdoc.py", "--api", "--no-prompt"]), \
                                 patch.object(extract, "resolve_config", return_value=config), \
                                 patch.object(extract, "LOCAL_IMG_DIR", str(root / "images")), \
                                 patch.object(extract.glob, "glob", return_value=[str(pptx_path), str(second_path)]), \
@@ -308,7 +309,7 @@ class ExtractTests(unittest.TestCase):
             stderr = io.StringIO()
             config = {"api_key": "key", "base_url": None, "model": "model"}
             try:
-                with patch.object(sys, "argv", ["convert_pptx_to_mdoc.py", "--api", "--yes"]), \
+                with patch.object(sys, "argv", ["convert_pptx_to_mdoc.py", "--api", "--no-prompt"]), \
                         patch.object(extract, "resolve_config", return_value=config), \
                         patch.object(extract, "INPUT_DIR", str(input_dir)), \
                         patch.object(extract, "LOCAL_IMG_DIR", str(root / "images")), \
@@ -349,6 +350,7 @@ class ExtractTests(unittest.TestCase):
                     patch.object(sys.stdin, "isatty", return_value=False), \
                     patch.object(extract, "resolve_config", return_value={}), \
                     patch.object(extract, "LOCAL_IMG_DIR", str(root / "images")), \
+                    patch.object(extract, "CONTENT_DIR", str(root / "content" / "en" / "courses")), \
                     patch.object(extract, "urlopen", side_effect=OSError("offline")), \
                     contextlib.redirect_stdout(io.StringIO()) as stdout, \
                     contextlib.redirect_stderr(io.StringIO()):
@@ -375,6 +377,7 @@ class ExtractTests(unittest.TestCase):
             )
             presentation.save(pptx_path)
             with patch.object(extract, "LOCAL_IMG_DIR", str(root / "images")), \
+                    patch.object(extract, "CONTENT_DIR", str(root / "content" / "en" / "courses")), \
                     patch.object(extract, "urlopen", side_effect=OSError("offline")), \
                     contextlib.redirect_stdout(io.StringIO()) as stdout, \
                     contextlib.redirect_stderr(io.StringIO()):
@@ -423,6 +426,7 @@ class ExtractTests(unittest.TestCase):
 
             image_dir = root / "images" / "1"
             with patch.object(extract, "LOCAL_IMG_DIR", str(root / "images")), \
+                    patch.object(extract, "CONTENT_DIR", str(root / "content" / "en" / "courses")), \
                     patch.object(extract, "urlopen", side_effect=OSError("offline")), \
                     contextlib.redirect_stdout(io.StringIO()) as stdout, \
                     contextlib.redirect_stderr(io.StringIO()):
@@ -441,9 +445,9 @@ class ExtractTests(unittest.TestCase):
             self.assertIn(f'Arasaac: [ID: 24680, Alt: "{picture_name}"]', data)
             self.assertIn("required `#<ID>` shortcut", prompt)
             self.assertIn("required `alt` attribute", prompt)
-            self.assertEqual(list(image_dir.iterdir()), [])
+            self.assertFalse(image_dir.exists())
 
-    def test_regular_image_descr_is_alt_text_with_filename_fallback(self):
+    def test_regular_image_descr_is_alt_text_and_missing_descr_is_empty(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             pptx_path = root / "1 - Example.pptx"
@@ -455,9 +459,11 @@ class ExtractTests(unittest.TestCase):
             described_image = slide.shapes.add_picture(
                 image, Inches(1), Inches(2), Inches(2), Inches(2)
             )
+            described_image.name = "Picture (3)"
             described_image._element.xpath(".//p:cNvPr")[0].set(
-                "descr", "A person waving\n hello"
+                "descr", "A person [waving]\n hello"
             )
+            described_image_name = f"slide_1_{described_image.name.replace(' ', '_')}.png"
             image.seek(0)
             fallback_image = slide.shapes.add_picture(
                 image, Inches(4), Inches(2), Inches(2), Inches(2)
@@ -470,6 +476,7 @@ class ExtractTests(unittest.TestCase):
 
             image_dir = root / "images" / "1"
             with patch.object(extract, "LOCAL_IMG_DIR", str(root / "images")), \
+                    patch.object(extract, "CONTENT_DIR", str(root / "content" / "en" / "courses")), \
                     patch.object(extract, "urlopen", side_effect=OSError("offline")), \
                     contextlib.redirect_stdout(io.StringIO()) as stdout, \
                     contextlib.redirect_stderr(io.StringIO()):
@@ -478,10 +485,13 @@ class ExtractTests(unittest.TestCase):
                     0,
                 )
 
-            data = stdout.getvalue().split("<input>\n", 1)[1]
-            self.assertIn("Image: ![A person waving hello]()", data)
-            self.assertIn(f"Image: ![{fallback_image_name}]()", data)
-            self.assertTrue((image_dir / fallback_image_name).is_file())
+            prompt = stdout.getvalue()
+            data = prompt.split("<input>\n", 1)[1]
+            self.assertIn(f"Image: ![A person \\[waving\\] hello](<{described_image_name}>)", data)
+            self.assertIn(f"Image: ![]({fallback_image_name})", data)
+            self.assertIn("when absent, leave alt text empty", prompt)
+            self.assertIn("Never invent, guess, or infer image alt text from slide text or context", prompt)
+            self.assertFalse(image_dir.exists())
 
     def test_postprocessing_saves_frontmatter_images_and_deduplicated_titles(self):
         response = (
@@ -495,11 +505,12 @@ class ExtractTests(unittest.TestCase):
             images = root / "extracted"
             images.mkdir()
             (images / "image.png").write_bytes(b"image")
-            with patch.object(extract, "CONTENT_DIR", str(root / "content")), \
+            with patch.object(extract, "CONTENT_DIR", str(root / "content" / "en" / "courses")), \
                     patch.object(extract, "ASSETS_DIR", str(root / "assets")), \
+                    patch.object(extract, "LOCAL_IMG_DIR", str(root / "local")), \
                     contextlib.redirect_stderr(io.StringIO()):
                 extract.postprocess_and_save(response, "8.2", "Example", "8-2", str(images))
-            result = (root / "content" / "8-2.mdoc").read_text(encoding="utf-8")
+            result = (root / "content" / "en" / "courses" / "8-2.mdoc").read_text(encoding="utf-8")
             self.assertTrue(result.startswith("---\nunit: '8.2'\ntitle: 'Example'\n---\n\n"))
             self.assertNotIn("### First title", result)
             self.assertNotIn("**Second title**", result)
@@ -518,11 +529,12 @@ class ExtractTests(unittest.TestCase):
             root = Path(temp)
             images = root / "extracted"
             images.mkdir()
-            with patch.object(extract, "CONTENT_DIR", str(root / "content")), \
+            with patch.object(extract, "CONTENT_DIR", str(root / "content" / "en" / "courses")), \
                     patch.object(extract, "ASSETS_DIR", str(root / "assets")), \
+                    patch.object(extract, "LOCAL_IMG_DIR", str(root / "local")), \
                     contextlib.redirect_stderr(io.StringIO()):
                 extract.postprocess_and_save(response, "8.2", "Example", "8-2", str(images))
-            result = (root / "content" / "8-2.mdoc").read_text(encoding="utf-8")
+            result = (root / "content" / "en" / "courses" / "8-2.mdoc").read_text(encoding="utf-8")
             asset_path = "@admin-assets/images/courses/8-2/"
             self.assertIn(
                 "title=\"GAME: \\\"We're meeting for drinks at 7 pm\\\"\"",
@@ -531,6 +543,210 @@ class ExtractTests(unittest.TestCase):
             self.assertIn('prompt="Choose \\"yes\\" or no"', result)
             self.assertIn(f'image="{asset_path}slide_3_Freeform_8.png"', result)
             self.assertIn(f'image: "{asset_path}slide_3_icon.png"', result)
+
+    def test_postprocessing_preserves_image_alt_and_destination(self):
+        response = (
+            '![A person waving](slide_1_Picture_1.png)\n'
+            '![](slide_1_Picture_2.png)\n'
+            '![An image with \\[brackets\\]](<slide_1_Picture(3).png>)\n'
+            '![External](https://example.test/image.png)'
+        )
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            images = root / "extracted"
+            images.mkdir()
+            for name in ("slide_1_Picture_1.png", "slide_1_Picture_2.png", "slide_1_Picture(3).png"):
+                (images / name).write_bytes(b"image")
+            with patch.object(extract, "CONTENT_DIR", str(root / "content" / "en" / "courses")), \
+                    patch.object(extract, "ASSETS_DIR", str(root / "assets")), \
+                    patch.object(extract, "LOCAL_IMG_DIR", str(root / "local")), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                extract.postprocess_and_save(response, "8.2", "Example", "8-2", str(images))
+            result = (root / "content" / "en" / "courses" / "8-2.mdoc").read_text(encoding="utf-8")
+            asset_path = "@admin-assets/images/courses/8-2/"
+            self.assertIn(f'![A person waving]({asset_path}slide_1_Picture_1.png)', result)
+            self.assertIn(f'![]({asset_path}slide_1_Picture_2.png)', result)
+            self.assertIn(f'![An image with \\[brackets\\]](<{asset_path}slide_1_Picture(3).png>)', result)
+            self.assertIn('![External](https://example.test/image.png)', result)
+
+    def test_cleanup_only_confirmation_prune_and_dry_run(self):
+        cases = [
+            ([], True, "y", True),
+            ([], True, "n", False),
+            ([], False, "", False),
+            (["--no-prompt"], True, "", False),
+            (["--prune-images"], False, "", True),
+            (["--prune-images", "--dry-run"], True, "", False),
+        ]
+        for flags, is_tty, answer, deleted in cases:
+            with self.subTest(flags=flags, is_tty=is_tty, answer=answer), \
+                    tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                content = root / "content" / "en" / "courses"
+                content.mkdir(parents=True)
+                (content / "8-2.mdoc").write_text(
+                    '![keep](@admin-assets/images/courses/8-2/keep.png)\n'
+                    '{% arasaac #123 alt="example" /%}\n',
+                    encoding="utf-8",
+                )
+                other = root / "content" / "es" / "courses"
+                other.mkdir(parents=True)
+                (other / "8-2.mdoc").write_text(
+                    'image="@admin-assets/images/courses/8-2/SHARED.jpg"\n'
+                    '![image](some%20image.png)', encoding="utf-8"
+                )
+                for directory in (root / "assets" / "8-2", root / "local" / "8-2"):
+                    directory.mkdir(parents=True)
+                    for name in ("keep.png", "shared.jpg", "some image.png", "unused.png", "notes.txt"):
+                        (directory / name).write_bytes(b"data")
+                stderr = io.StringIO()
+                argv = ["converter", "--clean-images-only", "--unit", "8.2", *flags]
+                with patch.object(sys, "argv", argv), \
+                        patch.object(sys.stdin, "isatty", return_value=is_tty), \
+                        patch.object(extract, "read_stderr_input", return_value=answer) as prompt, \
+                        patch.object(extract, "CONTENT_DIR", str(content)), \
+                        patch.object(extract, "ASSETS_DIR", str(root / "assets")), \
+                        patch.object(extract, "LOCAL_IMG_DIR", str(root / "local")), \
+                        patch.object(extract, "resolve_config") as config, \
+                        patch.object(extract, "extract_pptx_data") as conversion, \
+                        patch.object(extract, "urlopen") as network, \
+                        contextlib.redirect_stderr(stderr):
+                    self.assertEqual(extract.main(), 0)
+                config.assert_not_called()
+                conversion.assert_not_called()
+                network.assert_not_called()
+                self.assertEqual(prompt.called, is_tty and not flags)
+                for directory in (root / "assets" / "8-2", root / "local" / "8-2"):
+                    self.assertEqual((directory / "unused.png").exists(), not deleted)
+                    for name in ("keep.png", "shared.jpg", "some image.png", "notes.txt"):
+                        self.assertTrue((directory / name).is_file())
+                    self.assertIn(str(directory / "unused.png"), stderr.getvalue())
+                if deleted:
+                    self.assertLess(
+                        stderr.getvalue().index(str(root / "local" / "8-2" / "unused.png")),
+                        stderr.getvalue().index("Deleted:"),
+                    )
+                self.assertIn("npm run web:sync-arasaac", stderr.getvalue())
+                self.assertTrue(stderr.getvalue().strip().endswith("(runs sync-arasaac.mjs)."))
+
+    def test_cleanup_scopes_bare_filenames_and_preserves_explicit_cross_unit_references(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            content = root / "content" / "en" / "courses"
+            localized = root / "content" / "es" / "courses"
+            content.mkdir(parents=True)
+            localized.mkdir(parents=True)
+            (content / "8-2.mdoc").write_text("No images", encoding="utf-8")
+            (localized / "8-2.mdoc").write_text(
+                '![keep](localized.png)', encoding="utf-8"
+            )
+            (content / "8-3.mdoc").write_text(
+                '![other](@admin-assets/images/courses/8-3/slide_1_Freeform_7.png)\n'
+                '![other](@admin-assets/images/courses/108-2/suffix.png)\n'
+                '![shared](@admin-assets/images/courses/%38%2D2/shared%20image.png)\n',
+                encoding="utf-8",
+            )
+            for directory in (root / "assets" / "8-2", root / "local" / "8-2"):
+                directory.mkdir(parents=True)
+                for name in ("slide_1_Freeform_7.png", "suffix.png", "localized.png", "shared image.png"):
+                    (directory / name).write_bytes(b"image")
+            stderr = io.StringIO()
+            with patch.object(extract, "CONTENT_DIR", str(content)), \
+                    patch.object(extract, "ASSETS_DIR", str(root / "assets")), \
+                    patch.object(extract, "LOCAL_IMG_DIR", str(root / "local")), \
+                    contextlib.redirect_stderr(stderr):
+                self.assertFalse(extract.clean_unused_images("8-2", prune_images=True))
+            for directory in (root / "assets" / "8-2", root / "local" / "8-2"):
+                for name in ("slide_1_Freeform_7.png", "suffix.png"):
+                    self.assertFalse((directory / name).exists())
+                    self.assertIn(str(directory / name), stderr.getvalue())
+                for name in ("localized.png", "shared image.png"):
+                    self.assertTrue((directory / name).is_file())
+                    self.assertNotIn(str(directory / name), stderr.getvalue())
+
+    def test_conversion_dry_run_reports_without_modifying_staging_or_assets(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pptx_path = root / "8.2 - Example.pptx"
+            presentation = Presentation()
+            slide = presentation.slides.add_slide(presentation.slide_layouts[6])
+            image = io.BytesIO()
+            Image.new("RGB", (10, 10), "white").save(image, format="PNG")
+            image.seek(0)
+            picture = slide.shapes.add_picture(image, Inches(1), Inches(2), Inches(1), Inches(1))
+            image_name = f"slide_1_{picture.name.replace(' ', '_')}.png"
+            presentation.save(pptx_path)
+            local = root / "local" / "8-2"
+            assets = root / "assets" / "8-2"
+            content = root / "content" / "en" / "courses"
+            for directory in (local, assets, content):
+                directory.mkdir(parents=True)
+            (content / "8-2.mdoc").write_text("No images", encoding="utf-8")
+            (local / image_name).write_bytes(b"existing")
+            (assets / "unused.png").write_bytes(b"existing")
+            stderr = io.StringIO()
+            with patch.object(extract, "CONTENT_DIR", str(content)), \
+                    patch.object(extract, "ASSETS_DIR", str(root / "assets")), \
+                    patch.object(extract, "LOCAL_IMG_DIR", str(root / "local")), \
+                    patch.object(extract, "urlopen", return_value=io.BytesIO(b"Schema")), \
+                    patch.object(extract, "read_stderr_input") as prompt, \
+                    contextlib.redirect_stdout(io.StringIO()), \
+                    contextlib.redirect_stderr(stderr):
+                self.assertEqual(extract.extract_pptx_data("api", True, {}, str(pptx_path), True), 0)
+            prompt.assert_not_called()
+            self.assertEqual((local / image_name).read_bytes(), b"existing")
+            self.assertEqual((assets / "unused.png").read_bytes(), b"existing")
+            self.assertIn(str(local / image_name), stderr.getvalue())
+            self.assertIn(str(assets / "unused.png"), stderr.getvalue())
+            self.assertNotIn("sync-arasaac", stderr.getvalue())
+
+    def test_cleanup_only_requires_existing_safe_unit(self):
+        with tempfile.TemporaryDirectory() as temp, \
+                patch.object(extract, "CONTENT_DIR", str(Path(temp) / "content" / "en" / "courses")), \
+                contextlib.redirect_stderr(io.StringIO()):
+            for arguments in ([], ["--unit", "../8"], ["--unit", "8", "--file", "x.pptx"]):
+                with self.subTest(arguments=arguments), \
+                        patch.object(sys, "argv", ["converter", "--clean-images-only", *arguments]), \
+                        self.assertRaises(SystemExit) as error:
+                    extract.main()
+                self.assertEqual(error.exception.code, 2)
+            with patch.object(sys, "argv", ["converter", "--clean-images-only", "--unit", "8"]):
+                self.assertEqual(extract.main(), 1)
+
+    def test_conversion_copies_only_current_images_and_reminds_arasaac(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pptx_path = root / "8.2 - Example.pptx"
+            presentation = Presentation()
+            slide = presentation.slides.add_slide(presentation.slide_layouts[6])
+            image = io.BytesIO()
+            Image.new("RGB", (10, 10), "white").save(image, format="PNG")
+            image.seek(0)
+            picture = slide.shapes.add_picture(image, Inches(1), Inches(2), Inches(1), Inches(1))
+            image_name = f"slide_1_{picture.name.replace(' ', '_')}.png"
+            presentation.save(pptx_path)
+            local = root / "local" / "8-2"
+            local.mkdir(parents=True)
+            (local / "stale.png").write_bytes(b"stale")
+            content = root / "content" / "en" / "courses"
+            response = f'![]({image_name})\n{{% arasaac #123 alt="example" /%}}'
+            stderr = io.StringIO()
+            with patch.object(extract, "CONTENT_DIR", str(content)), \
+                    patch.object(extract, "ASSETS_DIR", str(root / "assets")), \
+                    patch.object(extract, "LOCAL_IMG_DIR", str(root / "local")), \
+                    patch.object(extract, "urlopen", return_value=io.BytesIO(b"Schema")), \
+                    patch.object(extract, "call_llm_api", return_value=response), \
+                    contextlib.redirect_stderr(stderr):
+                self.assertEqual(extract.extract_pptx_data("api", False, {}, str(pptx_path), True), 0)
+            self.assertTrue((root / "assets" / "8-2" / image_name).is_file())
+            self.assertIn(
+                f'![](@admin-assets/images/courses/8-2/{image_name})',
+                (content / "8-2.mdoc").read_text(encoding="utf-8"),
+            )
+            self.assertFalse((root / "assets" / "8-2" / "stale.png").exists())
+            self.assertFalse((local / "stale.png").exists())
+            self.assertIn("npm run web:sync-arasaac", stderr.getvalue())
+            self.assertTrue(stderr.getvalue().strip().endswith("(runs sync-arasaac.mjs)."))
 
     def test_api_error_does_not_stop_batch(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -550,13 +766,16 @@ class ExtractTests(unittest.TestCase):
                     patch.object(extract.glob, "glob", return_value=paths), \
                     patch.object(extract, "urlopen", return_value=io.BytesIO(b"Schema")), \
                     patch.object(extract, "call_llm_api", side_effect=[error, "Markdoc"]) as api, \
-                    patch.object(extract, "postprocess_and_save") as save, \
+                    patch.object(extract, "postprocess_and_save", return_value=False) as save, \
                     contextlib.redirect_stdout(io.StringIO()) as stdout, \
                     contextlib.redirect_stderr(stderr):
                 result = extract.extract_pptx_data("api", False, {})
             self.assertEqual(result, 0)
             self.assertEqual(api.call_count, 2)
-            save.assert_called_once_with("Markdoc", "2", "Unit 2", "2", str(root / "images" / "2"))
+            save.assert_called_once_with(
+                "Markdoc", "2", "Unit 2", "2", str(root / "images" / "2"),
+                set(), False, False,
+            )
             self.assertIn("LLM API request failed for 1 - Unit 1.pptx", stderr.getvalue())
             self.assertEqual(stdout.getvalue(), "")
 

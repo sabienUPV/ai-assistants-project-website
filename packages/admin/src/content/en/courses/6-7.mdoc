@@ -4,13 +4,13 @@ title: 'Evaluation quiz'
 ---
 
 {% slideshow %}
-{% slide title="Evaluation quiz" align="center" hideNavigation=false %}
+{% slide title="Evaluation quiz" align="center" %}
 **AI and Mobility**
 
-![slide_1_Freeform_7.png](@admin-assets/images/courses/6-7/slide_1_Freeform_7.png)
+{% arasaac #16885 alt="raise hand" /%}
 {% /slide %}
 
-{% slide title="Instructions" align="center" hideNavigation=false %}
+{% slide title="Instructions" align="center" %}
 This document is a quiz to use in class.
 
 It helps you check what you learned today.
@@ -29,7 +29,7 @@ False
 {% /columns %}
 {% /slide %}
 
-{% quiz %}
+{% quiz cover=true %}
 {% question
    prompt="The AI assistant can help me find the next bus."
    image="@admin-assets/images/courses/6-7/slide_3_Freeform_8.png"
@@ -39,13 +39,13 @@ False
 {% question
    prompt="It is safe to tell the assistant my home address."
    image="@admin-assets/images/courses/6-7/slide_5_Freeform_6.png"
-   imageAlt="Telling the assistant your home address"
+   imageAlt="Telling the assistant my home address"
    answers=[{text: "True", isCorrect: false, image: "@admin-assets/images/courses/6-7/slide_2_Freeform_8.png"}, {text: "False", isCorrect: true, image: "@admin-assets/images/courses/6-7/slide_2_Freeform_9.png"}] /%}
 
 {% question
    prompt="\"Where is a pharmacy near Termini station?\" is a correct prompt. It has a need and a place."
    image="@admin-assets/images/courses/6-7/slide_7_Freeform_6.png"
-   imageAlt="Pharmacy prompt example"
+   imageAlt="Pharmacy near Termini station prompt"
    answers=[{text: "True", isCorrect: true, image: "@admin-assets/images/courses/6-7/slide_2_Freeform_8.png"}, {text: "False", isCorrect: false, image: "@admin-assets/images/courses/6-7/slide_2_Freeform_9.png"}] /%}
 
 {% question
@@ -57,7 +57,7 @@ False
 {% question
    prompt="With internet search, the assistant is never wrong."
    image="@admin-assets/images/courses/6-7/slide_11_Freeform_6.png"
-   imageAlt="Internet search accuracy"
+   imageAlt="Internet search assistant"
    answers=[{text: "True", isCorrect: false, image: "@admin-assets/images/courses/6-7/slide_2_Freeform_8.png"}, {text: "False", isCorrect: true, image: "@admin-assets/images/courses/6-7/slide_2_Freeform_9.png"}] /%}
 {% /quiz %}
 {% /slideshow %}
