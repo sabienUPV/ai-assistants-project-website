@@ -6,8 +6,8 @@
  * from the extension and routed to the appropriate processor.
  *
  * Usage:
- *   npx tsx packages/core/src/utils/llm/cli.ts -g "*.mdoc" -l es de -i ./content/en/posts
- *   npx tsx packages/core/src/utils/llm/cli.ts -g "ai-solutions_en.csv" -l es pt -i ./content/ai-solutions
+ *   npx tsx packages/core/src/utils/llm-translator/cli.ts -g "*.mdoc" -l es de -i ./content/en/posts
+ *   npx tsx packages/core/src/utils/llm-translator/cli.ts -g "ai-solutions_en.csv" -l es pt -i ./content/ai-solutions
  */
 
 import fs from 'node:fs/promises';

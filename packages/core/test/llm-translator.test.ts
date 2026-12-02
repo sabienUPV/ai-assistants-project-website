@@ -6,10 +6,10 @@ import {
   PROTECTED_PATTERNS,
   DEFAULT_SKIP_COLUMNS,
   resolveTranslatableHeaders,
-} from '../src/utils/llm/index.js';
-import { processCsvDocument } from '../src/utils/llm/processors/process-csv.js';
-import { processMarkdocDocument } from '../src/utils/llm/processors/process-markdoc.js';
-import { resolveOutputPath } from '../src/utils/llm/cli.js';
+} from '../src/utils/llm-translator/index.js';
+import { processCsvDocument } from '../src/utils/llm-translator/processors/process-csv.js';
+import { processMarkdocDocument } from '../src/utils/llm-translator/processors/process-markdoc.js';
+import { resolveOutputPath } from '../src/utils/llm-translator/cli.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
