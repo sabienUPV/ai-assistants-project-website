@@ -1,3 +1,4 @@
+from copy import deepcopy
 import contextlib
 import io
 import os
@@ -385,6 +386,102 @@ class ExtractTests(unittest.TestCase):
             self.assertNotIn("Possible answer box", image_lines[0])
             self.assertIn("My answer: __________", data)
             self.assertRegex(data, r"W:0\.30, H:0\.13\] Text: My answer:")
+
+    def test_arasaac_descr_on_freeform_image_fill_is_not_saved_locally(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pptx_path = root / "1 - Example.pptx"
+            presentation = Presentation()
+            slide = presentation.slides.add_slide(presentation.slide_layouts[6])
+            image = io.BytesIO()
+            Image.new("RGB", (10, 10), "white").save(image, format="PNG")
+
+            image.seek(0)
+            source_picture = slide.shapes.add_picture(
+                image, Inches(4), Inches(2), Inches(1), Inches(1)
+            )
+            freeform_builder = slide.shapes.build_freeform(Inches(1), Inches(2))
+            freeform_builder.add_line_segments([
+                (Inches(3), Inches(2)),
+                (Inches(3), Inches(4)),
+                (Inches(1), Inches(4)),
+            ], close=True)
+            pictogram = freeform_builder.convert_to_shape()
+            pictogram._element.spPr.append(deepcopy(source_picture._element.blipFill))
+            source_picture._element.getparent().remove(source_picture._element)
+            self.assertTrue(pictogram._element.xpath(".//a:blip"))
+            pictogram._element.xpath(".//p:cNvPr")[0].set(
+                "descr", "16885\nraise\n hand"
+            )
+            image.seek(0)
+            picture = slide.shapes.add_picture(
+                image, Inches(4), Inches(2), Inches(1), Inches(1)
+            )
+            picture_name = picture.name.replace(" ", "_")
+            picture._element.xpath(".//p:cNvPr")[0].set("descr", "24680")
+            presentation.save(pptx_path)
+
+            image_dir = root / "images" / "1"
+            with patch.object(extract, "LOCAL_IMG_DIR", str(root / "images")), \
+                    patch.object(extract, "urlopen", side_effect=OSError("offline")), \
+                    contextlib.redirect_stdout(io.StringIO()) as stdout, \
+                    contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(
+                    extract.extract_pptx_data("manual", True, {}, str(pptx_path)),
+                    0,
+                )
+
+            prompt = stdout.getvalue()
+            data = prompt.split("<input>\n", 1)[1]
+            self.assertRegex(
+                data,
+                r"\[X:[\d.]+, Y:[\d.]+, W:[\d.]+, H:[\d.]+\] "
+                r'Arasaac: \[ID: 16885, Alt: "raise hand"\]',
+            )
+            self.assertIn(f'Arasaac: [ID: 24680, Alt: "{picture_name}"]', data)
+            self.assertIn("required `#<ID>` shortcut", prompt)
+            self.assertIn("required `alt` attribute", prompt)
+            self.assertEqual(list(image_dir.iterdir()), [])
+
+    def test_regular_image_descr_is_alt_text_with_filename_fallback(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pptx_path = root / "1 - Example.pptx"
+            presentation = Presentation()
+            slide = presentation.slides.add_slide(presentation.slide_layouts[6])
+            image = io.BytesIO()
+            Image.new("RGB", (10, 10), "white").save(image, format="PNG")
+
+            described_image = slide.shapes.add_picture(
+                image, Inches(1), Inches(2), Inches(2), Inches(2)
+            )
+            described_image._element.xpath(".//p:cNvPr")[0].set(
+                "descr", "A person waving\n hello"
+            )
+            image.seek(0)
+            fallback_image = slide.shapes.add_picture(
+                image, Inches(4), Inches(2), Inches(2), Inches(2)
+            )
+            fallback_image._element.xpath(".//p:cNvPr")[0].attrib.pop("descr", None)
+            fallback_image_name = (
+                f"slide_1_{fallback_image.name.replace(' ', '_')}.png"
+            )
+            presentation.save(pptx_path)
+
+            image_dir = root / "images" / "1"
+            with patch.object(extract, "LOCAL_IMG_DIR", str(root / "images")), \
+                    patch.object(extract, "urlopen", side_effect=OSError("offline")), \
+                    contextlib.redirect_stdout(io.StringIO()) as stdout, \
+                    contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(
+                    extract.extract_pptx_data("manual", True, {}, str(pptx_path)),
+                    0,
+                )
+
+            data = stdout.getvalue().split("<input>\n", 1)[1]
+            self.assertIn("Image: ![A person waving hello]()", data)
+            self.assertIn(f"Image: ![{fallback_image_name}]()", data)
+            self.assertTrue((image_dir / fallback_image_name).is_file())
 
     def test_postprocessing_saves_frontmatter_images_and_deduplicated_titles(self):
         response = (

@@ -26,9 +26,12 @@ Press Ctrl+C to stop the batch, including while waiting for an LLM response.
 The in-flight request may still complete on the server.
 
 The spatial prompt includes image and text bounds and flags images containing
-the center of underscore text as possible answer boxes. The model must use the exercise
-context to distinguish placeholders from illustrations and convert written
-answers to full-width `textInput` blocks inside an `activity`. Each input has
+the center of underscore text as possible answer boxes. PowerPoint shape
+descriptions provide image alt text; descriptions beginning with a numeric
+ARASAAC ID are represented as pictograms and are not saved as duplicate local
+images. The model must use the exercise context to distinguish placeholders
+from illustrations and convert written answers to full-width `textInput` blocks
+inside an `activity`. Each input has
 an exercise-specific accessible label; the activity holds English AI feedback
 guidance for all answers together. Review generated Markdoc,
 especially the classification of boxes and any remaining blank lines.

@@ -517,11 +517,31 @@ def extract_pptx_data(mode, dry_run, config, selected_file=None):
                     
                     shape_type = getattr(shape, 'shape_type', None)
                     name = getattr(shape, 'name', 'Element').replace(" ", "_")
+                    descr_values = shape._element.xpath(".//p:cNvPr/@descr")
+                    descr = descr_values[0] if descr_values else ""
                     
                     text_content = extract_rich_text(shape)
                     
                     # LOGO FILTER: Ignore visual elements in the upper threshold (using absolute top)
                     if top_y < logo_threshold and not text_content:
+                        return
+
+                    descr_lines = descr.splitlines()
+                    if descr_lines and re.fullmatch(r"\d+", descr_lines[0].strip()):
+                        arasaac_id = descr_lines[0].strip()
+                        arasaac_alt = " ".join(
+                            line.strip() for line in descr_lines[1:] if line.strip()
+                        )
+                        if len(descr_lines) == 1:
+                            arasaac_alt = name
+                        elements.append({
+                            "type": "Arasaac",
+                            "content": f'[ID: {arasaac_id}, Alt: "{arasaac_alt}"]',
+                            "x": center_x,
+                            "y": center_y,
+                            "width": shape.width / slide_width,
+                            "height": shape.height / slide_height,
+                        })
                         return
                         
                     if text_content:
@@ -602,9 +622,12 @@ def extract_pptx_data(mode, dry_run, config, selected_file=None):
                                 f.write(blob)
                                 
                             # Prepare clean Markdown image syntax for LLM context (paths resolved in post-processing)
+                            image_alt = " ".join(
+                                line.strip() for line in descr.splitlines() if line.strip()
+                            ) or image_name
                             elements.append({
                                 "type": "Image", 
-                                "content": f"![{image_name}]()", 
+                                "content": f"![{image_alt}]()",
                                 "x": center_x, 
                                 "y": center_y,
                                 "width": shape.width / slide_width,
@@ -618,7 +641,7 @@ def extract_pptx_data(mode, dry_run, config, selected_file=None):
                 elements.sort(key=lambda e: (round(e["y"], 2), e["x"]))
 
                 for el in elements:
-                    if el["type"] in ("Text", "Image", "CardFrame"):
+                    if el["type"] in ("Text", "Image", "CardFrame", "Arasaac"):
                         hint = ""
                         if el["type"] == "Image":
                             for text in elements:
@@ -674,7 +697,7 @@ If the fetched schema or its examples conflict with Rules 9, 10, or 12, follow t
 4. Paragraph Splitting (The Y Axis): A text block may contain multiple paragraphs separated by ` \\n `. Keep body text and a neighboring side illustration together in columns even if their center Y values differ. If multiple images are stacked vertically on one side and a single multi-paragraph text block is on the other, split the text by `\\n` and pair paragraphs with their corresponding images based on vertical position in separate {{% columns %}} blocks, preserving left-to-right order.
 5. Verbatim Easy Read Paragraph Spacing - CRITICAL: NEVER rewrite, paraphrase, summarize, add, or omit any words from the source text, except for splitting and adapting blank-containing prompts as described in Rule 12. Separate every standalone sentence, paragraph, and lead-in with a blank line (`\\n\\n`) so Markdoc renders distinct `<p>` blocks for Easy Read accessibility. For mid-sentence line wraps where ` \\n ` splits an incomplete sentence across lines (for example, `"Say what you **need,** the **place** and \\n the **time**"`), join the lines into one continuous sentence with a single space. Keep bullet lists (`- ...`) grouped together, with blank lines before and after each list.
 6. Rich Text Preservation: Preserve Markdown bold (`**text**`) and bullets (`- text`) from the extracted text exactly in the final output.
-7. Images: Render illustrations using standard Markdown syntax based on the input data. Do not alter filenames. Answer placeholders are the exception described in Rule 12.
+7. Images and ARASAAC: Render regular illustrations using standard Markdown syntax based on the input data. Use the `descr` text supplied as the Markdown image alt text; when it is absent, use the provided filename. Do not alter filenames. For each `Arasaac: [ID: ..., Alt: "..."]` element, render a `{{% arasaac %}}` tag instead of Markdown image syntax, using the required `#<ID>` shortcut (equivalent to `id="<ID>"`) and required `alt` attribute. Add `size` in pixels only when the visual layout calls for a non-default size; otherwise use the schema default. Preserve the pictogram's spatial position in layouts such as `{{% columns %}}` and follow the quiz rules for question and answer illustrations. Never put an ARASAAC tag inside `{{% textInput %}}` or an invented non-card wrapper, and do not wrap it in a flashcard unless the slide genuinely contains a set of physical classroom game cards. Answer placeholders are the exception described in Rule 12.
 8. Title Deduplication: Once a text block is used as the slide's `title` attribute, do not repeat it inside the slide body (for example, do not write `### Title` or `**Title**` at the top).
 9. Full-Width Interactive Components: Place each `{{% activity %}}` at the slide root, outside columns, with its immediate action prompts and `{{% textInput %}}` blocks inside it. Close any context or illustration columns before the activity. Standalone textInput blocks must also be full-width and outside columns. Follow Rule 11 for quizzes.
 10. Semantic Flashcard Conversion: Use `{{% flashcard %}}` strictly and exclusively for sets of printable, cuttable physical classroom game cards that learners with intellectual disabilities hold up or select, such as 2–4 parallel cards representing actions, feelings, needs, or scenarios. Do not use flashcards merely because a title contains "card" (for example, "My reflection card") or a frame is visible. Never wrap slide instructions, tips, callouts, or answer placeholders in flashcards.
