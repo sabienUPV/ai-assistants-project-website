@@ -529,7 +529,9 @@ def extract_pptx_data(mode, dry_run, config, selected_file=None):
                             "type": "Text", 
                             "content": text_content, 
                             "x": center_x, 
-                            "y": center_y
+                            "y": center_y,
+                            "width": shape.width / slide_width,
+                            "height": shape.height / slide_height,
                         })
                     else:
                         blob = None
@@ -604,7 +606,9 @@ def extract_pptx_data(mode, dry_run, config, selected_file=None):
                                 "type": "Image", 
                                 "content": f"![{image_name}]()", 
                                 "x": center_x, 
-                                "y": center_y
+                                "y": center_y,
+                                "width": shape.width / slide_width,
+                                "height": shape.height / slide_height,
                             })
 
                 for shape in slide.shapes:
@@ -614,11 +618,22 @@ def extract_pptx_data(mode, dry_run, config, selected_file=None):
                 elements.sort(key=lambda e: (round(e["y"], 2), e["x"]))
 
                 for el in elements:
-                    if el["type"] == "CardFrame":
+                    if el["type"] in ("Text", "Image", "CardFrame"):
+                        hint = ""
+                        if el["type"] == "Image":
+                            for text in elements:
+                                if (
+                                    text["type"] == "Text"
+                                    and re.search(r"_{3,}", text["content"])
+                                    and abs(text["x"] - el["x"]) <= el["width"] / 2
+                                    and abs(text["y"] - el["y"]) <= el["height"] / 2
+                                ):
+                                    hint = " [Possible answer box: contains text with underscores]"
+                                    break
                         spatial_data_output.append(
                             f"[X:{el['x']:.2f}, Y:{el['y']:.2f}, "
                             f"W:{el['width']:.2f}, H:{el['height']:.2f}] "
-                            f"CardFrame: {el['content']}"
+                            f"{el['type']}: {el['content']}{hint}"
                         )
                     else:
                         spatial_data_output.append(
@@ -656,13 +671,20 @@ You must apply these logical rules to build the Markdoc layout:
 2. Slideshow Wrapping: Wrap the output in a single {{% slideshow %}} component. By default, wrap each `--- SLIDE X ---` in a {{% slide title="[Extracted Title]" %}} tag. Quiz merging described in Rule 11 is the exception to the one-slide-to-one-Markdoc-slide rule. The title is usually the text element with the lowest Y value.
 3. Column Layouts (The X Axis): If you detect elements positioned on opposite sides of the screen (e.g., an image at X:0.10 and text at X:0.50), use the {{% columns %}} and {{% column %}} tags to recreate the visual layout.
 4. Paragraph Splitting (The Y Axis): A text block may contain multiple paragraphs separated by ` \\n `. If multiple images are stacked vertically on one side (different Y values) and a single multi-paragraph text block is on the other, split the text block by `\\n` and pair each paragraph with its corresponding image (based on similar Y heights) inside separate {{% columns %}} blocks.
-5. Verbatim Easy Read Paragraph Spacing - CRITICAL: NEVER rewrite, paraphrase, summarize, add, or omit any words from the source text. Separate every standalone sentence, paragraph, and lead-in with a blank line (`\\n\\n`) so Markdoc renders distinct `<p>` blocks for Easy Read accessibility. For mid-sentence line wraps where ` \\n ` splits an incomplete sentence across lines (for example, `"Say what you **need,** the **place** and \\n the **time**"`), join the lines into one continuous sentence with a single space. Keep bullet lists (`- ...`) grouped together, with blank lines before and after each list.
+5. Verbatim Easy Read Paragraph Spacing - CRITICAL: NEVER rewrite, paraphrase, summarize, add, or omit any words from the source text, except for replacing answer placeholders as described in Rule 12. Separate every standalone sentence, paragraph, and lead-in with a blank line (`\\n\\n`) so Markdoc renders distinct `<p>` blocks for Easy Read accessibility. For mid-sentence line wraps where ` \\n ` splits an incomplete sentence across lines (for example, `"Say what you **need,** the **place** and \\n the **time**"`), join the lines into one continuous sentence with a single space. Keep bullet lists (`- ...`) grouped together, with blank lines before and after each list.
 6. Rich Text Preservation: Preserve Markdown bold (`**text**`) and bullets (`- text`) from the extracted text exactly in the final output.
-7. Images: Render images using standard Markdown syntax based on the input data. Do not alter filenames.
+7. Images: Render illustrations using standard Markdown syntax based on the input data. Do not alter filenames. Answer placeholders are the exception described in Rule 12.
 8. Title Deduplication: Once a text block is used as the slide's `title` attribute, do not repeat it inside the slide body (for example, do not write `### Title` or `**Title**` at the top).
 9. Full-Width Interactive Components: Interactive components (e.g., `{{% textInput %}}`, `{{% quiz %}}`) and any immediate action prompt or challenge text directly preceding them (e.g., "**Your challenge:** ...") must never be placed inside a `{{% column %}}`. If the slide uses `{{% columns %}}` for context or images, close the columns block before rendering the action prompt and interactive component, keeping them at the slide root.
 10. Semantic Flashcard Conversion: When a slide represents cards (for example, a title containing "card" or "cards" such as "Need cards" or "Problem card", elements grouped inside `CardFrame` bounds, or 2–4 parallel columns each containing a small image/icon and a short bold phrase), wrap each card's content in a `{{% flashcard %}}` inside its corresponding `{{% column %}}`.
 11. Semantic Quiz Merging: When slides form an evaluation quiz or sequential `Question N` / `True or False N` followed by `Answer N` slides, merge all question/answer pairs into a single `{{% quiz %}}` block placed directly inside `{{% slideshow %}}` (DO NOT wrap `{{% quiz %}}` inside a `{{% slide %}}` tag, because each `{{% question %}}` renders its own slide). Map the question's main illustration to the question's `image` attribute. Set `isCorrect` from the Answer slide and place any extra feedback text from that slide in the correct answer's `explanation`. Never attach an image from an `Answer N` slide to only one answer choice, because that reveals the correct answer before the learner clicks. Only set `answers[].image` when every option has a corresponding choice pictogram, such as using the shared True and False icons from the instructions slide for every option with that text; otherwise omit `answers[].image` for all options. This is the exception to Rule 2's one-to-one slide mapping.
+12. Written Answers and Reflection: Replace underscore blanks or drawn lines/boxes intended for learners to write in with full-width, self-closing `{{% textInput label="..." contextForAI="..." /%}}` blocks, never a new tag or an inline input. Preserve the exercise's original words visibly before each input, but omit the underscores and do not render the corresponding placeholder box or line as an image, separator, or flashcard. Use a separate input for each distinct question; for a single sentence with multiple blanks, preserve the complete sentence without underscores and use one multiline input for the whole answer. Set label to a concise accessible name in the slide's language identifying that specific answer, and contextForAI to helpful English guidance tailored to the exercise, allowing personal answers without inventing a single correct answer. For example:
+
+One AI tool I want to try:
+
+{{% textInput label="One AI tool I want to try" contextForAI="Encourage the learner to name an AI tool they want to try; accept their own choice." /%}}
+
+Use the slide text, coordinates and dimensions to decide whether an Image, CardFrame, Vector or Separator is an answer area. A "Possible answer box" hint only indicates an image overlapping underscore text; it is not proof. A plain empty box near a request to write can also be an answer area. Preserve genuine illustrations and decorative cards, and do not create inputs on slides that do not ask learners to write. This rule takes precedence over Rules 7 and 10 for answer placeholders.
 
 Input Data:
 Process the following slides and generate the clean Markdoc code. Do not include explanations, just output the .mdoc code.

@@ -556,6 +556,7 @@ const createComponents = (collectionName: string) => ({
     label: 'Text Input',
     description: markdocTagAttributes.textInput.description,
     schema: {
+      label: fields.text({ label: 'Accessible label' }),
       contextForAI: fields.text({ label: 'Context for AI', multiline: true }),
     } satisfies Record<keyof TextInputSchema, ComponentSchema>,
     ContentView: (props) => {

@@ -207,7 +207,12 @@ export const markdocTagAttributes = {
   },
   textInput: {
     description: "A text input area for users to practice writing prompts or answer open questions. Can be enhanced with AI feedback.",
+    contextForLLM: "For written answers, fill-in-the-blank exercises and reflection, use full-width textInput blocks after the visible prompt. Replace answer placeholders, not illustrations. Use one input per distinct question, or one for a sentence with multiple blanks; set a concise accessible label in the content language and contextForAI to exercise-specific English guidance that accepts personal answers.",
     attributes: {
+      label: {
+        type: String,
+        description: "Accessible name for this answer, in the content language. Match the visible prompt and distinguish multiple inputs.",
+      },
       contextForAI: {
         type: String,
         description: "Hidden instructions (in English) for the AI to evaluate the user's input (e.g., 'Check if the user included time, place, and budget'). This is only used if the AI integration is enabled at a project level.",

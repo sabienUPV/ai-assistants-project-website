@@ -4,6 +4,7 @@
 
   // Define component props using the $props() rune
   let {
+    label = undefined,
     contextForAI = undefined,
     maxCharacters = 500,
     placeholderText,
@@ -12,6 +13,7 @@
     errorMessage,
     tooLongMessage
   }: {
+    label?: string;
     contextForAI?: string;
     maxCharacters?: number;
     placeholderText: string;
@@ -80,6 +82,7 @@
       class="prompt-textarea" 
       class:error-border={isOverLimit}
       class:error-text={isOverLimit}
+      aria-label={label || placeholderText}
       placeholder={placeholderText}
       rows="4"
       bind:value={userText}

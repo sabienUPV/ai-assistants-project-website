@@ -19,9 +19,8 @@ try {
     python -m pip install -q -r requirements.txt
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-    # Run the Python script to extract data
-    Write-Host "Running the data extraction script..."
-    python extract.py @args
+    Write-Host "Running the PowerPoint to Markdoc converter..."
+    python convert_pptx_to_mdoc.py @args
     exit $LASTEXITCODE
 } finally {
     Pop-Location

@@ -6,12 +6,13 @@ interface Props extends TextInputSchema {
   maxCharacters?: number;
 }
 
-const { contextForAI, maxCharacters = 500 } = Astro.props;
+const { label, contextForAI, maxCharacters = 500 } = Astro.props;
 const { t } = Astro.locals;
 ---
 
 <TextInputSvelte
   client:visible
+  label={label}
   contextForAI={contextForAI}
   maxCharacters={maxCharacters}
   placeholderText={t('ai_integration_text_input_placeholder')}

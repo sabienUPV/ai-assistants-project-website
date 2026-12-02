@@ -106,6 +106,11 @@ async function processNode(node: MarkdocNode, sourceLang: Locale, targetLang: Lo
     return;
   }
 
+  if (node.type === 'tag' && node.tag === 'textInput' && typeof node.attributes.label === 'string'
+      && containsAnyLetterOrNumberRegex.test(node.attributes.label)) {
+    node.attributes.label = await translateText(node.attributes.label, sourceLang, targetLang, ollamaUrl, llmModel);
+  }
+
   // First, check if the node is a safe block node (like a paragraph or heading) that can be translated as a whole
   if (isSafeMarkdownBlockNode(node)) {
     await processSafeMarkdownBlockNode(node, sourceLang, targetLang, ollamaUrl, llmModel);

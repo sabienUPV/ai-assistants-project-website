@@ -10,12 +10,13 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from openai import APIError
+from PIL import Image
 from pptx import Presentation
 from pptx.dml.color import RGBColor
 from pptx.enum.shapes import MSO_SHAPE
 from pptx.util import Inches
 
-import extract
+import convert_pptx_to_mdoc as extract
 
 
 class ExtractTests(unittest.TestCase):
@@ -55,7 +56,7 @@ class ExtractTests(unittest.TestCase):
                 encoding="utf-8",
             )
             args = extract.build_parser().parse_args(["--api-key", "cli-key"])
-            with patch.object(extract, "__file__", str(script_dir / "extract.py")):
+            with patch.object(extract, "__file__", str(script_dir / "convert_pptx_to_mdoc.py")):
                 with patch.dict(os.environ, {"LLM_MODEL": "env-model"}, clear=True):
                     config = extract.resolve_config(args)
             self.assertEqual(config, {
@@ -65,7 +66,7 @@ class ExtractTests(unittest.TestCase):
             })
 
             (script_dir / ".env").write_text("LLM_MODEL=local-model\n", encoding="utf-8")
-            with patch.object(extract, "__file__", str(script_dir / "extract.py")):
+            with patch.object(extract, "__file__", str(script_dir / "convert_pptx_to_mdoc.py")):
                 with patch.dict(os.environ, {}, clear=True):
                     defaults = extract.resolve_config(extract.build_parser().parse_args([]))
             self.assertEqual(defaults, {
@@ -83,7 +84,7 @@ class ExtractTests(unittest.TestCase):
         for is_tty in (True, False):
             for yes in (True, False):
                 with self.subTest(is_tty=is_tty, yes=yes):
-                    argv = ["extract.py", "--dry-run"] + (["--yes"] if yes else [])
+                    argv = ["convert_pptx_to_mdoc.py", "--dry-run"] + (["--yes"] if yes else [])
                     with patch.object(sys, "argv", argv), \
                             patch.object(sys.stdin, "isatty", return_value=is_tty), \
                             patch.object(extract, "resolve_config", return_value=config), \
@@ -103,7 +104,7 @@ class ExtractTests(unittest.TestCase):
             slide = presentation.slides.add_slide(presentation.slide_layouts[6])
             slide.shapes.add_textbox(100000, 100000, 3000000, 500000).text = "Example slide"
             presentation.save(pptx_path)
-            with patch.object(sys, "argv", ["extract.py", "--dry-run", "--file", str(pptx_path)]), \
+            with patch.object(sys, "argv", ["convert_pptx_to_mdoc.py", "--dry-run", "--file", str(pptx_path)]), \
                     patch.object(sys.stdin, "isatty", return_value=False), \
                     patch.object(extract, "resolve_config", return_value={}), \
                     patch.object(extract, "LOCAL_IMG_DIR", str(root / "images")), \
@@ -238,7 +239,7 @@ class ExtractTests(unittest.TestCase):
                             return_value=io.BytesIO(response)
                         )
                         stderr = io.StringIO()
-                        with patch.object(sys, "argv", ["extract.py", "--api", "--yes"]), \
+                        with patch.object(sys, "argv", ["convert_pptx_to_mdoc.py", "--api", "--yes"]), \
                                 patch.object(extract, "resolve_config", return_value=config), \
                                 patch.object(extract, "LOCAL_IMG_DIR", str(root / "images")), \
                                 patch.object(extract.glob, "glob", return_value=[str(pptx_path), str(second_path)]), \
@@ -299,7 +300,7 @@ class ExtractTests(unittest.TestCase):
             stderr = io.StringIO()
             config = {"api_key": "key", "base_url": None, "model": "model"}
             try:
-                with patch.object(sys, "argv", ["extract.py", "--api", "--yes"]), \
+                with patch.object(sys, "argv", ["convert_pptx_to_mdoc.py", "--api", "--yes"]), \
                         patch.object(extract, "resolve_config", return_value=config), \
                         patch.object(extract, "INPUT_DIR", str(input_dir)), \
                         patch.object(extract, "LOCAL_IMG_DIR", str(root / "images")), \
@@ -336,7 +337,7 @@ class ExtractTests(unittest.TestCase):
             )
             frame.line.color.rgb = RGBColor(0, 0, 0)
             presentation.save(pptx_path)
-            with patch.object(sys, "argv", ["extract.py", "--dry-run", "--file", str(pptx_path)]), \
+            with patch.object(sys, "argv", ["convert_pptx_to_mdoc.py", "--dry-run", "--file", str(pptx_path)]), \
                     patch.object(sys.stdin, "isatty", return_value=False), \
                     patch.object(extract, "resolve_config", return_value={}), \
                     patch.object(extract, "LOCAL_IMG_DIR", str(root / "images")), \
@@ -348,6 +349,35 @@ class ExtractTests(unittest.TestCase):
                 stdout.getvalue(),
                 r"\[X:0\.30, Y:0\.47, W:0\.40, H:0\.40\] CardFrame: \[Rectangle_1\]",
             )
+
+    def test_spatial_prompt_flags_only_images_overlapping_underscore_answers(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pptx_path = root / "1 - Example.pptx"
+            presentation = Presentation()
+            slide = presentation.slides.add_slide(presentation.slide_layouts[6])
+            image = io.BytesIO()
+            Image.new("RGB", (10, 10), "white").save(image, format="PNG")
+            image.seek(0)
+            slide.shapes.add_picture(image, Inches(1), Inches(3), Inches(5), Inches(2))
+            image.seek(0)
+            slide.shapes.add_picture(image, Inches(7), Inches(2), Inches(2), Inches(2))
+            slide.shapes.add_textbox(Inches(2), Inches(3.5), Inches(3), Inches(1)).text = (
+                "My answer: __________"
+            )
+            presentation.save(pptx_path)
+            with patch.object(extract, "LOCAL_IMG_DIR", str(root / "images")), \
+                    patch.object(extract, "urlopen", side_effect=OSError("offline")), \
+                    contextlib.redirect_stdout(io.StringIO()) as stdout, \
+                    contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(extract.extract_pptx_data("manual", True, {}, str(pptx_path)), 0)
+            data = stdout.getvalue().split("<input>\n", 1)[1]
+            image_lines = [line for line in data.splitlines() if "] Image:" in line]
+            self.assertEqual(len(image_lines), 2)
+            self.assertIn("Possible answer box", image_lines[1])
+            self.assertNotIn("Possible answer box", image_lines[0])
+            self.assertIn("My answer: __________", data)
+            self.assertRegex(data, r"W:0\.30, H:0\.13\] Text: My answer:")
 
     def test_postprocessing_saves_frontmatter_images_and_deduplicated_titles(self):
         response = (
