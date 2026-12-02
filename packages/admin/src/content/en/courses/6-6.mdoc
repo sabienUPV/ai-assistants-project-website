@@ -28,7 +28,6 @@ Check important information in a second place.
 {% /slide %}
 
 {% slide title="My reflection card" %}
-{% flashcard icon="💭" %}
 {% columns %}
 {% column %}
 Keep one idea for this week.
@@ -42,12 +41,15 @@ You can ask for help
 {% /column %}
 {% /columns %}
 
-![slide_3_Freeform_7.png](@admin-assets/images/courses/6-6/slide_3_Freeform_7.png)
+{% activity contextForAI="Accept the learner's personal choice of AI tool and their own question. There is no single correct answer." %}
+One AI tool I want to try:
 
-One AI tool I want to try: ____________________
+{% textInput label="One AI tool I want to try" /%}
 
-One thing I would ask it: ____________________
-{% /flashcard %}
+One thing I would ask it:
+
+{% textInput label="One thing I would ask it" /%}
+{% /activity %}
 {% /slide %}
 
 {% slide title="My personal interest profile" %}
@@ -64,9 +66,15 @@ You can choose your own words.
 {% /column %}
 {% /columns %}
 
-![slide_4_Freeform_6.png](@admin-assets/images/courses/6-6/slide_4_Freeform_6.png)
+{% activity contextForAI="Accept the learner's personal answer about what AI could help with and their reason. There is no single correct answer." %}
+AI could help me with:
 
-AI could help me with _____________________ because _____________________________
+{% textInput label="AI could help me with" /%}
+
+Because:
+
+{% textInput label="Because" /%}
+{% /activity %}
 {% /slide %}
 
 {% slide title="If you would like an example" %}

@@ -157,8 +157,13 @@ Keep this text exactly as is.
   // 6. Translate textInput labels without translating AI instructions or protected content.
   const labelInput = path.join(testDir, 'label_en.mdoc');
   const labelOutput = path.join(testDir, 'label_es.mdoc');
-  await fs.writeFile(labelInput, `{% textInput label="My answer" contextForAI="Accept personal answers" /%}
-{% textInput contextForAI="Keep this guidance" /%}
+  await fs.writeFile(labelInput, `{% activity contextForAI="Accept personal answers" %}
+Write your answer.
+
+{% textInput label="My answer" /%}
+{% textInput /%}
+{% /activity %}
+
 {% notranslate %}
 {% textInput label="Protected label" /%}
 {% /notranslate %}
@@ -179,7 +184,8 @@ Keep this text exactly as is.
   assert(translatedLabels.includes('label="Translated answer"'), 'Text input label translated');
   assert(translatedLabels.includes('contextForAI="Accept personal answers"'), 'AI guidance stays in English');
   assert(translatedLabels.includes('label="Protected label"'), 'Protected labels stay unchanged');
-  assert.strictEqual(prompts.length, 1, 'Only the unprotected label is translated');
+  assert(translatedLabels.includes('\nTranslated answer\n'), 'Activity content translated');
+  assert.strictEqual(prompts.length, 2, 'The activity content and unprotected label are translated');
 
   // Cleanup test directory
   await fs.rm(testDir, { recursive: true, force: true });

@@ -28,9 +28,12 @@ The in-flight request may still complete on the server.
 The spatial prompt includes image and text bounds and flags images containing
 the center of underscore text as possible answer boxes. The model must use the exercise
 context to distinguish placeholders from illustrations and convert written
-answers to full-width `textInput` blocks. Each input has an exercise-specific
-accessible label and English AI feedback guidance. Review generated Markdoc,
+answers to full-width `textInput` blocks inside an `activity`. Each input has
+an exercise-specific accessible label; the activity holds English AI feedback
+guidance for all answers together. Review generated Markdoc,
 especially the classification of boxes and any remaining blank lines.
+The conversion rules take precedence over outdated fetched schema examples for
+activities, text inputs, and flashcards.
 The Markdoc translation CLI translates the accessible label but leaves the
 English AI guidance unchanged.
 

@@ -50,8 +50,14 @@ export type TextInputSchema = {
    */
   label?: string;
   /**
-   * Hidden instructions or context for the AI to evaluate the user's input.
-   * Only used if the AI integration is enabled.
+   * Maximum number of characters allowed for feedback (default: 500).
    */
-  contextForAI?: string;
+  maxCharacters?: number;
+};
+
+export type ActivitySchema = {
+  /**
+   * English instructions for evaluating all responses in the activity together.
+   */
+  contextForAI: string;
 };

@@ -119,6 +119,13 @@ class ExtractTests(unittest.TestCase):
             self.assertIn("System Role:", stdout.getvalue())
             self.assertIn("Example slide", stdout.getvalue())
             self.assertIn('title="GAME: \\"', stdout.getvalue())
+            prompt = stdout.getvalue()
+            self.assertIn('{% activity contextForAI=', prompt)
+            self.assertIn('{% textInput label="Because" /%}', prompt)
+            self.assertIn('strictly and exclusively', prompt)
+            self.assertIn('left-hand element is in the first', prompt)
+            self.assertIn('never put contextForAI on textInput', prompt)
+            self.assertNotIn('{% textInput label="..." contextForAI=', prompt)
             self.assertFalse((root / "content").exists())
             self.assertFalse((root / "assets").exists())
 

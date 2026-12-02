@@ -1,0 +1,18 @@
+---
+import type { ActivitySchema } from '@schemas/common';
+import ActivitySvelte from '@components/client/markdoc/shared/Activity.svelte';
+
+type Props = ActivitySchema;
+const { contextForAI } = Astro.props;
+const { t } = Astro.locals;
+---
+
+<ActivitySvelte
+  client:load
+  contextForAI={contextForAI}
+  buttonText={t('ai_integration_text_input_check_response_button')}
+  loadingMessage={t('ai_integration_api_call_loading_message')}
+  errorMessage={t('ai_integration_api_call_error_message')}
+>
+  <slot />
+</ActivitySvelte>

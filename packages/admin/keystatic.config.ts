@@ -9,7 +9,7 @@ import { slideAlignValues, type SlideSchema } from '@schemas/slide';
 import type { ImageContainerSchema } from '@schemas/image';
 import type { MatchingGameSchema, OrderGameSchema } from '@schemas/games';
 import type { MatchingGamePair, OrderGameItem } from '@core-types/games';
-import type { DecisionButtonSchema, TextInputSchema } from '@schemas/common';
+import type { ActivitySchema, DecisionButtonSchema, TextInputSchema } from '@schemas/common';
 import { slugReservedKeywordsRegex, slugReservedKeywordsMessage, courseUnitRegex, courseUnitValidationMessage } from '@schemas/validation';
 
 // 1. CREAMOS EL TIPO MAPEADO
@@ -557,28 +557,37 @@ const createComponents = (collectionName: string) => ({
     description: markdocTagAttributes.textInput.description,
     schema: {
       label: fields.text({ label: 'Accessible label' }),
-      contextForAI: fields.text({ label: 'Context for AI', multiline: true }),
+      maxCharacters: fields.integer({ label: 'Maximum characters', defaultValue: 500, validation: { min: 1 } }),
     } satisfies Record<keyof TextInputSchema, ComponentSchema>,
     ContentView: (props) => {
-      const { contextForAI } = props.value || {};
-
-      // Non-editable preview in grey of the context for AI
+      const { label } = props.value || {};
       return React.createElement(
         'div',
         {
-          contentEditable: false, // Evita que el usuario edite el título directamente en la cabecera
+          contentEditable: false,
           style: {
-            userSelect: 'none', // Evita que el usuario seleccione el texto por error
+            userSelect: 'none',
             display: 'flex',
             flexDirection: 'column',
             gap: '4px',
             color: '#64748b',
           }
         },
-        React.createElement('span', { style: { fontWeight: 'bold' } }, 'Context for AI:'),
-        React.createElement('span', {}, contextForAI || '[No context provided]'),
+        React.createElement('span', { style: { fontWeight: 'bold' } }, 'Text input:'),
+        React.createElement('span', {}, label || '[No accessible label provided]'),
       );
     }
+  }),
+  activity: wrapper({
+    label: 'Activity',
+    description: markdocTagAttributes.activity.description,
+    schema: {
+      contextForAI: fields.text({
+        label: 'Context for AI',
+        multiline: true,
+        validation: { isRequired: true },
+      }),
+    } satisfies Record<keyof ActivitySchema, ComponentSchema>,
   }),
   flashcard: wrapper({
     label: 'Flashcard',

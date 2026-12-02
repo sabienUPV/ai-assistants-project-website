@@ -4,7 +4,7 @@ import { slideAlignValues, type SlideSchema } from "./schemas/slide";
 import type { ImageContainerSchema } from "./schemas/image";
 import type { Question } from "@core-types/quiz";
 import type { MatchingGameSchema, OrderGameSchema } from "@schemas/games";
-import type { ArasaacSchema, DecisionButtonSchema, FlagSchema, TextInputSchema, YouTubeVideoSchema } from "@schemas/common";
+import type { ActivitySchema, ArasaacSchema, DecisionButtonSchema, FlagSchema, TextInputSchema, YouTubeVideoSchema } from "@schemas/common";
 
 type Project = 'web' | 'admin';
 type AstroTagConfig = NonNullable<AstroMarkdocConfig['tags']>[string];
@@ -206,22 +206,34 @@ export const markdocTagAttributes = {
     } satisfies TagAttributes<DecisionButtonSchema>,
   },
   textInput: {
-    description: "A text input area for users to practice writing prompts or answer open questions. Can be enhanced with AI feedback.",
-    contextForLLM: "For written answers, fill-in-the-blank exercises and reflection, use full-width textInput blocks after the visible prompt. Replace answer placeholders, not illustrations. Use one input per distinct question, or one for a sentence with multiple blanks; set a concise accessible label in the content language and contextForAI to exercise-specific English guidance that accepts personal answers.",
+    description: "A multiline text input for an answer or reflection.",
+    contextForLLM: "Place a full-width textInput after each visible written-answer prompt. Give each input a concise accessible label in the content language. Wrap related prompts and inputs in one activity for shared feedback.",
     attributes: {
       label: {
         type: String,
         description: "Accessible name for this answer, in the content language. Match the visible prompt and distinguish multiple inputs.",
       },
-      contextForAI: {
-        type: String,
-        description: "Hidden instructions (in English) for the AI to evaluate the user's input (e.g., 'Check if the user included time, place, and budget'). This is only used if the AI integration is enabled at a project level.",
+      maxCharacters: {
+        type: Number,
+        default: 500,
+        description: "Maximum number of characters allowed for feedback.",
       },
     } satisfies TagAttributes<TextInputSchema>,
   },
+  activity: {
+    description: "Group written prompts and inputs for shared AI feedback.",
+    contextForLLM: "Wrap an interactive exercise's visible prompts and one or more textInput blocks in one full-width activity at the slide root. Provide English contextForAI guidance for evaluating all learner inputs together, accepting personal answers when appropriate.",
+    attributes: {
+      contextForAI: {
+        type: String,
+        required: true,
+        description: "English instructions for evaluating all responses together, used when AI integration is enabled.",
+      },
+    } satisfies TagAttributes<ActivitySchema>,
+  },
   flashcard: {
     description: "Render a flashcard component with an icon and a color. The content inside the flashcard can be any valid Markdoc content.",
-    contextForLLM: "Use a flashcard for visual bordered cards, including slides titled 'Need cards' or 'Problem card', and for content grouped inside a visible card frame. Also use flashcards for 2–4 parallel columns pairing an icon or image with a short bold label.",
+    contextForLLM: "Use flashcards exclusively for sets of printable, cuttable physical classroom game cards that learners hold up or select, such as 2–4 cards showing actions, feelings, needs, or scenarios. A title containing 'card', a visual frame, instructions, tips, or callouts alone do not justify a flashcard.",
     attributes: {
       icon: {
         type: String,
@@ -377,6 +389,10 @@ export function getMarkdocTags(fromProject: Project = 'web'): AstroMarkdocConfig
     textInput: {
       ...markdocTagAttributes.textInput,
       render: component(getPathPrefixAcrossProjects(fromProject, 'web') + 'src/components/markdoc/shared/TextInput.astro'),
+    },
+    activity: {
+      ...markdocTagAttributes.activity,
+      render: component(getPathPrefixAcrossProjects(fromProject, 'web') + 'src/components/markdoc/shared/Activity.astro'),
     },
     flashcard: {
       ...markdocTagAttributes.flashcard,
