@@ -77,6 +77,8 @@
 
 <style>
   .quiz-wrapper {
+    width: 100%;
+    min-width: 0;
     margin: 2rem 0;
   }
 </style>

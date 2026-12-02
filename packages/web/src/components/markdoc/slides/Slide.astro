@@ -86,25 +86,41 @@ const imgCount = (html.match(/<img\b/gi) || []).length;
     box-sizing: border-box;
   }
 
-  @media screen and (min-width: 650px) {
+  @media screen and (max-width: 649px) {
+    :global(.markdoc-slide .slide-content:has(> .markdoc-columns ~ .markdoc-columns) > .markdoc-columns) {
+      width: 100%;
+    }
+  }
+
+  @media print, screen and (min-width: 650px) {
     .slide-container {
       container-type: inline-size;
     }
 
     @container (min-width: 500px) {
       @supports (grid-template-columns: subgrid) {
-        /* Share tracks only when the centered slide consists of two-column rows. */
-        :global(.markdoc-slide .slide-content[data-align="center"]:has(> .markdoc-columns + .markdoc-columns):not(:has(> :not(.markdoc-columns))):not(:has(> .markdoc-columns > .markdoc-column:nth-child(3))):not(:has(> .markdoc-columns > .markdoc-column:only-child))) {
+        /* Share tracks across two-column rows, including slides with introductory content. */
+        :global(.markdoc-slide .slide-content:has(> .markdoc-columns ~ .markdoc-columns):not(:has(> .markdoc-columns > .markdoc-column:nth-child(3))):not(:has(> .markdoc-columns > .markdoc-column:only-child))) {
           width: fit-content;
           max-width: 100%;
-          margin-inline: auto;
           grid-template-columns: repeat(2, fit-content(55ch));
           column-gap: var(--slide-columns-gap, 2rem);
           overflow-wrap: anywhere;
         }
 
-        :global(.markdoc-slide .slide-content[data-align="center"]:has(> .markdoc-columns + .markdoc-columns):not(:has(> :not(.markdoc-columns))):not(:has(> .markdoc-columns > .markdoc-column:nth-child(3))):not(:has(> .markdoc-columns > .markdoc-column:only-child)) > .markdoc-columns) {
-          grid-column: span 2;
+        :global(.markdoc-slide .slide-content[data-align="center"]:has(> .markdoc-columns ~ .markdoc-columns)) {
+          margin-inline: auto;
+        }
+
+        :global(.markdoc-slide .slide-content[data-align="right"]:has(> .markdoc-columns ~ .markdoc-columns)) {
+          margin-inline-start: auto;
+        }
+
+        :global(.markdoc-slide .slide-content:has(> .markdoc-columns ~ .markdoc-columns):not(:has(> .markdoc-columns > .markdoc-column:nth-child(3))):not(:has(> .markdoc-columns > .markdoc-column:only-child)) > *) {
+          grid-column: 1 / -1;
+        }
+
+        :global(.markdoc-slide .slide-content:has(> .markdoc-columns ~ .markdoc-columns):not(:has(> .markdoc-columns > .markdoc-column:nth-child(3))):not(:has(> .markdoc-columns > .markdoc-column:only-child)) > .markdoc-columns) {
           width: 100%;
           grid-template-columns: subgrid;
         }

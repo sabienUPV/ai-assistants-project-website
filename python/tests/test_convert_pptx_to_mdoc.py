@@ -127,6 +127,7 @@ class ExtractTests(unittest.TestCase):
             self.assertIn('strictly and exclusively', prompt)
             self.assertIn('left-hand element is in the first', prompt)
             self.assertIn('never put contextForAI on textInput', prompt)
+            self.assertIn('omit `cover=true` when the slideshow already has an opening title slide', prompt)
             self.assertNotIn('{% textInput label="..." contextForAI=', prompt)
             self.assertFalse((root / "content").exists())
             self.assertFalse((root / "assets").exists())

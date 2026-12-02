@@ -436,6 +436,7 @@
     padding: 2rem;
     position: relative;
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     place-items: center;
 
     font-size: 1.25rem;

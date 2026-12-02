@@ -127,7 +127,7 @@ const hasSidebar = Astro.slots.has('sidebar');
   @media (max-width: $bp-mobile) {
     .layout-with-sidebar,
     html.easy-to-read .layout-with-sidebar {
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
       padding: 1rem;
     }
 

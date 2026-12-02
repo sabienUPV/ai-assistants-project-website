@@ -262,6 +262,7 @@
     display: flex;
     flex-direction: column;
     align-items: center;
+    max-width: 100%;
     gap: 1rem;
     margin-bottom: 2rem;
   }
@@ -277,7 +278,7 @@
   /* Responsive answer grid. */
   .buttons {
     display: grid;
-    grid-template-columns: 1fr; /* One column on small screens. */
+    grid-template-columns: minmax(0, 1fr); /* One column on small screens. */
     gap: 1rem;
     width: 100%;
     margin-bottom: 2rem;
@@ -285,13 +286,13 @@
 
   @media (min-width: 600px) {
     .buttons {
-      grid-template-columns: repeat(2, 1fr); /* Two columns on wider screens. */
+      grid-template-columns: repeat(2, minmax(0, 1fr)); /* Two columns on wider screens. */
     }
   }
 
   @media screen and (max-width: 1000px) {
     :global(html.easy-to-read) .buttons {
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
     }
   }
 

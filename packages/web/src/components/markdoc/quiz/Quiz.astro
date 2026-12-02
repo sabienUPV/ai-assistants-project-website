@@ -38,6 +38,12 @@ const { embedded = false, cover = false } = Astro.props;
 </QuizApp>
 
 <style>
+  .quiz-cover-slide,
+  .quiz-results-slide {
+    width: 100%;
+    min-width: 0;
+  }
+
   @media print {
     .quiz-results-slide {
       display: none;
