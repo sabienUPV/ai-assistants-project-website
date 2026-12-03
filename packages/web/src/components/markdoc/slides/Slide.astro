@@ -96,11 +96,12 @@ const imgCount = (html.match(/<img\b/gi) || []).length;
     margin-inline: auto;
   }
 
-  :global(.markdoc-slide[data-img-count="4"] .slide-content:has(> p:nth-last-child(2) > img:only-child):has(> p:last-child > img:only-child):not(:has(> :not(p, h1, h2, h3)))) {
+  /* Match each image paragraph explicitly: nesting :has() inside :has() is invalid CSS. */
+  :global(.markdoc-slide[data-img-count="4"] .slide-content:has(> p:nth-last-child(2) > img:only-child):has(> p:last-child > img:only-child):not(:has(> :not(p, h1, h2, h3))):has(> p:nth-of-type(1) > img:only-child):has(> p:nth-of-type(2) > img:only-child):has(> p:nth-of-type(3) > img:only-child):has(> p:nth-of-type(4) > img:only-child):not(:has(> p:nth-of-type(5)))) {
     max-width: 316px;
   }
 
-  :global(.markdoc-slide[data-img-count="8"] .slide-content:has(> p:nth-last-child(2) > img:only-child):has(> p:last-child > img:only-child):not(:has(> :not(p, h1, h2, h3)))) {
+  :global(.markdoc-slide[data-img-count="8"] .slide-content:has(> p:nth-last-child(2) > img:only-child):has(> p:last-child > img:only-child):not(:has(> :not(p, h1, h2, h3))):has(> p:nth-of-type(1) > img:only-child):has(> p:nth-of-type(2) > img:only-child):has(> p:nth-of-type(3) > img:only-child):has(> p:nth-of-type(4) > img:only-child):has(> p:nth-of-type(5) > img:only-child):has(> p:nth-of-type(6) > img:only-child):has(> p:nth-of-type(7) > img:only-child):has(> p:nth-of-type(8) > img:only-child):not(:has(> p:nth-of-type(9)))) {
     max-width: 648px;
   }
 
