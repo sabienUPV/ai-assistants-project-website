@@ -361,6 +361,81 @@ class ExtractTests(unittest.TestCase):
                 r"\[X:0\.30, Y:0\.47, W:0\.40, H:0\.40\] CardFrame: \[Rectangle_1\]",
             )
 
+    def test_rich_text_normalizes_spaces_across_bold_runs_and_paragraphs(self):
+        presentation = Presentation()
+        slide = presentation.slides.add_slide(presentation.slide_layouts[6])
+        shape = slide.shapes.add_textbox(Inches(1), Inches(1), Inches(5), Inches(2))
+        paragraph = shape.text_frame.paragraphs[0]
+        paragraph.add_run().text = "Hello\u00a0 "
+        bold = paragraph.add_run()
+        bold.text = "\u202fbrave\u2007  world "
+        bold.font.bold = True
+        paragraph.add_run().text = "  again"
+        shape.text_frame.add_paragraph().text = "Next\u00a0 line"
+        self.assertEqual(extract.extract_rich_text(shape), "Hello **brave world** again \\n Next line")
+
+    def test_repeated_corner_images_are_filtered_before_saving(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pptx_path = root / "1 - Example.pptx"
+            presentation = Presentation()
+
+            def picture(slide, color, x, y, described=True):
+                image = io.BytesIO()
+                Image.new("RGB", (10, 10), color).save(image, format="PNG")
+                image.seek(0)
+                shape = slide.shapes.add_picture(image, Inches(x), Inches(y), Inches(1), Inches(1))
+                props = shape._element.xpath(".//p:cNvPr")[0]
+                if described:
+                    props.set("descr", "Illustration")
+                else:
+                    props.attrib.pop("descr", None)
+                return f"slide_{len(presentation.slides)}_{shape.name.replace(' ', '_')}.png"
+
+            first = presentation.slides.add_slide(presentation.slide_layouts[6])
+            logo1 = picture(first, "red", 8.5, 1.2)
+            genuine = picture(first, "blue", 2, 2)
+            same_slide1 = picture(first, "green", 8.5, 1.2)
+            same_slide2 = picture(first, "green", 8.5, 1.25)
+            second = presentation.slides.add_slide(presentation.slide_layouts[6])
+            logo2 = picture(second, "red", 8.5, 0.7)
+            fallback = picture(second, "yellow", 8.5, 0.6, described=False)
+            logo_elsewhere = picture(second, "red", 3, 3)
+            presentation.save(pptx_path)
+            with patch.object(extract, "LOCAL_IMG_DIR", str(root / "images")), \
+                    patch.object(extract, "get_llms_schema_context", return_value=("schema", True)), \
+                    patch.object(extract, "call_llm_api", return_value="result") as api, \
+                    patch.object(extract, "postprocess_and_save", return_value=False) as save, \
+                    contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(extract.extract_pptx_data("api", False, {}, str(pptx_path)), 0)
+            saved = set(p.name for p in (root / "images" / "1").iterdir())
+            self.assertEqual(saved, {genuine, same_slide1, same_slide2})
+            self.assertEqual(save.call_args.args[5], saved)
+            prompt = api.call_args.args[0]
+            for name in (logo1, logo2, logo_elsewhere, fallback):
+                self.assertNotIn(name, prompt)
+            self.assertIn(genuine, prompt)
+            self.assertIn("sequential multiple-choice game or reflection slides", prompt)
+            self.assertIn("even without Answer slides", prompt)
+            self.assertIn("set `isCorrect=true` on every option", prompt)
+            self.assertIn("brief supportive `explanation` in the slide's language", prompt)
+            self.assertIn("DO NOT wrap `{% quiz %}` inside a `{% slide %}`", prompt)
+
+    def test_postprocessing_normalizes_nonbreaking_spaces_and_entities(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            images = root / "images"
+            images.mkdir()
+            with patch.object(extract, "CONTENT_DIR", str(root / "content")), \
+                    patch.object(extract, "ASSETS_DIR", str(root / "assets")), \
+                    patch.object(extract, "clean_unused_images", return_value=False), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                extract.postprocess_and_save(
+                    "One\u00a0two&nbsp;three&NBSP;four", "1", "Example", "1", str(images)
+                )
+            result = (root / "content" / "1.mdoc").read_text(encoding="utf-8")
+            self.assertIn("One two three four", result)
+
     def test_spatial_prompt_flags_only_images_overlapping_underscore_answers(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

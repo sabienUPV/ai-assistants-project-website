@@ -1,5 +1,6 @@
 import argparse
 import getpass
+import hashlib
 import os
 import glob
 import queue
@@ -417,7 +418,7 @@ def postprocess_and_save(llm_output, unit_str, title_str, unit_folder, output_im
 
     # 3. Append Frontmatter
     frontmatter = f"---\nunit: '{unit_str}'\ntitle: '{title_str}'\n---\n\n"
-    final_mdoc = frontmatter + processed_mdoc
+    final_mdoc = re.sub(r"\u00a0|&nbsp;", " ", frontmatter + processed_mdoc, flags=re.IGNORECASE)
 
     # 3. Save the final .mdoc file
     os.makedirs(CONTENT_DIR, exist_ok=True)
@@ -470,7 +471,7 @@ def extract_rich_text(shape):
                 
         # 2. Apply markdown formatting to the merged runs
         for item in merged_runs:
-            text = item['text']
+            text = item['text'].translate(str.maketrans("\u00a0\u202f\u2007", "   "))
             if item['bold'] and text.strip():
                 # Extract surrounding whitespace to place the markdown tags tightly around the word
                 stripped = text.strip()
@@ -480,7 +481,7 @@ def extract_rich_text(shape):
             else:
                 p_text += text
                 
-        cleaned_p_text = p_text.strip()
+        cleaned_p_text = re.sub(r" +", " ", p_text).strip()
         if cleaned_p_text:
             # If the paragraph has a level > 0, it was likely a sub-list in PPT.
             # We add a hyphen to help the LLM identify it as a bullet point.
@@ -541,6 +542,8 @@ def extract_pptx_data(mode, dry_run, config, selected_file=None, prune_images=Fa
         extracted_images = set()
         
         spatial_data_output = []
+        slide_elements = []
+        corner_hash_slides = {}
 
         try:
             prs = Presentation(pptx_path)
@@ -570,14 +573,14 @@ def extract_pptx_data(mode, dry_run, config, selected_file=None, prune_images=Fa
                 
                 skip_slide_checks = [(kw, kw.lower() in full_slide_text.lower()) for kw in SKIP_SLIDE_KEYWORDS]
                 
-                if any([x[1] for x in skip_slide_checks]):
+                skip_slide = any(x[1] for x in skip_slide_checks)
+                if skip_slide:
                     matched_keywords = [x[0] for x in skip_slide_checks if x[1]]
                     print(f"⏭️ Skipping slide {i+1} (Matched keywords: {matched_keywords})", file=sys.stderr)
-                    continue
                 # --------------------------------------------
 
-                print(f"⚙️ Parsing Slide {i+1}...", file=sys.stderr)
-                spatial_data_output.append(f"\n--- SLIDE {i + 1} ---")
+                if not skip_slide:
+                    print(f"⚙️ Parsing Slide {i+1}...", file=sys.stderr)
                 elements = []
                 
                 # --- 2. EXTRACTION: Process shapes and physical images ---
@@ -600,6 +603,9 @@ def extract_pptx_data(mode, dry_run, config, selected_file=None, prune_images=Fa
                     center_x = (shape.left + (shape.width / 2)) / slide_width
                     center_y = (shape.top + (shape.height / 2)) / slide_height
                     top_y = shape.top / slide_height  # Kept strictly for the top-logo filter
+                    right_x = (shape.left + shape.width) / slide_width
+                    width = shape.width / slide_width
+                    height = shape.height / slide_height
                     
                     shape_type = getattr(shape, 'shape_type', None)
                     name = getattr(shape, 'name', 'Element').replace(" ", "_")
@@ -608,12 +614,17 @@ def extract_pptx_data(mode, dry_run, config, selected_file=None, prune_images=Fa
                     
                     text_content = extract_rich_text(shape)
                     
-                    # LOGO FILTER: Ignore visual elements in the upper threshold (using absolute top)
-                    if top_y < logo_threshold and not text_content:
-                        return
+                    filtered_corner = not text_content and (
+                        top_y < logo_threshold or (
+                            not descr.strip() and top_y < 0.12 and right_x > 0.80
+                            and width < 0.18 and height < 0.18
+                        )
+                    )
 
                     descr_lines = descr.splitlines()
                     if descr_lines and re.fullmatch(r"\d+", descr_lines[0].strip()):
+                        if filtered_corner:
+                            return
                         arasaac_id = descr_lines[0].strip()
                         arasaac_alt = " ".join(
                             line.strip() for line in descr_lines[1:] if line.strip()
@@ -668,6 +679,8 @@ def extract_pptx_data(mode, dry_run, config, selected_file=None, prune_images=Fa
                                 except Exception as e:
                                     print(f"⚠️ Could not extract physical image from {name}: {e}", file=sys.stderr)
                             else:
+                                if filtered_corner:
+                                    return
                                 # Check if it's a horizontal line
                                 rel_width = shape.width / slide_width
                                 rel_height = shape.height / slide_height
@@ -699,15 +712,12 @@ def extract_pptx_data(mode, dry_run, config, selected_file=None, prune_images=Fa
                                     # Pure vector path without image fill, and not a horizontal line. We just include a placeholder with the type of element for the LLM to handle.
                                     elements.append({"type": "Vector", "content": f"[{name}]", "x": center_x, "y": center_y})
                         
-                        # If a binary image was successfully extracted, save it locally first
+                        # Buffer images until repeated header assets have been identified.
                         if blob:
                             image_name = f"slide_{i+1}_{name}.{ext}"
-                            image_path = os.path.join(output_img_dir, image_name)
-                            
-                            if not dry_run:
-                                with open(image_path, "wb") as f:
-                                    f.write(blob)
-                                extracted_images.add(image_name)
+                            image_hash = hashlib.sha256(blob).hexdigest()
+                            if right_x >= 0.72 and top_y <= 0.18 and width <= 0.25 and height <= 0.25:
+                                corner_hash_slides.setdefault(image_hash, set()).add(i)
                                 
                             # Prepare clean Markdown image syntax for LLM context (paths resolved in post-processing)
                             image_alt = " ".join(
@@ -722,11 +732,37 @@ def extract_pptx_data(mode, dry_run, config, selected_file=None, prune_images=Fa
                                 "y": center_y,
                                 "width": shape.width / slide_width,
                                 "height": shape.height / slide_height,
+                                "top_y": top_y,
+                                "right_x": right_x,
+                                "descr": descr,
+                                "hash": image_hash,
+                                "blob": blob,
+                                "name": image_name,
+                                "filtered_corner": filtered_corner,
                             })
 
                 for shape in slide.shapes:
                     process_shape(shape)
 
+                slide_elements.append((i, skip_slide, elements))
+
+            repeated_corner_hashes = {
+                image_hash for image_hash, slides in corner_hash_slides.items() if len(slides) >= 2
+            }
+            for i, skip_slide, elements in slide_elements:
+                if skip_slide:
+                    continue
+                elements = [
+                    el for el in elements
+                    if el["type"] != "Image"
+                    or (not el["filtered_corner"] and el["hash"] not in repeated_corner_hashes)
+                ]
+                for el in elements:
+                    if el["type"] == "Image" and not dry_run:
+                        with open(os.path.join(output_img_dir, el["name"]), "wb") as f:
+                            f.write(el["blob"])
+                        extracted_images.add(el["name"])
+                spatial_data_output.append(f"\n--- SLIDE {i + 1} ---")
                 # Sort spatially by center point: top-to-bottom (Y), then left-to-right (X)
                 elements.sort(key=lambda e: (round(e["y"], 2), e["x"]))
 
@@ -785,13 +821,13 @@ If the fetched schema or its examples conflict with Rules 9, 10, or 12, follow t
 2. Slideshow Wrapping: Wrap the output in a single {{% slideshow %}} component. By default, wrap each `--- SLIDE X ---` in a {{% slide title="[Extracted Title]" %}} tag. Quiz merging described in Rule 11 is the exception to the one-slide-to-one-Markdoc-slide rule. The title is usually the text element with the lowest Y value.
 3. Column Layouts (The X Axis): When an illustration lies on one side (X <= 0.35 or X >= 0.65) alongside body text on the opposite side, use a two-column {{% columns %}} layout. Preserve left-to-right visual order: the left-hand element is in the first {{% column %}}, the right-hand element in the second. Use the element bounds and slide context, not only center points, to identify side-by-side content; a text block can extend lower and have a larger center Y than its illustration. Close columns before full-width activities as required by Rule 9.
 4. Paragraph Splitting (The Y Axis): A text block may contain multiple paragraphs separated by ` \\n `. Keep body text and a neighboring side illustration together in columns even if their center Y values differ. If multiple images are stacked vertically on one side and a single multi-paragraph text block is on the other, split the text by `\\n` and pair paragraphs with their corresponding images based on vertical position in separate {{% columns %}} blocks, preserving left-to-right order.
-5. Verbatim Easy Read Paragraph Spacing - CRITICAL: NEVER rewrite, paraphrase, summarize, add, or omit any words from the source text, except for splitting and adapting blank-containing prompts as described in Rule 12. Separate every standalone sentence, paragraph, and lead-in with a blank line (`\\n\\n`) so Markdoc renders distinct `<p>` blocks for Easy Read accessibility. For mid-sentence line wraps where ` \\n ` splits an incomplete sentence across lines (for example, `"Say what you **need,** the **place** and \\n the **time**"`), join the lines into one continuous sentence with a single space. Keep bullet lists (`- ...`) grouped together, with blank lines before and after each list.
+5. Verbatim Easy Read Paragraph Spacing - CRITICAL: NEVER rewrite, paraphrase, summarize, add, or omit any words from the source text, except for option prefixes and supportive feedback as described in Rule 11, and splitting and adapting blank-containing prompts as described in Rule 12. Separate every standalone sentence, paragraph, and lead-in with a blank line (`\\n\\n`) so Markdoc renders distinct `<p>` blocks for Easy Read accessibility. For mid-sentence line wraps where ` \\n ` splits an incomplete sentence across lines (for example, `"Say what you **need,** the **place** and \\n the **time**"`), join the lines into one continuous sentence with a single space. Keep bullet lists (`- ...`) grouped together, with blank lines before and after each list.
 6. Rich Text Preservation: Preserve Markdown bold (`**text**`) and bullets (`- text`) from the extracted text exactly in the final output.
 7. Images and ARASAAC: Render regular illustrations using the supplied Markdown image syntax, preserving the filename in the destination. Use the supplied `descr` as alt text when present; when absent, leave alt text empty. Never invent, guess, or infer image alt text from slide text or context when no `descr` is provided. Do not alter filenames. For each `Arasaac: [ID: ..., Alt: "..."]` element, render a `{{% arasaac %}}` tag instead of Markdown image syntax, using the required `#<ID>` shortcut (equivalent to `id="<ID>"`) and required `alt` attribute. Add `size` in pixels only when the visual layout calls for a non-default size; otherwise use the schema default. Preserve the pictogram's spatial position in layouts such as `{{% columns %}}` and follow the quiz rules for question and answer illustrations. Never put an ARASAAC tag inside `{{% textInput %}}` or an invented non-card wrapper, and do not wrap it in a flashcard unless the slide genuinely contains a set of physical classroom game cards. Answer placeholders are the exception described in Rule 12.
 8. Title Deduplication: Once a text block is used as the slide's `title` attribute, do not repeat it inside the slide body (for example, do not write `### Title` or `**Title**` at the top).
 9. Full-Width Interactive Components: Place each `{{% activity %}}` at the slide root, outside columns, with its immediate action prompts and `{{% textInput %}}` blocks inside it. Close any context or illustration columns before the activity. Standalone textInput blocks must also be full-width and outside columns. Follow Rule 11 for quizzes.
 10. Semantic Flashcard Conversion: Use `{{% flashcard %}}` strictly and exclusively for sets of printable, cuttable physical classroom game cards that learners with intellectual disabilities hold up or select, such as 2–4 parallel cards representing actions, feelings, needs, or scenarios. Do not use flashcards merely because a title contains "card" (for example, "My reflection card") or a frame is visible. Never wrap slide instructions, tips, callouts, or answer placeholders in flashcards.
-11. Semantic Quiz Merging: When slides form an evaluation quiz or sequential `Question N` / `True or False N` followed by `Answer N` slides, merge all question/answer pairs into a single `{{% quiz %}}` block placed directly inside `{{% slideshow %}}` (DO NOT wrap `{{% quiz %}}` inside a `{{% slide %}}` tag, because each `{{% question %}}` renders its own slide). The quiz cover defaults to false; omit `cover=true` when the slideshow already has an opening title slide. Map the question's main illustration to the question's `image` attribute. Set `isCorrect` from the Answer slide and place any extra feedback text from that slide in the correct answer's `explanation`. Never attach an image from an `Answer N` slide to only one answer choice, because that reveals the correct answer before the learner clicks. Only set `answers[].image` when every option has a corresponding choice pictogram, such as using the shared True and False icons from the instructions slide for every option with that text; otherwise omit `answers[].image` for all options. This is the exception to Rule 2's one-to-one slide mapping.
+11. Semantic Quiz Merging: Merge both evaluation quizzes (`Question N` / `True or False N` followed by `Answer N` slides) and sequential multiple-choice game or reflection slides (`Title 1/N` through `Title N/N`, with a situation and labeled options such as A) through D)), even without Answer slides or when instructions say there are no wrong answers. Merge the sequential questions into a single `{{% quiz %}}` block directly inside `{{% slideshow %}}` (DO NOT wrap `{{% quiz %}}` inside a `{{% slide %}}` tag, because each `{{% question %}}` renders its own slide). The quiz cover defaults to false; omit `cover=true` when the slideshow already has an opening title slide. Map each question's main illustration, excluding header logos, to its `image` attribute. For evaluation quizzes, set `isCorrect` from the Answer slide and place extra feedback from that slide in the correct answer's `explanation`. For open-ended, no-wrong-answer games, use clean option text (strip A), B), etc. prefixes where appropriate), set `isCorrect=true` on every option, and give every option a brief supportive `explanation` in the slide's language acknowledging the learner's choice. Never attach an image from an `Answer N` slide to only one answer choice, because that reveals the correct answer before the learner clicks. Only set `answers[].image` when every option has a corresponding choice pictogram, such as using the shared True and False icons from the instructions slide for every option with that text; otherwise omit `answers[].image` for all options. This is the exception to Rule 2's one-to-one slide mapping.
 12. Written Answers and Reflection: Replace underscore blanks or drawn lines/boxes intended for learners to write in with full-width, self-closing `{{% textInput label="..." /%}}` blocks, not inline inputs. Put the exercise's visible prompts and all its inputs in one `{{% activity contextForAI="..." %}}` at the slide root, outside columns. Do not render corresponding placeholders as images, separators, or flashcards. Use one input per distinct question or blank. Split a sentence with multiple blanks into separate clear clause prompts, one idea per line, each followed by its own input. Preserve the original meaning and words where possible while adapting punctuation for readability. Set each label to a concise accessible name in the slide's language identifying that answer; set the activity's contextForAI to helpful English guidance tailored to the exercise that evaluates all fields together and accepts personal answers without inventing a single correct answer. For example:
 
 {{% activity contextForAI="Consider the learner's chosen activity and personal reason together. Accept their own answer." %}}

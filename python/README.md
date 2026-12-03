@@ -57,7 +57,9 @@ Place source presentations in `python/input/` (or pass a specific file path with
 
 ### Automatic Slide & Logo Filtering
 - **Skipped slides:** Slides containing `BY-NC-SA`, `EACEA`, or `Consortium` (case-insensitive) are skipped automatically.
-- **Header logos:** Text-free visual elements in the top 15% of slide 1 or the top 5% of subsequent slides are filtered out.
+- **Header logos:** Text-free visual elements in the top 15% of slide 1 or the top 5% of subsequent slides are filtered out. Uncaptioned small artifacts in the extreme top-right margin are also excluded. Binary images appearing in the upper-right header zone on at least two different slides are identified by SHA-256 and excluded everywhere in the presentation before images are written; other illustrations are retained.
+- **Text spacing:** Non-breaking and fixed-width spaces in extracted text are normalized to ordinary spaces. Remaining non-breaking spaces and `&nbsp;` entities in the model output are replaced before saving.
+- **Quiz merging:** The prompt merges evaluation question/answer pairs and sequential multiple-choice games into a quiz. For games with no wrong answers, each option is marked correct with supportive feedback, even when there are no separate answer slides. Review the generated quiz against the source slides.
 
 ---
 
