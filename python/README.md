@@ -1,77 +1,148 @@
-# Python tools
+# Python Migration Tools (PPTX to Markdoc)
 
-Activate the virtual environment:
+CLI utilities to extract slide text, layout coordinates, and media from PowerPoint/Canva `.pptx` presentations and convert them into Markdoc (`.mdoc`) learning units for **AI-ASSISTANTS 4PID**.
+
+- **Generated Markdoc:** `packages/admin/src/content/en/courses/<unit>.mdoc`
+- **Extracted Assets:** `packages/admin/src/assets/images/courses/<unit>/`
+- **Local Staging:** `python/input/extracted_images/<unit>/`
+
+---
+
+## 1. Setup & Configuration
+
+### Virtual Environment
+
+Activate the virtual environment inside `python/` before running the script directly:
 
 ```powershell
-# Windows:
+# Windows (PowerShell)
 .venv\Scripts\Activate.ps1
 ```
-```shell
-# macOS/Linux:
+
+```bash
+# macOS / Linux
 source .venv/bin/activate
 ```
 
-Run the conversion script from this directory. Use `--dry-run` to print prompts
-without choosing a mode, calling the API, writing files, or deleting images:
+> **Note:** On Windows, `.\test.ps1` automatically creates `.venv` and installs the existing requirements before running tests if the environment does not exist yet.
+
+### LLM API Configuration
+
+For `--api` mode, configure credentials via environment variables (in `python/.env` or the repository root `.env`) or pass CLI overrides:
+
+- `LLM_API_KEY` (`--api-key`)
+- `LLM_BASE_URL` (`--base-url`, optional; defaults to the OpenAI SDK base URL)
+- `LLM_MODEL` (`--model`)
+
+---
+
+## 2. Preparing Source `.pptx` Files
+
+Place source presentations in `python/input/` (or pass a specific file path with `-f`). Source slides should follow these conventions for accurate extraction:
+
+### File Naming
+- Presentations must follow the `<unit> - <Title>.pptx` pattern (e.g., `8.2 - Social participation.pptx`, `8 - Introduction.pptx`).
+- Dots in the unit number map to hyphens in output paths (`8.2` becomes `8-2.mdoc` and `8-2/`).
+- Temporary Microsoft Office lock files (`~$*.pptx`) are ignored automatically.
+
+### Image Alt Text & ARASAAC Pictograms
+- **Regular illustrations:** PowerPoint shape descriptions (`Alt Text` / `descr`) populate the Markdown image `alt` text. When absent, `alt` is left empty (`""`) and the model is strictly instructed not to guess or infer it.
+- **Asset paths:** Image filenames (`slide_<N>_<ShapeName>.<ext>`) remain separate from `alt` text and are resolved to `@admin-assets/images/courses/<unit>/...` during post-processing.
+- **ARASAAC pictograms:** Descriptions beginning with a numeric ARASAAC ID on the first line are represented as `{% arasaac %}` tags instead of being saved as duplicate local image files (subsequent lines in the description provide the `alt` text, falling back to the shape name).
+
+### Written Exercises & Answer Placeholders
+- The spatial prompt includes image and text bounds (`X`, `Y`, `W`, `H`) and flags images containing the center of underscore text (`___`) as possible answer boxes.
+- The model uses the exercise context to distinguish placeholders (boxes, frames, lines, underscore blanks) from genuine illustrations and converts written answers into full-width `{% textInput label="..." /%}` blocks inside an `{% activity contextForAI="..." %}` at the slide root.
+- Each `textInput` receives an exercise-specific accessible `label` in the slide's language, while `activity` holds English AI feedback guidance (`contextForAI`) for all answers together. When translating units later, the Markdoc translation CLI translates the accessible `label` but leaves the English AI guidance unchanged.
+
+### Automatic Slide & Logo Filtering
+- **Skipped slides:** Slides containing `BY-NC-SA`, `EACEA`, or `Consortium` (case-insensitive) are skipped automatically.
+- **Header logos:** Text-free visual elements in the top 15% of slide 1 or the top 5% of subsequent slides are filtered out.
+
+---
+
+## 3. Usage
+
+Run commands from the `python/` directory using the PowerShell wrapper (`.\convert_pptx_to_mdoc.ps1`) or Python directly (`python convert_pptx_to_mdoc.py`).
+
+### Preview Prompts (`--dry-run`)
+
+Print prompts without choosing a mode, calling the API, writing files, staging images, or deleting existing assets:
 
 ```powershell
 .\convert_pptx_to_mdoc.ps1 --dry-run
 ```
 
-After saving a unit, the converter lists unused images in both
-`packages/admin/src/assets/images/courses/<unit>` and
-`python/input/extracted_images/<unit>`. It checks filenames in the unit's
-localized course Markdoc files and explicit references to the unit's image
-folder in other Markdoc files. Matching filenames in unrelated units alone do
-not keep an image.
-It asks before deleting; in a non-interactive session it leaves the files
-untouched unless `--prune-images` is specified. `-y` / `--no-prompt` disables
-mode, configuration, and deletion prompts but does not authorize deletion.
-Select `--api` or `--manual` when using it. Manual mode still reads the Markdoc
-response from standard input.
+### Convert a Single File (`-f`)
 
-To check an existing unit without a PPTX or LLM, select its unit number
-(`8.2` and `8-2` both select `8-2.mdoc`):
+```powershell
+.\convert_pptx_to_mdoc.ps1 -f "input/8.2 - Social participation.pptx" --api
+```
+
+### Automated API Mode (`--api`)
+
+```powershell
+.\convert_pptx_to_mdoc.ps1 --api
+# Non-interactive batch run (requires explicit --api or --manual):
+.\convert_pptx_to_mdoc.ps1 --api -y
+```
+
+- Press `Ctrl+C` at any time to stop the batch, including while waiting for an LLM response (the in-flight request may still complete on the server).
+
+### Manual Copy-Paste Mode (`--manual`)
+
+Prints each spatial prompt to `stdout` and reads the LLM's Markdoc response from `stdin`:
+
+```powershell
+.\convert_pptx_to_mdoc.ps1 --manual
+```
+
+After pasting the response, press `Enter`, then `Ctrl+D` (macOS/Linux) or `Ctrl+Z` followed by `Enter` (Windows).
+
+### Unused Image Cleanup (`--clean-images-only`)
+
+Check or prune unused images for an existing unit without a `.pptx` file or LLM (`8.2` and `8-2` both select `8-2.mdoc`):
 
 ```powershell
 .\convert_pptx_to_mdoc.ps1 --clean-images-only --unit 8.2 --dry-run
 .\convert_pptx_to_mdoc.ps1 --clean-images-only --unit 8.2 --prune-images
 ```
 
-`--prune-images` can also be used during conversion. `--dry-run` always takes
-precedence over deletion and checks an existing unit's Markdoc if available.
-Extracted images are staged again on each conversion. The staging folder is
-retained for recovery after a failed conversion or for later cleanup, but only
-images extracted in the current run are copied to the Astro assets folder.
-Dry runs do not write to staging.
+### CLI Options Reference
 
-If the resulting Markdoc contains `arasaac` tags, run
-`npm run web:sync-arasaac` from the repository root to execute
-`packages/web/scripts/sync-arasaac.mjs` and fetch the pictograms.
+| Flag | Description |
+| :--- | :--- |
+| `--api` | Generate Markdoc automatically using the configured LLM API. |
+| `--manual` | Print prompts to `stdout` and read Markdoc responses from `stdin`. |
+| `--clean-images-only` | Check an existing unit for unused images without converting a PPTX. |
+| `-f`, `--file <path>` | Process one `.pptx` file instead of scanning `python/input/`. |
+| `--unit <unit>` | Unit number for `--clean-images-only` (e.g., `8.2` or `8-2`). |
+| `--dry-run` | Print prompts or report unused images without writing or deleting files. |
+| `-y`, `--no-prompt` | Disable mode, configuration, and deletion prompts (does not authorize deletion unless `--prune-images` is set). |
+| `--prune-images` | Delete detected unused images without confirmation (`--dry-run` always takes precedence). |
+| `--api-key`, `--base-url`, `--model` | Override `.env` LLM settings for the current run. |
 
-The `llms.txt` schema is fetched once per process and reused for all files.
-If retrieval fails in manual or dry-run mode, the manual placeholder is reused
-until the next run. In API mode, retrieval failure aborts the run rather than
-sending the placeholder to the LLM.
-Press Ctrl+C to stop the batch, including while waiting for an LLM response.
-The in-flight request may still complete on the server.
+---
 
-The spatial prompt includes image and text bounds and flags images containing
-the center of underscore text as possible answer boxes. PowerPoint shape
-descriptions provide regular image alt text; when absent, alt text is empty
-and the model is instructed not to guess it. Image filenames remain separate
-from alt text and are resolved to Astro asset paths. Descriptions beginning
-with a numeric ARASAAC ID are represented as pictograms and are not saved as
-duplicate local images. The model must use the exercise context to distinguish placeholders
-from illustrations and convert written answers to full-width `textInput` blocks
-inside an `activity`. Each input has
-an exercise-specific accessible label; the activity holds English AI feedback
-guidance for all answers together. Review generated Markdoc,
-especially the classification of boxes and any remaining blank lines.
-The conversion rules take precedence over outdated fetched schema examples for
-activities, text inputs, and flashcards.
-The Markdoc translation CLI translates the accessible label but leaves the
-English AI guidance unchanged.
+## 4. Post-Processing & Review
 
-Run the unit tests on Windows with `.\test.ps1`. The runner creates a virtual
-environment if needed and installs the existing requirements before testing.
+- **Sync ARASAAC pictograms:** Whenever the resulting Markdoc contains `{% arasaac %}` tags, run `npm run web:sync-arasaac` from the repository root to execute `packages/web/scripts/sync-arasaac.mjs` and fetch the pictograms.
+- **Schema resolution (`llms.txt`):** The `llms.txt` schema (`[https://ai4pid.eu/llms.txt](https://ai4pid.eu/llms.txt)`) is fetched once per process and reused for all files. If retrieval fails in `--manual` or `--dry-run` mode, the manual placeholder is reused until the next run; in `--api` mode, retrieval failure aborts the run rather than sending the placeholder to the LLM. The script's conversion rules take precedence over outdated fetched schema examples for activities, text inputs, and flashcards.
+- **Image staging & cleanup:** Extracted images are staged in `python/input/extracted_images/<unit>/` on each conversion and retained for recovery after a failed conversion or for later cleanup, though only images extracted in the current run are copied to `packages/admin/src/assets/images/courses/<unit>/` (dry runs do not write to staging). After saving a unit, unused images in both folders are checked against filenames in the unit's localized course Markdoc files and explicit `<unit>/<filename>` references in other Markdoc files (matching filenames in unrelated units alone do not keep an image).
+- **Manual review:** Always review generated Markdoc files, especially the classification of answer boxes vs. illustrations and any remaining blank lines affecting Easy Read paragraph spacing.
+
+---
+
+## 5. Testing
+
+Run the unit test suite (`python/tests/test_convert_pptx_to_mdoc.py`):
+
+```powershell
+# Windows (creates .venv and installs requirements automatically if needed)
+.\test.ps1
+```
+
+```bash
+# macOS / Linux (with .venv activated)
+python -m unittest discover -s tests
+```
