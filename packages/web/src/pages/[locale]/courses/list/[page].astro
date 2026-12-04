@@ -22,7 +22,7 @@ export const getStaticPaths = (async function ({ paginate }) {
   return locales.flatMap((currentLocale) => {
     return paginate(coursesLocalesMap[currentLocale], {
       params: { locale: currentLocale },
-      pageSize: 6,
+      pageSize: 12,
     });
   });
 }) satisfies GetStaticPaths;
