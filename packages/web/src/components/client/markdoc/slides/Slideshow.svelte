@@ -31,10 +31,27 @@
 
   // Función centralizada para cambiar de diapositiva de forma segura
   function jumpToSlide(index: number, updateUrl: boolean = true) {
-    if (slidesCount === 0) return;
+    if (slidesCount === 0 || index === currentIndex) return;
     
     // Clamp entre 0 y slidesCount - 1
-    currentIndex = Math.max(0, Math.min(index, slidesCount - 1));
+    let targetIndex = Math.max(0, Math.min(index, slidesCount - 1));
+
+    if (targetIndex > currentIndex) {
+      if (isCurrentSlideLocked) {
+        // Si la diapositiva actual está bloqueada, no podemos avanzar, así que nos quedamos en la misma diapositiva.
+        // Podemos hacer early return para evitar recalcular el DOM y actualizar la URL innecesariamente.
+        return;
+      }
+
+      // Buscamos si hay alguna diapositiva bloqueada entre currentIndex y targetIndex
+      const firstLockedIndex = getFirstLockedSlideIndex(currentIndex, targetIndex);
+      if (firstLockedIndex !== null) {
+        // Bloquea avanzar más allá de la primera slide bloqueada encontrada
+        targetIndex = firstLockedIndex;
+      }
+    }
+
+    currentIndex = targetIndex;
 
     // Actualizamos la URL silenciosamente (usamos índice basado en 1 para que la URL sea más humana, ej: ?slide=2)
     if (updateUrl && typeof window !== 'undefined') {
@@ -43,6 +60,20 @@
       // replaceState no llena el historial, así no rompemos el botón de "Atrás" del navegador
       window.history.replaceState(null, '', url);
     }
+  }
+
+  // Función que lee el DOM para encontrar la primera diapositiva bloqueada entre dos índices
+  function getFirstLockedSlideIndex(fromIndex: number, toIndex: number): number | null {
+    if (!container || toIndex <= fromIndex) return null;
+    const slides = container.querySelectorAll('.markdoc-slide');
+    const limit = Math.min(toIndex, slides.length - 1);
+
+    for (let i = fromIndex + 1; i <= limit; i++) {
+      if ((slides[i] as HTMLElement)?.dataset.locked === 'true') {
+        return i;
+      }
+    }
+    return null;
   }
 
   // Función que lee el DOM para saber si la diapositiva actual está bloqueada
@@ -67,14 +98,20 @@
   // Manejador para el input numérico manual
   const handleManualInput = (e: Event) => {
     const target = e.currentTarget as HTMLInputElement;
-    const parsed = parseInt(target.value, 10);
-    
-    if (!isNaN(parsed)) {
-      jumpToSlide(parsed - 1); // Restamos 1 porque el usuario inserta un número [1..n] y currentIndex es [0..n-1]
+    const parsedIndex = parseInt(target.value, 10);
+    const targetIndex = isFinite(parsedIndex) ? parsedIndex - 1 : -1; // Restamos 1 porque el usuario inserta un número [1..n] y currentIndex es [0..n-1]
+
+    // Nota: No tenemos que comprobar si se pasa del límite por arriba aquí, porque jumpToSlide ya hace el clamp.
+    if (targetIndex >= 0) {
+      jumpToSlide(targetIndex);
     }
     
-    // Forzamos que el input se actualice visualmente si el usuario intentó poner un número fuera de los límites
-    target.value = (currentIndex + 1).toString();
+    // Forzamos que el input se actualice visualmente si el usuario intentó poner un número fuera de los límites,
+    // o si puso un número en formato extraño pero válido (ej. "1.0", "01") para normalizarlo
+    const currentIndexTextForInput = (currentIndex + 1).toString();
+    if (target.value !== currentIndexTextForInput) {
+      target.value = currentIndexTextForInput;
+    }
   };
 
   // Se ejecuta cuando el componente se monta en el navegador
