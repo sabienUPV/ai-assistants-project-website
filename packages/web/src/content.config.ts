@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import { postSchema } from '@schemas/posts';
 import { courseSchema } from '@schemas/courses';
 import { aiSolutionSchema } from '@schemas/ai-solutions';
+import { getCsvParserOptions } from '@schemas/helpers';
 
 // 1. Import the supported languages and their types
 // from a single source of truth
@@ -105,16 +106,15 @@ const aiSolutions = locales.reduce((acc, locale) => {
       loader: file(csvFilePath, {
         parser: (text) => {
           try {
-            return parseCsv(text, {
+            return parseCsv<Record<string, string>>(text, {
               // Get the keys of the schema as an array of strings, so that the first column matches the first header, and so on
               // This way, we do not need to have the header names in the CSV match the schema keys exactly, and we can have a more user-friendly header in the CSV.
               // The only caveat: We need to ensure that the order of the columns in the CSV matches the order of the keys in the schema, otherwise the data will be misaligned. This is a trade-off for having more user-friendly headers in the CSV.
-              columns: aiSolutionSchema.keyof().options,
               skip_empty_lines: true,
               trim: true,
               // Skip the first 2 rows (header name and description) and start parsing from the actual data
               // Row 1: header name, Row 2: header description, Row 3: actual data
-              from_line: 3,
+              ...getCsvParserOptions(aiSolutionSchema),
             });
           } catch (error) {
             console.error(`\nError parsing ai-solutions CSV for locale ${locale}:\n`, error);

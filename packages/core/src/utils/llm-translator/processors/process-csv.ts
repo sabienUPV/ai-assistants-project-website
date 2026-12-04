@@ -6,6 +6,7 @@ import { performance } from 'node:perf_hooks';
 import { z } from 'astro/zod';
 
 import { localeEnglishNames, type Locale } from '@languages';
+import { getCsvColumnNames, getCsvSchemaMetadata } from '@schemas/helpers';
 import {
   translateText,
   containsAnyLetterOrNumberRegex,
@@ -84,6 +85,11 @@ export async function processCsvDocument(
     rawCsv = rawCsv.slice(1);
   }
 
+  if (options.schema) {
+    await processSchemaCsv(rawCsv, outputPath, sourceLang, targetLang, options.schema, options);
+    return;
+  }
+
   // 2. Parse into an array of objects keyed by header name
   const records: Record<string, string>[] = csvParse(rawCsv, {
     columns: true,       // first row = headers
@@ -104,16 +110,6 @@ export async function processCsvDocument(
   // 3. Determine which columns to translate
   const allHeaders = Object.keys(records[0]);
   const translatableHeaders = resolveTranslatableHeaders(allHeaders, options.columnsToTranslate, options.skipColumns);
-  const fields = new Map<string, z.ZodType>();
-  if (options.schema) {
-    for (const [name, field] of Object.entries(options.schema.shape)) {
-      const fieldSchema: z.ZodType = field;
-      fields.set(name.trim().toLowerCase(), fieldSchema);
-      const csvHeader = fieldSchema.meta()?.csvHeader;
-      if (typeof csvHeader === 'string') fields.set(csvHeader.trim().toLowerCase(), fieldSchema);
-    }
-  }
-
   console.log(`🔤 Translatable columns: [${translatableHeaders.join(', ')}]`);
 
   // 4. Translate row-by-row, field-by-field
@@ -126,25 +122,7 @@ export async function processCsvDocument(
       const value = row[header];
       if (!value || !containsAnyLetterOrNumberRegex.test(value)) continue;
 
-      const field = fields.get(header.trim().toLowerCase());
-      const meta = field?.meta();
-      if (meta?.translate === false || (field && isUrlSchema(field))) continue;
-
-      const parsed = field?.safeParse(value);
-      if (parsed?.success) {
-        if (typeof parsed.data === 'boolean') continue;
-        if (Array.isArray(parsed.data) && parsed.data.every((item: unknown) => typeof item === 'string')) {
-          const translated: string[] = [];
-          for (const item of parsed.data) {
-            translated.push(await translateText(item.trim(), sourceLang, targetLang, ollamaUrl, llmModel));
-          }
-          const separator = typeof meta?.separator === 'string' ? meta.separator : ', ';
-          row[header] = translated.join(separator);
-          continue;
-        }
-      }
-
-      row[header] = await translateText(value, sourceLang, targetLang, ollamaUrl, llmModel);
+      row[header] = await translateCsvValue(value, undefined, sourceLang, targetLang, ollamaUrl, llmModel);
     }
   }
 
@@ -167,6 +145,105 @@ export async function processCsvDocument(
 // ============================================================
 // Internal Helpers
 // ============================================================
+
+async function processSchemaCsv(
+  rawCsv: string,
+  outputPath: string,
+  sourceLang: Locale,
+  targetLang: Locale,
+  schema: z.ZodObject,
+  options: CsvTranslateOptions,
+): Promise<void> {
+  const { skipRows, headerMode, translateSkippedRows } = getCsvSchemaMetadata(schema);
+  const records: string[][] = csvParse(rawCsv, {
+    relax_column_count: true,
+    bom: true,
+  });
+  if (records.length === 0) {
+    console.warn('⚠️  CSV file is empty — nothing to translate.');
+    await fs.mkdir(path.dirname(outputPath), { recursive: true });
+    await fs.writeFile(outputPath, rawCsv, 'utf-8');
+    return;
+  }
+
+  const schemaNames = Object.keys(schema.shape);
+  const hasHeader = headerMode === 'named' || skipRows > 0;
+  const headers = hasHeader ? [...records[0]] : schemaNames;
+  const fieldNames = headerMode === 'positional' ? schemaNames : getCsvColumnNames(schema, headers);
+  const translatableHeaders = new Set(resolveTranslatableHeaders(headers, options.columnsToTranslate, options.skipColumns));
+  const explicitHeaders = options.columnsToTranslate?.length ? new Set(options.columnsToTranslate) : undefined;
+  const skippedHeaders = new Set(options.skipColumns?.map(header => header.trim().toLowerCase()));
+  const ollamaUrl = options.ollamaUrl ?? DEFAULT_OLLAMA_URL;
+  const llmModel = options.llmModel ?? DEFAULT_LLM_MODEL;
+
+  const isDataColumnSelected = (columnIndex: number): boolean => {
+    const header = headers[columnIndex];
+    const fieldName = fieldNames[columnIndex];
+    if (headerMode === 'positional' && fieldName !== undefined) {
+      return !(explicitHeaders && (header === undefined || !explicitHeaders.has(header))) &&
+        !(header !== undefined && skippedHeaders.has(header.trim().toLowerCase())) &&
+        !DEFAULT_SKIP_COLUMNS.has(fieldName.trim().toLowerCase());
+    }
+    return header === undefined ? !explicitHeaders : translatableHeaders.has(header);
+  };
+  console.log(`🔤 Translatable columns: [${headers.filter((_, index) => isDataColumnSelected(index)).join(', ')}]`);
+  for (let rowIndex = 0; rowIndex < records.length; rowIndex++) {
+    const row = records[rowIndex];
+    const isSkipped = rowIndex < skipRows;
+    const translateSkipped = translateSkippedRows === true ||
+      translateSkippedRows === rowIndex ||
+      (Array.isArray(translateSkippedRows) && translateSkippedRows.includes(rowIndex));
+    if (isSkipped && !translateSkipped) continue;
+    if (!isSkipped && headerMode === 'named' && rowIndex === 0) continue;
+
+    console.log(`\n📝 Row ${rowIndex + 1}/${records.length}`);
+    for (let columnIndex = 0; columnIndex < row.length; columnIndex++) {
+      const value = row[columnIndex];
+      if (!value || !containsAnyLetterOrNumberRegex.test(value)) continue;
+      const header = headers[columnIndex];
+      if (isSkipped) {
+        if (header !== undefined && (skippedHeaders.has(header.trim().toLowerCase()) ||
+          (explicitHeaders && !explicitHeaders.has(header)))) continue;
+        if (header === undefined && explicitHeaders) continue;
+        row[columnIndex] = await translateText(value, sourceLang, targetLang, ollamaUrl, llmModel);
+      } else {
+        const fieldName = fieldNames[columnIndex];
+        if (!isDataColumnSelected(columnIndex)) continue;
+        const field: z.ZodType | undefined = schema.shape[fieldName];
+        row[columnIndex] = await translateCsvValue(value, field, sourceLang, targetLang, ollamaUrl, llmModel);
+      }
+    }
+  }
+
+  await fs.mkdir(path.dirname(outputPath), { recursive: true });
+  await fs.writeFile(outputPath, csvStringify(records, { quoted: true }), 'utf-8');
+  console.log(`\n✅ CSV successfully saved to: ${outputPath}`);
+}
+
+async function translateCsvValue(
+  value: string,
+  field: z.ZodType | undefined,
+  sourceLang: Locale,
+  targetLang: Locale,
+  ollamaUrl: string,
+  llmModel: string,
+): Promise<string> {
+  const meta = field?.meta();
+  if (meta?.translate === false || (field && isUrlSchema(field))) return value;
+  const parsed = field?.safeParse(value);
+  if (parsed?.success) {
+    if (typeof parsed.data === 'boolean') return value;
+    if (Array.isArray(parsed.data) && parsed.data.every((item: unknown) => typeof item === 'string')) {
+      const translated: string[] = [];
+      for (const item of parsed.data) {
+        translated.push(await translateText(item.trim(), sourceLang, targetLang, ollamaUrl, llmModel));
+      }
+      const separator = typeof meta?.separator === 'string' ? meta.separator : ', ';
+      return translated.join(separator);
+    }
+  }
+  return translateText(value, sourceLang, targetLang, ollamaUrl, llmModel);
+}
 
 function isUrlSchema(schema: z.core.$ZodType): boolean {
   if (schema instanceof z.ZodURL) return true;

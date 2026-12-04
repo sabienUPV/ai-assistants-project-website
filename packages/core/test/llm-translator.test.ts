@@ -4,9 +4,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { z } from 'astro/zod';
 import { parse as csvParse } from 'csv-parse/sync';
+import { stringify as csvStringify } from 'csv-stringify/sync';
 import { PROTECTED_TERMS } from '../src/constants.js';
 import { aiSolutionSchema } from '../src/schemas/ai-solutions.js';
-import { commaSeparatedList, withMeta } from '../src/schemas/helpers.js';
+import { commaSeparatedList, getCsvParserOptions, getCsvSchemaMetadata, withMeta } from '../src/schemas/helpers.js';
 import {
   PROTECTED_PATTERNS,
   DEFAULT_SKIP_COLUMNS,
@@ -241,9 +242,12 @@ Write your answer.
 
   // Exercise discovery and the CSV pipeline together through the CLI.
   const schemaInput = path.join(testDir, 'schema_en.csv');
-  await fs.writeFile(schemaInput, `" ID "," NAME "," Company/ Responsible Entity / Creator "," Link/URL "," Brief Description "," Thematic area ","Keywords","Available Language(s)","Registration Required","unknown"
-"1","Tool","Creator","not a URL","Helpful tool"," Health,  Learning ","one, two","English, Spanish","no","Unmatched"
-`);
+  const solutionHeaders = ['ID', 'NAME', 'Company', 'Link', 'Description', 'Areas', 'Usage', 'Barriers',
+    'Keywords', 'Type', 'Available', 'Country', 'Languages', 'Accessibility', 'Registration', 'Costs'];
+  const solutionGuide = ['Guide id', '', '', '', '', 'Guide list, examples', '', '', '', '', '', '', '', '', 'Guide yes or no', ''];
+  const solutionData = ['1', 'Tool', 'Creator', 'not a URL', 'Helpful tool', ' Health,  Learning ', '', '',
+    'one, two', '', '', '', 'English, Spanish', '', 'no', 'Unmatched'];
+  await fs.writeFile(schemaInput, csvStringify([solutionHeaders, solutionGuide, solutionData]));
   const translatedInputs: string[] = [];
   globalThis.fetch = async (_url, init) => {
     const body = JSON.parse(String(init?.body)) as { prompt: string };
@@ -253,16 +257,15 @@ Write your answer.
   };
   try {
     await runCli(['node', 'cli', '-i', schemaInput, '-l', 'es', '--schema', 'aiSolutionSchema', '--debug']);
-    const output = csvParse(await fs.readFile(path.join(testDir, 'schema_es.csv'), 'utf-8'), { columns: true, trim: true });
-    assert.deepStrictEqual(output[0], {
-      ' ID ': '1', ' NAME ': 'Tool', ' Company/ Responsible Entity / Creator ': 'Creator', ' Link/URL ': 'not a URL',
-      ' Brief Description ': 'translated Helpful tool',
-      ' Thematic area ': 'translated Health, translated Learning',
-      Keywords: 'translated one, translated two',
-      'Available Language(s)': 'translated English, translated Spanish',
-      'Registration Required': 'no', unknown: 'translated Unmatched',
-    });
-    assert.deepStrictEqual(translatedInputs, ['Helpful tool', 'Health', 'Learning', 'one', 'two', 'English', 'Spanish', 'Unmatched']);
+    const output: string[][] = csvParse(await fs.readFile(path.join(testDir, 'schema_es.csv'), 'utf-8'));
+    assert.deepStrictEqual(output, [
+      solutionHeaders,
+      ['translated Guide id', '', '', '', '', 'translated Guide list, examples', '', '', '', '', '', '', '', '', 'translated Guide yes or no', ''],
+      ['1', 'Tool', 'Creator', 'not a URL', 'translated Helpful tool', 'translated Health, translated Learning', '', '',
+        'translated one, translated two', '', '', '', 'translated English, translated Spanish', '', 'no', 'translated Unmatched'],
+    ]);
+    assert.deepStrictEqual(translatedInputs, ['Guide id', 'Guide list, examples', 'Guide yes or no', 'Helpful tool', 'Health',
+      'Learning', 'one', 'two', 'English', 'Spanish', 'Unmatched']);
 
     const customInput = path.join(testDir, 'custom_en.csv');
     const customOutput = path.join(testDir, 'custom_es.csv');
@@ -279,6 +282,77 @@ Write your answer.
     assert.deepStrictEqual(customRows[0], {
       list: 'translated a | translated b', web: 'invalid url', flag: 'true', plain: 'text',
     });
+
+    const guideRows = [
+      ['identifier', ' LIST HEADER ', 'flag', 'web'],
+      ['First identifier', 'Guide one, two', 'Guide boolean', 'Guide web'],
+      ['Second identifier', 'Guide three,\nfour', 'Guide flag', 'Guide URL'],
+      ['data id', 'one, two', 'yes', 'invalid url'],
+    ];
+    const cases: { selection: boolean | number | number[] | undefined; translated: number[] }[] = [
+      { selection: undefined, translated: [] },
+      { selection: false, translated: [] },
+      { selection: true, translated: [0, 1, 2] },
+      { selection: 1, translated: [1] },
+      { selection: [0, 2], translated: [0, 2] },
+    ];
+    for (const headerMode of ['named', 'positional'] as const) {
+      for (const { selection, translated } of cases) {
+        const schema = z.object({
+          identifier: z.string().meta({ translate: false }),
+          list: commaSeparatedList({ csvHeader: 'List Header' }),
+          flag: z.string().transform(value => value === 'yes'),
+          web: z.url(),
+        }).meta({ skipRows: 3, headerMode, translateSkippedRows: selection });
+        const input = csvStringify(guideRows);
+        const parsed = csvParse<Record<string, string>>(input, getCsvParserOptions(schema));
+        assert.deepStrictEqual(parsed, [{ identifier: 'data id', list: 'one, two', flag: 'yes', web: 'invalid url' }]);
+        const inputPath = path.join(testDir, 'guides_en.csv');
+        const outputPath = path.join(testDir, 'guides_es.csv');
+        await fs.writeFile(inputPath, input);
+        await processCsvDocument(inputPath, outputPath, 'en', 'es', { schema });
+        const result: string[][] = csvParse(await fs.readFile(outputPath, 'utf-8'));
+        const expected = guideRows.map((row, index) => {
+          if (index === 3) return ['data id', 'translated one, translated two', 'yes', 'invalid url'];
+          return translated.includes(index) ? row.map(cell => {
+            const leading = cell.match(/^\s*/)?.[0] ?? '';
+            const trailing = cell.match(/\s*$/)?.[0] ?? '';
+            return `${leading}translated ${cell.trim()}${trailing}`;
+          }) : row;
+        });
+        assert.deepStrictEqual(result, expected, `${headerMode} with ${JSON.stringify(selection)}`);
+      }
+    }
+
+    const defaults = getCsvSchemaMetadata(z.object({ value: z.string() }));
+    assert.deepStrictEqual(defaults, { skipRows: 0, headerMode: 'named', translateSkippedRows: false });
+    const positional = z.object({ list: commaSeparatedList(), flag: z.string() }).meta({ headerMode: 'positional' });
+    assert.deepStrictEqual(csvParse<Record<string, string>>('one,two\nthree,four\n', getCsvParserOptions(positional)), [
+      { list: 'one', flag: 'two' }, { list: 'three', flag: 'four' },
+    ]);
+    const named = z.object({ value: z.string().meta({ csvHeader: 'Label' }) });
+    assert.deepStrictEqual(csvParse<Record<string, string>>(' LABEL \nhello\n', getCsvParserOptions(named)), [{ value: 'hello' }]);
+    assert.throws(() => getCsvSchemaMetadata(z.object({}).meta({ skipRows: -1 })));
+
+    const irregularInput = path.join(testDir, 'irregular_en.csv');
+    const irregularOutput = path.join(testDir, 'irregular_es.csv');
+    const irregularRows = [['same', 'same', 'extra'], ['one', 'two'], ['three', 'four', 'five', 'six']];
+    await fs.writeFile(irregularInput, csvStringify(irregularRows));
+    await processCsvDocument(irregularInput, irregularOutput, 'en', 'es', {
+      schema: z.object({ first: z.string(), second: z.string() }).meta({ skipRows: 1, headerMode: 'positional' }),
+    });
+    assert.deepStrictEqual(csvParse(await fs.readFile(irregularOutput, 'utf-8'), { relax_column_count: true }), [
+      irregularRows[0], ['translated one', 'translated two'], ['translated three', 'translated four', 'translated five', 'translated six'],
+    ]);
+
+    await fs.writeFile(irregularInput, '"ID","Name"\n"first value","second value"\n');
+    await processCsvDocument(irregularInput, irregularOutput, 'en', 'es', {
+      schema: z.object({ title: z.string(), description: z.string() }).meta({ skipRows: 1, headerMode: 'positional' }),
+      columnsToTranslate: [],
+    });
+    assert.deepStrictEqual(csvParse(await fs.readFile(irregularOutput, 'utf-8')), [
+      ['ID', 'Name'], ['translated first value', 'translated second value'],
+    ]);
   } finally {
     globalThis.fetch = originalFetch;
   }
