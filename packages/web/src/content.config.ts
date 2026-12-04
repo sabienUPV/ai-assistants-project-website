@@ -113,7 +113,7 @@ const aiSolutions = locales.reduce((acc, locale) => {
               skip_empty_lines: true,
               trim: true,
               // Skip the first 2 rows (header name and description) and start parsing from the actual data
-              // Row 1: header name, Row 3: header description, Row 3: actual data
+              // Row 1: header name, Row 2: header description, Row 3: actual data
               from_line: 3,
             });
           } catch (error) {
