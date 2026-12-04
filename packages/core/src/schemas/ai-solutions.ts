@@ -1,4 +1,5 @@
 import { z } from 'astro/zod';
+import { commaSeparatedList, withMeta } from './helpers.js';
 
 /*
 Template schema for AI Solutions:
@@ -31,22 +32,22 @@ Costs/Monetization: [Is the AI solution free, paid, available as a freemium mode
 */
 
 export const aiSolutionSchema = z.object({
-  id: z.string(), // ID field required by the Astro Content Collections file() loader. It is the first column of the CSV file.
-  name: z.string(),
-  company: z.string(),
-  link: z.url(),
-  description: z.string(),
-  thematicAreas: z.string().transform((str) => str.split(',').map(s => s.trim())),
-  usageForIndependentLiving: z.string(),
-  potentialBarriers: z.string().optional(),
-  keywords: z.string().transform((str) => str.split(',').map(s => s.trim())),
-  type: z.string(),
-  availableAs: z.string(),
-  countryOfOrigin: z.string(),
-  availableLanguages: z.string().transform((str) => str.split(',').map(s => s.trim())),
-  accessibilityOptions: z.string().optional(),
-  registrationRequired: z.string().transform((str) => str.toLowerCase().trim() === 'yes'),
-  costsMonetization: z.string(),
+  id: z.string().meta({ csvHeader: 'ID', translate: false }),
+  name: z.string().meta({ csvHeader: 'Name', translate: false }),
+  company: z.string().meta({ csvHeader: 'Company/ Responsible Entity / Creator', translate: false }),
+  link: z.url().meta({ csvHeader: 'Link/URL' }),
+  description: z.string().meta({ csvHeader: 'Brief Description' }),
+  thematicAreas: commaSeparatedList({ csvHeader: 'Thematic area' }),
+  usageForIndependentLiving: z.string().meta({ csvHeader: 'How can it be used for independent living for PID' }),
+  potentialBarriers: z.string().optional().meta({ csvHeader: 'Potential barriers' }),
+  keywords: withMeta(commaSeparatedList(), { csvHeader: 'Keywords' }),
+  type: z.string().meta({ csvHeader: 'Type of AI solution' }),
+  availableAs: z.string().meta({ csvHeader: 'Available as' }),
+  countryOfOrigin: z.string().meta({ csvHeader: 'Country of Origin' }),
+  availableLanguages: commaSeparatedList({ csvHeader: 'Available Language(s)' }),
+  accessibilityOptions: z.string().optional().meta({ csvHeader: 'Accessibility option' }),
+  registrationRequired: z.string().transform((str) => str.toLowerCase().trim() === 'yes').meta({ csvHeader: 'Registration Required' }),
+  costsMonetization: z.string().meta({ csvHeader: 'Costs/Monetization' }),
 });
 
 export type AiSolution = z.infer<typeof aiSolutionSchema>;

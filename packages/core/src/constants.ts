@@ -2,6 +2,8 @@ export const PROJECT_NAME = 'AI-ASSISTANTS 4PID';
 export const PROJECT_SUBTITLE = 'AI-Assisted Solutions for Enhancing the Independent Living of Persons with Intellectual Disabilities'
 export const PROJECT_NUMBER_EU = '2025-1-DE02-KA220-ADU-000360510';
 
+export const PROTECTED_TERMS: string[] = ['PID', 'PIDs'];
+
 /**
  * Relative path to the social preview image for social media sharing (place it in the public/ folder)
  */

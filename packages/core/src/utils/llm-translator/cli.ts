@@ -8,12 +8,19 @@
  * Usage:
  *   npx tsx packages/core/src/utils/llm-translator/cli.ts -g "*.mdoc" -l es de -i ./content/en/posts
  *   npx tsx packages/core/src/utils/llm-translator/cli.ts -g "ai-solutions_en.csv" -l es pt -i ./content/ai-solutions
+ *   npm run translate -- -i ./data_en.csv --schema aiSolutionSchema
+ *
+ * A schema maps CSV headers using property names or `csvHeader` metadata.
+ * Fields marked `translate: false`, URLs, and boolean outputs are preserved;
+ * string-array outputs are translated element by element using `separator`
+ * metadata (default: ", "). Unmatched columns use the normal CSV rules.
  */
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Command } from 'commander';
+import { z } from 'astro/zod';
 
 import { locales, defaultLocale, type Locale } from '@languages';
 import { DEFAULT_OLLAMA_URL, DEFAULT_LLM_MODEL } from './translator.js';
@@ -34,6 +41,7 @@ export interface CliOptions {
   inputDir: string;
   columns?: string[];
   skipColumns?: string[];
+  schema?: string;
 }
 
 export interface RunCliOptions {
@@ -51,6 +59,7 @@ type FileProcessor = (
     llmModel: string;
     columnsToTranslate?: string[];
     skipColumns?: string[];
+    schema?: z.ZodObject;
   },
 ) => Promise<void>;
 
@@ -86,11 +95,13 @@ export async function runCli(argv: string[] = process.argv, overrides: RunCliOpt
     )
     .option('-i, --input-dir <path>', 'source directory or file containing the files to translate', overrides.defaultInputDir ?? '.')
     .option('--columns <columns...>', 'specific columns to translate for CSV files (optional)')
-    .option('--skip-columns <columns...>', 'additional columns to skip/exclude from translation for CSV files (optional)');
+    .option('--skip-columns <columns...>', 'additional columns to skip/exclude from translation for CSV files (optional)')
+    .option('--schema <name>', 'exported Zod object schema to guide CSV translation');
 
   program.parse(argv);
 
   const options = program.opts<CliOptions>();
+  const schema = options.schema ? await loadSchema(options.schema) : undefined;
 
   // Filter locales to only include those that are actually supported
   options.locales = options.locales.filter(locale => locales.includes(locale));
@@ -160,6 +171,7 @@ export async function runCli(argv: string[] = process.argv, overrides: RunCliOpt
     llmModel: options.model,
     columnsToTranslate: options.columns,
     skipColumns: options.skipColumns,
+    schema,
   };
 
   for (const filename of matchedFiles) {
@@ -176,6 +188,28 @@ export async function runCli(argv: string[] = process.argv, overrides: RunCliOpt
       await processor(inputFile, outputFile, options.source, lang, sharedOpts);
     }
   }
+}
+
+export async function loadSchema(name: string): Promise<z.ZodObject> {
+  const schemasDir = fileURLToPath(new URL('../../schemas/', import.meta.url));
+  const entries = await fs.readdir(schemasDir, { withFileTypes: true });
+  const schemas = new Map<string, z.ZodObject>();
+  for (const entry of entries) {
+    if (!entry.isFile() || !/\.(?:ts|js|mjs)$/.test(entry.name) || entry.name.endsWith('.d.ts')) continue;
+    const exports: Record<string, unknown> = await import(pathToFileURL(path.join(schemasDir, entry.name)).href);
+    for (const [exportName, value] of Object.entries(exports)) {
+      if (!(value instanceof z.ZodObject)) continue;
+      if (schemas.has(exportName) && schemas.get(exportName) !== value) {
+        throw new Error(`Duplicate schema export "${exportName}" in ${schemasDir}`);
+      }
+      schemas.set(exportName, value);
+    }
+  }
+  const schema = schemas.get(name);
+  if (!schema) {
+    throw new Error(`Unknown schema "${name}". Available schemas: ${[...schemas.keys()].sort().join(', ')}`);
+  }
+  return schema;
 }
 
 /**
@@ -224,5 +258,8 @@ if (
     currentScript.endsWith('cli.ts') ||
     currentScript.endsWith('cli.js'))
 ) {
-  runCli();
+  runCli().catch((error: unknown) => {
+    console.error('❌ Translation failed:', error);
+    process.exitCode = 1;
+  });
 }

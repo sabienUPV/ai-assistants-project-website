@@ -1,21 +1,34 @@
 import assert from 'node:assert';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { z } from 'astro/zod';
+import { parse as csvParse } from 'csv-parse/sync';
+import { PROTECTED_TERMS } from '../src/constants.js';
+import { aiSolutionSchema } from '../src/schemas/ai-solutions.js';
+import { commaSeparatedList, withMeta } from '../src/schemas/helpers.js';
 import {
   PROTECTED_PATTERNS,
   DEFAULT_SKIP_COLUMNS,
   resolveTranslatableHeaders,
+  translateText,
 } from '../src/utils/llm-translator/index.js';
 import { processCsvDocument } from '../src/utils/llm-translator/processors/process-csv.js';
 import { processMarkdocDocument } from '../src/utils/llm-translator/processors/process-markdoc.js';
-import { resolveOutputPath } from '../src/utils/llm-translator/cli.js';
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const testDir = path.join(__dirname, 'test-temp');
+import { loadSchema, resolveOutputPath, runCli } from '../src/utils/llm-translator/cli.js';
 
 async function testAll() {
+  const testDir = await fs.mkdtemp(path.join(os.tmpdir(), 'llm-translator-test-'));
+  const originalFetch = globalThis.fetch;
+  try {
+    await runTests(testDir, originalFetch);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await fs.rm(testDir, { recursive: true, force: true });
+  }
+}
+
+async function runTests(testDir: string, originalFetch: typeof fetch) {
   console.log('🧪 Starting LLM Translation Architecture Verification Tests...');
 
   // 1. Verify PROTECTED_PATTERNS
@@ -58,7 +71,8 @@ async function testAll() {
 `;
   await fs.writeFile(testCsvInput, csvContent, 'utf-8');
 
-  // Since Ollama might not be running locally, translateText falls back to original text on error
+  // Simulate an unavailable Ollama server without relying on a local port.
+  globalThis.fetch = async () => { throw new Error('Simulated Ollama failure'); };
   await processCsvDocument(testCsvInput, testCsvOutput, 'en', 'es', {
     ollamaUrl: 'http://localhost:9999', // dummy port to test graceful fallback
     llmModel: 'dummy',
@@ -105,12 +119,15 @@ Keep this text exactly as is.
   // 5. Verify CSV skipColumns Option
   console.log('\n--- Test 5: CSV skipColumns Option ---');
   const sampleHeaders = ['ID', 'Name', 'Company/ Responsible Entity / Creator', 'Brief Description', 'Link/URL'];
+  assert(!DEFAULT_SKIP_COLUMNS.has('registrationrequired'));
+  assert(!DEFAULT_SKIP_COLUMNS.has('registration required'));
+  assert(!DEFAULT_SKIP_COLUMNS.has('link/url'));
 
   // 5a. resolveTranslatableHeaders with skipColumns in auto mode
   const autoResolved = resolveTranslatableHeaders(sampleHeaders, undefined, ['Name', 'Company/ Responsible Entity / Creator']);
   assert.deepStrictEqual(
     autoResolved,
-    ['Brief Description'],
+    ['Brief Description', 'Link/URL'],
     'skipColumns and DEFAULT_SKIP_COLUMNS should both be excluded in auto mode',
   );
 
@@ -168,7 +185,6 @@ Write your answer.
 {% textInput label="Protected label" /%}
 {% /notranslate %}
 `, 'utf-8');
-  const originalFetch = globalThis.fetch;
   const prompts: string[] = [];
   globalThis.fetch = async (_url, init) => {
     const body = JSON.parse(String(init?.body)) as { prompt: string };
@@ -187,8 +203,86 @@ Write your answer.
   assert(translatedLabels.includes('\nTranslated answer\n'), 'Activity content translated');
   assert.strictEqual(prompts.length, 2, 'The activity content and unprotected label are translated');
 
-  // Cleanup test directory
-  await fs.rm(testDir, { recursive: true, force: true });
+  // Protected terms are ordered longest first without mutating project configuration.
+  assert.deepStrictEqual(PROTECTED_TERMS, ['PID', 'PIDs']);
+  const termPatterns = PROTECTED_PATTERNS.filter(pattern => pattern.source.startsWith('(?<!'));
+  assert.deepStrictEqual(
+    termPatterns.map(pattern => pattern.source),
+    ['PIDs', 'PID'].map(term => `(?<![\\p{L}\\p{N}])${term}(?![\\p{L}\\p{N}])`),
+  );
+  const requests: string[] = [];
+  globalThis.fetch = async (_url, init) => {
+    const body = JSON.parse(String(init?.body)) as { prompt: string };
+    const input = body.prompt.split('\n\n\n').at(-1)!;
+    requests.push(input);
+    return new Response(JSON.stringify({ response: `${input} ${input.match(/TKNPLCHLDR\d+X/)?.[0] ?? ''}` }));
+  };
+  try {
+    const result = await translateText('Help PIDs, PID; xPID PID2 éPID PIDñ.', 'en', 'es');
+    assert.strictEqual(requests[0], 'Help TKNPLCHLDR0X, TKNPLCHLDR1X; xPID PID2 éPID PIDñ.');
+    assert.strictEqual(result, 'Help PIDs, PID; xPID PID2 éPID PIDñ. PIDs');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  const base = z.string().meta({ description: 'Existing', translate: false });
+  const annotated = withMeta(withMeta(base, { csvHeader: 'Column' }), { separator: '; ' });
+  assert.deepStrictEqual(annotated.meta(), {
+    description: 'Existing', translate: false, csvHeader: 'Column', separator: '; ',
+  });
+  assert.deepStrictEqual(base.meta(), { description: 'Existing', translate: false });
+  assert.deepStrictEqual(commaSeparatedList().parse(' first, second ,third '), ['first', 'second', 'third']);
+  assert.deepStrictEqual(commaSeparatedList({ separator: '; ', csvHeader: 'List' }).meta(), {
+    separator: '; ', csvHeader: 'List',
+  });
+  assert.strictEqual(aiSolutionSchema.shape.keywords.meta()?.separator, ', ');
+  assert.strictEqual(await loadSchema('aiSolutionSchema'), aiSolutionSchema);
+  await assert.rejects(loadSchema('notASchema'), /Unknown schema "notASchema"/);
+
+  // Exercise discovery and the CSV pipeline together through the CLI.
+  const schemaInput = path.join(testDir, 'schema_en.csv');
+  await fs.writeFile(schemaInput, `" ID "," NAME "," Company/ Responsible Entity / Creator "," Link/URL "," Brief Description "," Thematic area ","Keywords","Available Language(s)","Registration Required","unknown"
+"1","Tool","Creator","not a URL","Helpful tool"," Health,  Learning ","one, two","English, Spanish","no","Unmatched"
+`);
+  const translatedInputs: string[] = [];
+  globalThis.fetch = async (_url, init) => {
+    const body = JSON.parse(String(init?.body)) as { prompt: string };
+    const input = body.prompt.split('\n\n\n').at(-1)!;
+    translatedInputs.push(input);
+    return new Response(JSON.stringify({ response: `translated ${input}` }));
+  };
+  try {
+    await runCli(['node', 'cli', '-i', schemaInput, '-l', 'es', '--schema', 'aiSolutionSchema', '--debug']);
+    const output = csvParse(await fs.readFile(path.join(testDir, 'schema_es.csv'), 'utf-8'), { columns: true, trim: true });
+    assert.deepStrictEqual(output[0], {
+      ' ID ': '1', ' NAME ': 'Tool', ' Company/ Responsible Entity / Creator ': 'Creator', ' Link/URL ': 'not a URL',
+      ' Brief Description ': 'translated Helpful tool',
+      ' Thematic area ': 'translated Health, translated Learning',
+      Keywords: 'translated one, translated two',
+      'Available Language(s)': 'translated English, translated Spanish',
+      'Registration Required': 'no', unknown: 'translated Unmatched',
+    });
+    assert.deepStrictEqual(translatedInputs, ['Helpful tool', 'Health', 'Learning', 'one', 'two', 'English', 'Spanish', 'Unmatched']);
+
+    const customInput = path.join(testDir, 'custom_en.csv');
+    const customOutput = path.join(testDir, 'custom_es.csv');
+    await fs.writeFile(customInput, '"list","web","flag","plain"\n" a, b ","invalid url","true","text"\n');
+    await processCsvDocument(customInput, customOutput, 'en', 'es', {
+      schema: z.object({
+        list: commaSeparatedList({ separator: ' | ' }),
+        web: z.url().optional(),
+        flag: z.string().transform(value => value === 'true'),
+        plain: z.string().meta({ translate: false }),
+      }),
+    });
+    const customRows = csvParse(await fs.readFile(customOutput, 'utf-8'), { columns: true });
+    assert.deepStrictEqual(customRows[0], {
+      list: 'translated a | translated b', web: 'invalid url', flag: 'true', plain: 'text',
+    });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
   console.log('\n🎉 ALL TESTS PASSED SUCCESSFULLY!');
 }
 
