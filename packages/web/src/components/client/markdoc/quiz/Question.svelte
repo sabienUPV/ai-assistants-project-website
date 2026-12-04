@@ -19,6 +19,16 @@
   let status = $state<'playing' | 'revealed'>('playing');
   let selectedAnswer = $state<Answer | null>(null);
 
+  // When every answer is correct (open-ended question), only the selected answer is highlighted.
+  const allCorrect = $derived(answers.length > 0 && answers.every(ans => ans.isCorrect));
+
+  // When every answer repeats the same explanation, the per-answer breakdown is redundant.
+  const hasIdenticalExplanations = $derived(
+    answers.length > 0 &&
+    answers.every(ans => ans.explanation) &&
+    new Set(answers.map(ans => ans.explanation)).size === 1
+  );
+
   // Reference to the question container.
   let container: HTMLElement;
 
@@ -194,7 +204,7 @@
       <button 
         class="answer-btn"
         // Note: We know this reveals the answer if you check the CSS. If you found this, good for you. But since our courses are public, for educational purposes, and don't give any qualifications, we don't need anti-cheat measures.
-        class:is-correct={ans.isCorrect}
+        class:is-correct={ans.isCorrect && (!allCorrect || selectedAnswer === ans)}
         class:is-selected={selectedAnswer === ans}
         onclick={() => guess(ans)}
         disabled={status === 'revealed'}
@@ -226,7 +236,7 @@
     {/if}
 
     <!-- Note: We know that you can check the explanations if you check the CSS or print version, which could give away the answers. But since our courses are public, for educational purposes, and don't give any qualifications, we don't need anti-cheat measures. So if you cheat, it's your responsibility -->
-    {#if answers.some(ans => ans.explanation)}
+    {#if answers.some(ans => ans.explanation) && !hasIdenticalExplanations}
       <details class="explanations">
         <summary class="explanations-summary">{localizedTexts?.printAnswerExplanationsLabel || 'Explanation of each answer'}</summary>
         {#each answers as ans, index}
