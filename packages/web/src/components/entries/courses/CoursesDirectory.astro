@@ -15,16 +15,8 @@ const { isClient, page } = Astro.props;
 
 const { locale, t } = Astro.locals;
 
-// 1. Fetch only first-level courses from the courses collection
-const { collection: firstLevelCourses, fallbackIds: missingCourseIds } = await getFirstLevelCourses(locale);
-
-// 2. Sort courses by unit, and finally by title for consistent ordering
-const courseUnits = firstLevelCourses.sort((a, b) => {
-  const unitComparison = a.data.unit.localeCompare(b.data.unit);
-  if (unitComparison !== 0) return unitComparison;
-
-  return a.data.title.localeCompare(b.data.title);
-});
+// Fetch only first-level courses from the courses collection
+const { collection: courseUnits, fallbackIds: missingCourseIds } = await getFirstLevelCourses(locale);
 
 const baseDirectoryPath = getBaseDirectoryUrlPath(Astro.url.pathname); // Get the base directory path without any slug or page number
 

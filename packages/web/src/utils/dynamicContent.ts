@@ -135,14 +135,47 @@ export function getExcerptFromBody(body: string | undefined, maxLength: number =
   return cleanText;
 }
 
+/**
+ * Sort courses by unit number properly (e.g., 1 -> 1.1 -> 1.2 -> 1.10 -> 2).
+ * Fallback to title comparison if unit numbers are equal.
+ * 
+ * This function is designed to be used as a comparator in array sorting.
+ * It splits the unit strings by '.' and compares each segment numerically.
+ * If all segments are equal, it falls back to comparing the course titles alphabetically.
+ * 
+ * @example courses.sort(compareCourseUnitOrder)
+ * @param a - The first course entry to compare
+ * @param b - The second course entry to compare
+ * @returns A negative number if a should come before b, a positive number if b should come before a, or 0 if they are equal
+ */
+export function compareCourseUnitOrder(a: CourseEntry, b: CourseEntry): number {
+  const partsA = a.data.unit.split('.').map(Number);
+  const partsB = b.data.unit.split('.').map(Number);
+  const maxLength = Math.max(partsA.length, partsB.length);
+
+  for (let i = 0; i < maxLength; i++) {
+    // Default to 0 if the segment doesn't exist (e.g. comparing "1.2" with "1.2.1", treat "1.2" as "1.2.0")
+    const valA = Number.isFinite(partsA[i]) ? partsA[i] : 0;
+    const valB = Number.isFinite(partsB[i]) ? partsB[i] : 0;
+
+    if (valA !== valB) {
+      return valA - valB;
+    }
+  }
+
+  return a.data.title.localeCompare(b.data.title);
+}
+
 // Helper function ONLY for courses
 // (Note: we need to have it in a separate file because getStaticPaths cannot get functions defined on top of it in the same component, because apparently Astro runs getStaticPaths in a different context than the rest of the component, so it cannot access functions defined on top of it, which is why we need to have this function in a separate file)
 export async function getFirstLevelCourses(locale: Locale): Promise<CollectionWithFallbacksResult<CourseEntry, Course>> {
   // 1. Fetch all entries from the courses collection
   const result = await getCollectionWithFallbacks('courses', locale);
 
-  // 2. Filter courses that are a first-level unit
-  result.collection = result.collection.filter(course => course.data.unit.indexOf('.') === -1); // If there's no dot, it's a first-level unit
+  // 2. Filter courses that are a first-level unit and sort naturally by unit number
+  result.collection = result.collection
+    .filter(course => course.data.unit.indexOf('.') === -1) // If there's no dot, it's a first-level unit
+    .sort(compareCourseUnitOrder);
 
   return result;
 }

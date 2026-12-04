@@ -1,6 +1,6 @@
 ---
 import { defaultLocale } from '@languages';
-import { getSlugFromEntryId, type CourseEntry } from '@utils/dynamicContent';
+import { compareCourseUnitOrder, getSlugFromEntryId, type CourseEntry } from '@utils/dynamicContent';
 import { getSiblingUrlPath } from '@utils/url';
 import { getCollection } from 'astro:content';
 
@@ -23,21 +23,7 @@ if (locale !== defaultLocale) {
 }
 
 // Sort courses by unit number properly (e.g., 1 -> 1.1 -> 1.2 -> 1.10 -> 2)
-const sortedCourses = courses.sort((a, b) => {
-  const partsA = a.data.unit.split('.').map(Number);
-  const partsB = b.data.unit.split('.').map(Number);
-  const maxLength = Math.max(partsA.length, partsB.length);
-
-  for (let i = 0; i < maxLength; i++) {
-    const valA = partsA[i] || 0; // Default to 0 if the segment doesn't exist
-    const valB = partsB[i] || 0;
-    
-    if (valA !== valB) {
-      return valA - valB;
-    }
-  }
-  return a.data.title.localeCompare(b.data.title);
-});
+const sortedCourses = courses.sort(compareCourseUnitOrder);
 ---
 
 <div class="toc-sidebar" aria-label={t('course_toc_label')}>
