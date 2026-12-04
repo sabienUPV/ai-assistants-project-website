@@ -1,4 +1,4 @@
-import { join } from 'path';
+import { dirname, join } from 'path';
 import * as XLSX from 'xlsx/xlsx.mjs';
 
 /* load 'fs' for readFile and writeFile support */
@@ -7,6 +7,10 @@ XLSX.set_fs(fs);
 
 // --- Configuration ---
 const outputDir = join(process.cwd(), 'src', 'content');
+
+const subfolderBySheet = {
+  'ai-solutions_en': 'ai-solutions',
+};
 
 // Get input file path from arguments
 const inputExcelFile = process.argv[2];
@@ -45,9 +49,15 @@ try {
         // It automatically handles wrapping inner commas with double quotes!
         const csvContent = XLSX.utils.sheet_to_csv(worksheet, { FS: ',', blankrows: false });
         
-        // 4. Save the file
+        // 4. Save the file, creating subfolders if necessary
         // Note: You might want to sanitize the sheetName here if it has weird characters
-        const outputFile = join(outputDir, `${sheetName}.csv`);
+        const subfolder = subfolderBySheet[sheetName];
+        const relativePath = subfolder
+            ? join(subfolder, `${sheetName}.csv`)
+            : `${sheetName}.csv`;
+        const outputFile = join(outputDir, relativePath);
+
+        fs.mkdirSync(dirname(outputFile), { recursive: true });
         fs.writeFileSync(outputFile, csvContent, 'utf-8');
         
         console.log(`✅ Saved: src/content/${sheetName}.csv`);

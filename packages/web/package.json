@@ -9,7 +9,7 @@
     "astro": "astro",
     "check": "astro check",
     "generate-icons": "node scripts/generate-icons.js",
-    "i18n-import-excel": "node scripts/import-i18n-content-from-excel-to-csv.js",
+    "content:import-excel": "node scripts/import-content-from-excel-to-csv.js",
     "extract-and-convert-eu-logos": "node scripts/extract-and-convert-eu-logos.js",
     "sync:arasaac": "node scripts/sync-arasaac.mjs"
   },
