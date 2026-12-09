@@ -207,26 +207,48 @@ Write your answer.
   assert.strictEqual(prompts.length, 2, 'The activity content and unprotected label are translated');
 
   // Protected terms are ordered longest first without mutating project configuration.
-  assert.deepStrictEqual(PROTECTED_TERMS, ['PID', 'PIDs']);
-  const termPatterns = PROTECTED_PATTERNS.filter(pattern => pattern.source.startsWith('(?<!'));
-  assert.deepStrictEqual(
-    termPatterns.map(pattern => pattern.source),
-    ['PIDs', 'PID'].map(term => `(?<![\\p{L}\\p{N}])${term}(?![\\p{L}\\p{N}])`),
-  );
+  const originalTerms = [...PROTECTED_TERMS];
   const requests: string[] = [];
   globalThis.fetch = async (_url, init) => {
     const body = JSON.parse(String(init?.body)) as { prompt: string };
     const input = body.prompt.split('\n\n\n').at(-1)!;
     requests.push(input);
-    return new Response(JSON.stringify({ response: `${input} ${input.match(PLACEHOLDER_REGEX)?.[0] ?? ''}` }));
+    return new Response(JSON.stringify({ response: input }));
   };
   try {
-    const result = await translateText('Help PIDs, PID; xPID PID2 éPID PIDñ.', 'en', 'es');
+    // Patterns are initialized at import time, so load separate modules for each configuration.
+    PROTECTED_TERMS.splice(0);
+    const emptyModulePath = '../src/utils/llm-translator/translator.js?empty-protected-terms';
+    const emptyTranslator: typeof import('../src/utils/llm-translator/translator.js') = await import(emptyModulePath);
+    assert(!emptyTranslator.PROTECTED_PATTERNS.some(pattern => pattern.source.startsWith('(?<!')));
+    assert.strictEqual(await emptyTranslator.translateText('Explain xylo-wise and xylo.', 'en', 'es'), 'Explain xylo-wise and xylo.');
+    assert.strictEqual(requests[0], 'Explain xylo-wise and xylo.');
+
+    const syntheticTerms = ['xylo', 'xylo-wise', 'C++'];
+    PROTECTED_TERMS.push(...syntheticTerms);
+    const customModulePath = '../src/utils/llm-translator/translator.js?custom-protected-terms';
+    const customTranslator: typeof import('../src/utils/llm-translator/translator.js') = await import(customModulePath);
+    assert.deepStrictEqual(PROTECTED_TERMS, syntheticTerms, 'Building patterns must not reorder the configured terms');
+    const termPatterns = customTranslator.PROTECTED_PATTERNS.filter(pattern => pattern.source.startsWith('(?<!'));
+    assert.deepStrictEqual(termPatterns.map(pattern => pattern.source), [
+      '(?<![\\p{L}\\p{N}])xylo-wise(?![\\p{L}\\p{N}])',
+      '(?<![\\p{L}\\p{N}])xylo(?![\\p{L}\\p{N}])',
+      '(?<![\\p{L}\\p{N}])C\\+\\+(?![\\p{L}\\p{N}])',
+    ]);
+    globalThis.fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as { prompt: string };
+      const input = body.prompt.split('\n\n\n').at(-1)!;
+      requests.push(input);
+      return new Response(JSON.stringify({ response: `${input} ${input.match(PLACEHOLDER_REGEX)?.[0] ?? ''}` }));
+    };
+    const text = 'Explain xylo-wise, xylo; axylo xylo2 éxylo xyloñ C++ C--.';
+    const result = await customTranslator.translateText(text, 'en', 'es');
     // Compare against a normalized request so the test does not depend on the concrete placeholder format.
-    const normalizedRequest = requests[0].replace(new RegExp(PLACEHOLDER_REGEX.source, 'g'), '<PLACEHOLDER>');
-    assert.strictEqual(normalizedRequest, 'Help <PLACEHOLDER>, <PLACEHOLDER>; xPID PID2 éPID PIDñ.');
-    assert.strictEqual(result, 'Help PIDs, PID; xPID PID2 éPID PIDñ. PIDs');
+    const normalizedRequest = requests[1].replace(new RegExp(PLACEHOLDER_REGEX.source, 'g'), '<PLACEHOLDER>');
+    assert.strictEqual(normalizedRequest, 'Explain <PLACEHOLDER>, <PLACEHOLDER>; axylo xylo2 éxylo xyloñ <PLACEHOLDER> C--.');
+    assert.strictEqual(result, `${text} xylo-wise`);
   } finally {
+    PROTECTED_TERMS.splice(0, PROTECTED_TERMS.length, ...originalTerms);
     globalThis.fetch = originalFetch;
   }
 
@@ -316,8 +338,12 @@ Write your answer.
       'IX IA PHIs PHIs Digital Literacys EMPTY IX',
     );
     assert.strictEqual(await translateText('UPV and AI', 'en', 'fr'), 'UPV and IA UPV');
+    globalThis.fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as { prompt: string };
+      return new Response(JSON.stringify({ response: body.prompt.split('\n\n\n').at(-1)! }));
+    };
     readFileMock.mock.mockImplementation(async () => { throw new Error('File not found'); });
-    assert.strictEqual(await translateText('Use AI and PID', 'en', 'fr'), 'Use AI and PID PID');
+    assert.strictEqual(await translateText('Use AI and PID', 'en', 'fr'), 'Use AI and PID');
     assert(warnings.at(-1)?.includes('Glossary unavailable'), 'Missing glossary logs a warning');
     readFileMock.mock.mockImplementation(async () => 'term_en,term_es\nAI,IA');
     assert.strictEqual(await translateText('Use AI', 'en', 'fr'), 'Use AI');
@@ -344,6 +370,9 @@ Write your answer.
   assert.deepStrictEqual(commaSeparatedList({ separator: '; ', csvHeader: 'List' }).meta(), {
     separator: '; ', csvHeader: 'List',
   });
+  assert.strictEqual(aiSolutionSchema.shape.thematicAreas.meta()?.category, true);
+  assert.strictEqual(aiSolutionSchema.shape.availableLanguages.meta()?.category, true);
+  assert.strictEqual(aiSolutionSchema.shape.countryOfOrigin.meta()?.category, true);
   assert.strictEqual(aiSolutionSchema.shape.keywords.meta()?.separator, ', ');
   assert.strictEqual(await loadSchema('aiSolutionSchema'), aiSolutionSchema);
   await assert.rejects(loadSchema('notASchema'), /Unknown schema "notASchema"/);
@@ -369,7 +398,7 @@ Write your answer.
     assert.deepStrictEqual(output, [
       solutionHeaders,
       ['translated Guide id', '', '', '', '', 'translated Guide list, examples', '', '', '', '', '', '', '', '', 'translated Guide yes or no', ''],
-      ['1', 'Tool', 'Creator', 'not a URL', 'translated Helpful tool', 'translated Health, translated Learning', '', '',
+      ['1', 'Tool', 'Creator', 'not a URL', 'translated Helpful tool', ' translated Health,  translated Learning ', '', '',
         'translated one, translated two', '', '', '', 'translated English, translated Spanish', '', 'no', 'translated Unmatched'],
     ]);
     assert.deepStrictEqual(translatedInputs, ['Guide id', 'Guide list, examples', 'Guide yes or no', 'Helpful tool', 'Health',
@@ -462,6 +491,65 @@ Write your answer.
       ['ID', 'Name'], ['translated first value', 'translated second value'],
     ]);
   } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  // Category translations are cached per field and run, including sanitized list items.
+  const categorySchema = z.object({
+    areas: commaSeparatedList({ category: true }),
+    country: z.string().meta({ category: true }),
+    other: withMeta(z.string(), { category: true }),
+    keywords: commaSeparatedList(),
+    untouched: z.string().meta({ category: true, translate: false }),
+  });
+  const categoryInput = path.join(testDir, 'categories_en.csv');
+  const categoryOutput = path.join(testDir, 'categories_it.csv');
+  const categoryRows = [
+    ['areas', 'country', 'other', 'keywords', 'untouched'],
+    ['  Home Autonomy , Mobility  ', '  Belgium ', 'Belgium', 'Home Autonomy', 'Belgium'],
+    ['home autonomy,  MOBILITY', '\tBELGIUM  ', ' BELGIUM ', 'Home Autonomy', 'Belgium'],
+  ];
+  await fs.writeFile(categoryInput, csvStringify(categoryRows));
+  const categoryRequests: string[] = [];
+  const categoryWarnings: string[] = [];
+  console.warn = (...args: unknown[]) => { categoryWarnings.push(args.map(String).join(' ')); };
+  globalThis.fetch = async (_url, init) => {
+    const body = JSON.parse(String(init?.body)) as { prompt: string };
+    const input = body.prompt.split('\n\n\n').at(-1)!;
+    categoryRequests.push(input);
+    const translation = input === 'Home Autonomy' ? 'Casa, autonomia' : `translated ${input}`;
+    return new Response(JSON.stringify({ response: translation }));
+  };
+  try {
+    await processCsvDocument(categoryInput, categoryOutput, 'en', 'it', { schema: categorySchema });
+    const output: string[][] = csvParse(await fs.readFile(categoryOutput, 'utf-8'));
+    assert.deepStrictEqual(output, [
+      categoryRows[0],
+      ['  Casa; autonomia , translated Mobility  ', '  translated Belgium ', 'translated Belgium', 'Casa; autonomia', 'Belgium'],
+      ['Casa; autonomia,  translated Mobility', '\ttranslated Belgium  ', ' translated Belgium ', 'Casa; autonomia', 'Belgium'],
+    ]);
+    assert.deepStrictEqual(categoryRequests, ['Home Autonomy', 'Mobility', 'Belgium', 'Belgium', 'Home Autonomy', 'Home Autonomy']);
+    assert.deepStrictEqual(categorySchema.shape.areas.parse(output[1][0]), ['Casa; autonomia', 'translated Mobility']);
+    assert.deepStrictEqual(categorySchema.shape.keywords.parse(output[1][3]), ['Casa; autonomia']);
+    assert.strictEqual(categoryWarnings.length, 3, 'A cached item warns once; non-categorical items warn each time');
+    assert(categoryWarnings[0].includes('areas') && categoryWarnings[0].includes('en -> it') &&
+      categoryWarnings[0].includes('Home Autonomy') && categoryWarnings[0].includes('Casa, autonomia') &&
+      categoryWarnings[0].includes('Casa; autonomia'), 'Warning describes the sanitized translation');
+
+    await processCsvDocument(categoryInput, categoryOutput, 'en', 'fr', { schema: categorySchema });
+    assert.strictEqual(categoryRequests.length, 12, 'A new translation run does not reuse cached entries');
+    assert(categoryWarnings[3].includes('en -> fr'));
+
+    const semicolonSchema = z.object({
+      list: z.string().transform(value => value.split(';').map(item => item.trim())).meta({ separator: '; ', category: true }),
+    });
+    await fs.writeFile(categoryInput, csvStringify([['list'], ['Home Autonomy; Mobility']]));
+    globalThis.fetch = async () => new Response(JSON.stringify({ response: 'one; two' }));
+    await processCsvDocument(categoryInput, categoryOutput, 'en', 'it', { schema: semicolonSchema });
+    const semicolonRows: string[][] = csvParse(await fs.readFile(categoryOutput, 'utf-8'));
+    assert.deepStrictEqual(semicolonSchema.shape.list.parse(semicolonRows[1][0]), ['one: two', 'one: two']);
+  } finally {
+    console.warn = originalWarn;
     globalThis.fetch = originalFetch;
   }
 

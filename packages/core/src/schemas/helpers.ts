@@ -1,6 +1,12 @@
 import { z } from 'astro/zod';
 import type { OptionsWithColumns } from 'csv-parse';
 
+declare module 'zod/v4/core' {
+  interface GlobalMeta {
+    category?: boolean;
+  }
+}
+
 const csvSchemaMetadata = z.object({
   skipRows: z.number().int().nonnegative().default(0),
   translateSkippedRows: z.union([z.boolean(), z.number().int().nonnegative(), z.array(z.number().int().nonnegative())]).default(false),

@@ -14,6 +14,8 @@
  * Fields marked `translate: false`, URLs, and boolean outputs are preserved;
  * string-array outputs are translated element by element using `separator`
  * metadata (default: ", "). Unmatched columns use the normal CSV rules.
+ * Fields marked `category: true` reuse translations within each CSV run.
+ * Delimiters introduced into list items are replaced and logged as warnings.
  * Object metadata can set `skipRows`, `headerMode` ("named" or "positional"),
  * and `translateSkippedRows` (false, true, a row index, or an array of indices).
  * Skipped-row indices are zero-based; selected rows are translated as plain text.

@@ -175,6 +175,7 @@ async function processSchemaCsv(
   const skippedHeaders = new Set(options.skipColumns?.map(header => header.trim().toLowerCase()));
   const ollamaUrl = options.ollamaUrl ?? DEFAULT_OLLAMA_URL;
   const llmModel = options.llmModel ?? DEFAULT_LLM_MODEL;
+  const categoryCache = new Map<string, string>();
 
   const isDataColumnSelected = (columnIndex: number): boolean => {
     const header = headers[columnIndex];
@@ -210,7 +211,7 @@ async function processSchemaCsv(
         const fieldName = fieldNames[columnIndex];
         if (!isDataColumnSelected(columnIndex)) continue;
         const field: z.ZodType | undefined = schema.shape[fieldName];
-        row[columnIndex] = await translateCsvValue(value, field, sourceLang, targetLang, ollamaUrl, llmModel);
+        row[columnIndex] = await translateCsvValue(value, field, sourceLang, targetLang, ollamaUrl, llmModel, fieldName, categoryCache);
       }
     }
   }
@@ -227,22 +228,51 @@ async function translateCsvValue(
   targetLang: Locale,
   ollamaUrl: string,
   llmModel: string,
+  fieldName?: string,
+  categoryCache?: Map<string, string>,
 ): Promise<string> {
   const meta = field?.meta();
   if (meta?.translate === false || (field && isUrlSchema(field))) return value;
+  const separator = typeof meta?.separator === 'string' ? meta.separator : undefined;
+  const delimiter = separator?.trim();
+  const translateItem = async (item: string, listItem: boolean): Promise<string> => {
+    const trimmed = item.trim();
+    if (!trimmed) return item;
+    const leading = item.match(/^\s*/)?.[0] ?? '';
+    const trailing = item.match(/\s*$/)?.[0] ?? '';
+    const key = meta?.category === true && fieldName !== undefined && categoryCache
+      ? JSON.stringify([fieldName, sourceLang, targetLang, trimmed.toLowerCase()])
+      : undefined;
+    let translated = key === undefined ? undefined : categoryCache?.get(key);
+    if (translated === undefined) {
+      translated = await translateText(trimmed, sourceLang, targetLang, ollamaUrl, llmModel);
+      if (listItem && delimiter && translated.includes(delimiter)) {
+        const sanitized = translated.replaceAll(delimiter, delimiter === ';' ? ':' : ';');
+        console.warn(`Sanitized delimiter in field "${fieldName ?? '(unknown)'}" (${sourceLang} -> ${targetLang}): source ${JSON.stringify(trimmed)}, translation ${JSON.stringify(translated)}, sanitized ${JSON.stringify(sanitized)}.`);
+        translated = sanitized;
+      }
+      if (key !== undefined) categoryCache?.set(key, translated);
+    }
+    return `${leading}${translated}${trailing}`;
+  };
   const parsed = field?.safeParse(value);
   if (parsed?.success) {
     if (typeof parsed.data === 'boolean') return value;
     if (Array.isArray(parsed.data) && parsed.data.every((item: unknown) => typeof item === 'string')) {
+      const parsedItems: string[] = parsed.data;
+      // Use the original items when possible so whitespace survives the schema's trimming transform.
+      const originalItems = delimiter ? value.split(delimiter) : [];
+      const preserveItems = originalItems.length === parsedItems.length &&
+        originalItems.every((item, index) => item.trim() === parsedItems[index]);
+      const items = preserveItems ? originalItems : parsedItems.map(item => item.trim());
       const translated: string[] = [];
-      for (const item of parsed.data) {
-        translated.push(await translateText(item.trim(), sourceLang, targetLang, ollamaUrl, llmModel));
+      for (const item of items) {
+        translated.push(await translateItem(item, true));
       }
-      const separator = typeof meta?.separator === 'string' ? meta.separator : ', ';
-      return translated.join(separator);
+      return translated.join(preserveItems ? delimiter : separator ?? ', ');
     }
   }
-  return translateText(value, sourceLang, targetLang, ollamaUrl, llmModel);
+  return translateItem(value, false);
 }
 
 function isUrlSchema(schema: z.core.$ZodType): boolean {
