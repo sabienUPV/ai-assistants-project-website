@@ -2,6 +2,7 @@ import assert from 'node:assert';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { mock } from 'node:test';
 import { z } from 'astro/zod';
 import { parse as csvParse } from 'csv-parse/sync';
 import { stringify as csvStringify } from 'csv-stringify/sync';
@@ -223,6 +224,80 @@ Write your answer.
     assert.strictEqual(requests[0], 'Help TKNPLCHLDR0X, TKNPLCHLDR1X; xPID PID2 éPID PIDñ.');
     assert.strictEqual(result, 'Help PIDs, PID; xPID PID2 éPID PIDñ. PIDs');
   } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  // Glossary acronyms are protected before translation and restored in the requested locale.
+  const glossaryRequests: string[] = [];
+  globalThis.fetch = async (_url, init) => {
+    const body = JSON.parse(String(init?.body)) as { prompt: string };
+    const input = body.prompt.split('\n\n\n').at(-1)!;
+    glossaryRequests.push(input);
+    return new Response(JSON.stringify({ response: input }));
+  };
+  try {
+    for (const [locale, expected] of [
+      ['pt', 'PDID PDIDs IA IAs'],
+      ['fr', 'PHI PHIs IA IAs'],
+      ['es', 'PID PIDs IA IAs'],
+      ['de', 'PID PIDs KI KIs'],
+    ] as const) {
+      assert.strictEqual(await translateText('PID PIDs AI AIs', 'en', locale), expected);
+    }
+    assert.strictEqual(await translateText('IA IAs PDID PDIDs', 'pt', 'en'), 'AI AIs PID PIDs');
+    assert.strictEqual(await translateText('PID', 'en', 'fr'), 'PHI');
+    const input = 'Digital Literacy and Digital Literacys: xAI AI2 éAI AIñ AI; https://example.com/AI #AI AI-ASSISTANTS 4PID';
+    const result = await translateText(input, 'en', 'fr');
+    assert.strictEqual(result, input.replace(' AI; ', ' IA; '));
+    const sent = glossaryRequests.at(-1)!;
+    assert(sent.includes('Digital Literacy and Digital Literacys'), 'Non-acronym terms are sent to the LLM unchanged');
+    assert(sent.includes('xAI AI2 éAI AIñ'), 'Unicode word boundaries prevent partial acronym matches');
+    assert(!sent.includes('https://example.com/AI'), 'URLs are protected before glossary matching');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  // A synthetic glossary exercises ordering, escaped terms, existing plural endings, and repeated placeholders.
+  const glossaryFixture = [
+    'term_en,term_fr',
+    'AI,IA',
+    'AI-X,IX',
+    'PID,PHIs',
+    'UPV,OTHER',
+    'Digital Literacy,Littératie numérique',
+    'EMPTY,',
+  ].join('\n');
+  const readFileMock = mock.method(fs, 'readFile', async () => glossaryFixture);
+  const warnings: string[] = [];
+  const originalWarn = console.warn;
+  console.warn = (...args: unknown[]) => { warnings.push(args.map(String).join(' ')); };
+  globalThis.fetch = async (_url, init) => {
+    const body = JSON.parse(String(init?.body)) as { prompt: string };
+    const input = body.prompt.split('\n\n\n').at(-1)!;
+    const firstPlaceholder = input.match(/TKNPLCHLDR\d+X/)?.[0];
+    return new Response(JSON.stringify({ response: firstPlaceholder ? `${input} ${firstPlaceholder}` : input }));
+  };
+  try {
+    assert.strictEqual(
+      await translateText('AI-X AI PID PIDs Digital Literacys EMPTY', 'en', 'fr'),
+      'IX IA PHIs PHIs Digital Literacys EMPTY IX',
+    );
+    assert.strictEqual(await translateText('UPV and AI', 'en', 'fr'), 'UPV and IA UPV');
+    readFileMock.mock.mockImplementation(async () => { throw new Error('File not found'); });
+    assert.strictEqual(await translateText('Use AI and PID', 'en', 'fr'), 'Use AI and PID PID');
+    assert(warnings.at(-1)?.includes('Glossary unavailable'), 'Missing glossary logs a warning');
+    readFileMock.mock.mockImplementation(async () => 'term_en,term_es\nAI,IA');
+    assert.strictEqual(await translateText('Use AI', 'en', 'fr'), 'Use AI');
+    assert(warnings.at(-1)?.includes('Missing glossary columns'), 'Missing locale column logs a warning');
+    readFileMock.mock.mockImplementation(async () => 'term_en,term_fr\nAI,IA\n"broken');
+    assert.strictEqual(await translateText('Use AI', 'en', 'fr'), 'Use AI');
+    assert(warnings.at(-1)?.includes('Glossary unavailable'), 'Malformed glossary logs a warning without partial replacements');
+    readFileMock.mock.mockImplementation(async () => glossaryFixture);
+    globalThis.fetch = async () => { throw new Error('Simulated Ollama failure'); };
+    assert.strictEqual(await translateText('  AI PID  ', 'en', 'fr'), '  AI PID  ', 'LLM failure returns the unmodified source');
+  } finally {
+    readFileMock.mock.restore();
+    console.warn = originalWarn;
     globalThis.fetch = originalFetch;
   }
 

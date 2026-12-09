@@ -1,4 +1,6 @@
 import { performance } from 'node:perf_hooks';
+import fs from 'node:fs/promises';
+import { parse as csvParse } from 'csv-parse/sync';
 
 import { localeEnglishNames, type Locale } from '@languages';
 import { PROJECT_NAME, PARTNER_NAMES, PROTECTED_TERMS } from '@constants';
@@ -36,7 +38,7 @@ const PROJECT_NAME_WORDS = PROJECT_NAME.split(/\s+/);
 // Protected patterns include URLs, hashtags, and mentions. These will be ignored by the LLM translation process.
 // Note: We use \p{L} and \p{N}, combined with the 'u' flag, to ensure that we capture letters and numbers from any language, including accented characters and special letters like 'ñ'.
 
-export const PROTECTED_PATTERNS = [
+const protectedPatternsBeforeGlossary = [
   /(https?:\/\/[^\s)\]"']+)/g, // URLs
   /(#[\p{L}\p{N}_]+)/gu,        // Hashtags (e.g. #AIforGood, #Inclusion)
   /(@[\p{L}\p{N}_]+)/gu,         // Mentions (e.g. @HURT)
@@ -44,10 +46,18 @@ export const PROTECTED_PATTERNS = [
   /(&[a-zA-Z0-9#]+;)/g,          // HTML entities (e.g., &nbsp;, &amp;, &#160;)
   new RegExp(`(${escapedProjectNameRegex})`, 'gi'), // Project name (e.g., "AI-ASSISTANTS 4PID") in any case (lowercase, uppercase, etc.), with flexible whitespace (note: order is important! This regex should come before the individual words of the project name, to avoid partial matches)
   ...(PROJECT_NAME_WORDS.length > 1 ? [new RegExp(`(${PROJECT_NAME_WORDS.map(word => escapeRegExp(word)).join('|')})`, 'gi')] : []), // Individual words of the project name (e.g., "AI-ASSISTANTS" and "4PID") in any case, with flexible whitespace
+];
+
+const protectedPatternsAfterGlossary = [
   ...[...PROTECTED_TERMS].sort((a, b) => b.length - a.length).map(term =>
     new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(term)}(?![\\p{L}\\p{N}])`, 'gu')),
+];
+
+const protectedPartnerPatterns = [
   ...([...PARTNER_NAMES].sort((a, b) => b.length - a.length).map(partner => new RegExp(`(${escapeRegExp(partner)})`, 'g'))), // Partner names, sorted from longest to shortest to avoid partial matches (e.g., "Westphalian University of Applied Sciences" should be matched before "Westphalian University"). Note: We use the 'g' flag for global matching, but not 'i' for case-insensitive, since partner names are usually proper nouns and should be matched in their original case. For example, "HURT" is a partner name, but "hurt" is a common English word, so we want to avoid false positives.
 ];
+
+export const PROTECTED_PATTERNS = [...protectedPatternsBeforeGlossary, ...protectedPatternsAfterGlossary, ...protectedPartnerPatterns];
 
 // Regular expression to check if the text contains at least one alphanumeric character
 // \p{L} matches any letter from any language, \p{N} matches any number
@@ -85,11 +95,6 @@ export async function translateText(
   // Ignore empty strings, whitespace, or single line breaks
   if (!coreText) return text;
 
-  // Check if the text is only composed of protected content (e.g., URLs, hashtags, mentions), without additional text, and skip translation for such cases
-  if (isOnlyProtectedContent(coreText)) {
-    return text; // Return the original text as-is, including any leading/trailing whitespace
-  }
-
   // Start the high-resolution stopwatch
   const startTime = performance.now();
 
@@ -101,12 +106,34 @@ export async function translateText(
   // (Note: just in case, we use the word "TOKENPLACEHOLDER" without its vowels as "TKNPLCHLDR" to prevent the LLM from accidentally translating the placeholder itself, which could happen if it were a real word. We have not seen this behavior happen with "TOKENPLACEHOLDER", but we want to be extra cautious.)
   const createProtectedToken = (index: number) => `TKNPLCHLDR${index}X`;
 
-  for (const pattern of PROTECTED_PATTERNS) {
-    protectedText = protectedText.replace(pattern, (match) => {
-      protectedTokens.push(match);
-      // Note: We use a purely alphanumeric placeholder to avoid any special characters that might confuse the LLM. The index ensures uniqueness for multiple URLs.
+  const protectPatterns = (patterns: RegExp[]) => {
+    for (const pattern of patterns) {
+      protectedText = protectedText.replace(pattern, (match) => {
+        protectedTokens.push(match);
+        // Note: We use a purely alphanumeric placeholder to avoid any special characters that might confuse the LLM. The index ensures uniqueness for multiple URLs.
+        return createProtectedToken(protectedTokens.length - 1);
+      });
+    }
+  };
+
+  protectPatterns(protectedPatternsBeforeGlossary);
+  protectPatterns(protectedPartnerPatterns);
+
+  // Protect glossary acronyms before translation, storing their target terms for restoration.
+  // URLs, project names, and partner names take precedence; configured protected terms follow.
+  let hasGlossaryMatch = false;
+  for (const { pattern, target } of await loadGlossaryAcronyms(sourceLang, targetLang)) {
+    protectedText = protectedText.replace(pattern, (_match, plural: string | undefined) => {
+      hasGlossaryMatch = true;
+      protectedTokens.push(plural && !target.endsWith('s') ? `${target}s` : target);
       return createProtectedToken(protectedTokens.length - 1);
     });
+  }
+  protectPatterns(protectedPatternsAfterGlossary);
+
+  // Check if the text is only composed of protected content (e.g., URLs, hashtags, mentions), without additional text, and skip translation for such cases
+  if (!hasGlossaryMatch && isOnlyProtectedContent(coreText)) {
+    return text; // Return the original text as-is, including any leading/trailing whitespace
   }
 
   const sourceLangName = localeEnglishNames[sourceLang];
@@ -142,6 +169,7 @@ ${protectedText}`;
     let translatedText = data.response.trim();
 
     // Restore the protected tokens (like URLs, project names, etc.) back into the translated text
+    // Glossary placeholders contain target terms, and replaceAll also handles repeated placeholders.
     protectedTokens.forEach((token, index) => {
       translatedText = translatedText.replaceAll(createProtectedToken(index), () => token);
     });
@@ -172,6 +200,36 @@ ${protectedText}`;
 // ============================================================
 // Helpers
 // ============================================================
+
+async function loadGlossaryAcronyms(sourceLang: Locale, targetLang: Locale): Promise<{ pattern: RegExp; target: string }[]> {
+  try {
+    const csv = await fs.readFile(new URL('../../../../web/src/content/glossary.csv', import.meta.url), 'utf-8');
+    const rows: string[][] = csvParse(csv, { bom: true, skip_empty_lines: true });
+    const headers = rows[0];
+    const sourceColumn = headers?.indexOf(`term_${sourceLang}`) ?? -1;
+    const targetColumn = headers?.indexOf(`term_${targetLang}`) ?? -1;
+    if (sourceColumn < 0 || targetColumn < 0) {
+      throw new Error(`Missing glossary columns for ${sourceLang} or ${targetLang}`);
+    }
+    if (new Set(headers).size !== headers.length) {
+      throw new Error('Duplicate glossary columns');
+    }
+
+    return rows.slice(1)
+      .map(row => ({ source: row[sourceColumn].trim(), target: row[targetColumn].trim() }))
+      // Only all-caps terms with at least one uppercase letter are eligible; ordinary words are left to the LLM.
+      .filter(({ source, target }) => target && /\p{Lu}/u.test(source) && !/[\p{Ll}\p{Lt}]/u.test(source))
+      .sort((a, b) => b.source.length - a.source.length)
+      .map(({ source, target }) => ({
+        // Unicode letter/number boundaries prevent matches inside words; capture only an optional lowercase plural s.
+        pattern: new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(source)}(s)?(?![\\p{L}\\p{N}])`, 'gu'),
+        target,
+      }));
+  } catch (error) {
+    console.warn(`Glossary unavailable for ${sourceLang} to ${targetLang}; translating without acronym normalization.`, error);
+    return [];
+  }
+}
 
 // Generic function to determine if the text should be ignored by the LLM because it contains only protected content (like URLs, hashtags, or mentions) and no translatable text.
 function isOnlyProtectedContent(text: string): boolean {
