@@ -11,6 +11,7 @@ import { aiSolutionSchema } from '../src/schemas/ai-solutions.js';
 import { commaSeparatedList, getCsvParserOptions, getCsvSchemaMetadata, withMeta } from '../src/schemas/helpers.js';
 import {
   PROTECTED_PATTERNS,
+  PLACEHOLDER_REGEX,
   DEFAULT_SKIP_COLUMNS,
   resolveTranslatableHeaders,
   translateText,
@@ -217,11 +218,13 @@ Write your answer.
     const body = JSON.parse(String(init?.body)) as { prompt: string };
     const input = body.prompt.split('\n\n\n').at(-1)!;
     requests.push(input);
-    return new Response(JSON.stringify({ response: `${input} ${input.match(/TKNPLCHLDR\d+X/)?.[0] ?? ''}` }));
+    return new Response(JSON.stringify({ response: `${input} ${input.match(PLACEHOLDER_REGEX)?.[0] ?? ''}` }));
   };
   try {
     const result = await translateText('Help PIDs, PID; xPID PID2 éPID PIDñ.', 'en', 'es');
-    assert.strictEqual(requests[0], 'Help TKNPLCHLDR0X, TKNPLCHLDR1X; xPID PID2 éPID PIDñ.');
+    // Compare against a normalized request so the test does not depend on the concrete placeholder format.
+    const normalizedRequest = requests[0].replace(new RegExp(PLACEHOLDER_REGEX.source, 'g'), '<PLACEHOLDER>');
+    assert.strictEqual(normalizedRequest, 'Help <PLACEHOLDER>, <PLACEHOLDER>; xPID PID2 éPID PIDñ.');
     assert.strictEqual(result, 'Help PIDs, PID; xPID PID2 éPID PIDñ. PIDs');
   } finally {
     globalThis.fetch = originalFetch;
@@ -257,6 +260,36 @@ Write your answer.
     globalThis.fetch = originalFetch;
   }
 
+  // When only protected content / glossary acronyms remain (no translatable text), the LLM must be skipped,
+  // while glossary target terms are still restored and surrounding whitespace is preserved.
+  let skipFetchCalls = 0;
+  globalThis.fetch = async () => { skipFetchCalls++; throw new Error('LLM must not be called'); };
+  try {
+    assert.strictEqual(await translateText('  PID  ', 'en', 'fr'), '  PHI  ');
+    assert.strictEqual(await translateText('\nPID, AI.\n', 'en', 'de'), '\nPID, KI.\n');
+    assert.strictEqual(await translateText(' PIDs AIs ', 'en', 'pt'), ' PDIDs IAs ');
+    assert.strictEqual(await translateText(' AI https://example.com/x #tag ', 'en', 'fr'), ' IA https://example.com/x #tag ');
+    assert.strictEqual(skipFetchCalls, 0, 'No LLM request is made when nothing translatable remains');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  // Glossary acronyms alongside translatable text must still go through the LLM, with placeholders restored afterwards.
+  const mixedRequests: string[] = [];
+  globalThis.fetch = async (_url, init) => {
+    const body = JSON.parse(String(init?.body)) as { prompt: string };
+    const input = body.prompt.split('\n\n\n').at(-1)!;
+    mixedRequests.push(input);
+    return new Response(JSON.stringify({ response: input }));
+  };
+  try {
+    assert.strictEqual(await translateText(' Use PID now ', 'en', 'fr'), ' Use PHI now ');
+    assert.strictEqual(mixedRequests.length, 1, 'Translatable text next to acronyms still calls the LLM');
+    assert(PLACEHOLDER_REGEX.test(mixedRequests[0]), 'The acronym is sent as a placeholder');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
   // A synthetic glossary exercises ordering, escaped terms, existing plural endings, and repeated placeholders.
   const glossaryFixture = [
     'term_en,term_fr',
@@ -274,7 +307,7 @@ Write your answer.
   globalThis.fetch = async (_url, init) => {
     const body = JSON.parse(String(init?.body)) as { prompt: string };
     const input = body.prompt.split('\n\n\n').at(-1)!;
-    const firstPlaceholder = input.match(/TKNPLCHLDR\d+X/)?.[0];
+    const firstPlaceholder = input.match(PLACEHOLDER_REGEX)?.[0];
     return new Response(JSON.stringify({ response: firstPlaceholder ? `${input} ${firstPlaceholder}` : input }));
   };
   try {
@@ -294,7 +327,7 @@ Write your answer.
     assert(warnings.at(-1)?.includes('Glossary unavailable'), 'Malformed glossary logs a warning without partial replacements');
     readFileMock.mock.mockImplementation(async () => glossaryFixture);
     globalThis.fetch = async () => { throw new Error('Simulated Ollama failure'); };
-    assert.strictEqual(await translateText('  AI PID  ', 'en', 'fr'), '  AI PID  ', 'LLM failure returns the unmodified source');
+    assert.strictEqual(await translateText('  Use AI PID  ', 'en', 'fr'), '  Use AI PID  ', 'LLM failure returns the unmodified source');
   } finally {
     readFileMock.mock.restore();
     console.warn = originalWarn;
