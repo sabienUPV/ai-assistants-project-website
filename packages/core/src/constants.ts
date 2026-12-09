@@ -2,8 +2,6 @@ export const PROJECT_NAME = 'AI-ASSISTANTS 4PID';
 export const PROJECT_SUBTITLE = 'AI-Assisted Solutions for Enhancing the Independent Living of Persons with Intellectual Disabilities'
 export const PROJECT_NUMBER_EU = '2025-1-DE02-KA220-ADU-000360510';
 
-export const PROTECTED_TERMS: string[] = ['PID', 'PIDs'];
-
 /**
  * Relative path to the social preview image for social media sharing (place it in the public/ folder)
  */
@@ -53,6 +51,9 @@ export const TECH_PROVIDER_NAME = "ITACA-SABIEN, UPV";
 export const getTechProviderUrlForLocale = (locale: string) =>
   "https://www.sabien.upv.es/" + (locale.toLowerCase() === 'es' ? "" : "en/");
 
+
+// List of protected terms to be preserved during translation, to avoid altering them in the translated text. This is important for proper nouns, organization names, and other specific terms that should remain unchanged across languages.
+export const PROTECTED_TERMS: string[] = [];
 
 // List of partner names (and all their variations) to be preserved during translation, to avoid altering them in the translated text. This is important for proper nouns, organization names, and other specific terms that should remain unchanged across languages.
 // Note: This is used for the LLM translation process to ensure that these names are not modified or mistranslated, which could lead to confusion or misrepresentation of the project and its partners.
