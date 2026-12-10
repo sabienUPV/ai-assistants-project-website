@@ -19,6 +19,10 @@
  * Object metadata can set `skipRows`, `headerMode` ("named" or "positional"),
  * and `translateSkippedRows` (false, true, a row index, or an array of indices).
  * Skipped-row indices are zero-based; selected rows are translated as plain text.
+ * CSV progress is saved atomically after each row. A shorter existing target is
+ * resumed by row position; keep the source and schema unchanged between runs.
+ * A first SIGINT/SIGTERM cancels the current request and preserves completed
+ * CSV rows; a second signal exits immediately. Markdoc resumes only by file.
  */
 
 import fs from 'node:fs/promises';
@@ -83,6 +87,32 @@ function getProcessor(filePath: string): FileProcessor | undefined {
 // ============================================================
 
 export async function runCli(argv: string[] = process.argv, overrides: RunCliOptions = {}): Promise<void> {
+  const controller = new AbortController();
+  const onSignal = (signal: 'SIGINT' | 'SIGTERM') => {
+    const exitCode = signal === 'SIGINT' ? 130 : 143;
+    if (controller.signal.aborted) {
+      console.error(`Received ${signal} again; exiting immediately.`);
+      process.exit(exitCode);
+    }
+    console.warn(`Received ${signal}; stopping translation and preserving completed CSV rows.`);
+    process.exitCode = exitCode;
+    controller.abort(new Error(`Translation interrupted by ${signal}.`));
+  };
+  const onInterrupt = () => onSignal('SIGINT');
+  const onTerminate = () => onSignal('SIGTERM');
+  process.on('SIGINT', onInterrupt);
+  process.on('SIGTERM', onTerminate);
+  try {
+    await runCliWithSignal(argv, overrides, controller.signal);
+  } catch (error) {
+    if (!controller.signal.aborted || error !== controller.signal.reason) throw error;
+  } finally {
+    process.off('SIGINT', onInterrupt);
+    process.off('SIGTERM', onTerminate);
+  }
+}
+
+async function runCliWithSignal(argv: string[], overrides: RunCliOptions, signal: AbortSignal): Promise<void> {
   try {
     process.loadEnvFile(fileURLToPath(new URL('.env', import.meta.url)));
   } catch (error) {
@@ -107,7 +137,15 @@ export async function runCli(argv: string[] = process.argv, overrides: RunCliOpt
     .option('-i, --input-dir <path>', 'source directory or file containing the files to translate', overrides.defaultInputDir ?? '.')
     .option('--columns <columns...>', 'specific columns to translate for CSV files (optional)')
     .option('--skip-columns <columns...>', 'additional columns to skip/exclude from translation for CSV files (optional)')
-    .option('--schema <name>', 'exported Zod object schema to guide CSV translation');
+    .option('--schema <name>', 'exported Zod object schema to guide CSV translation')
+    .addHelpText('after', `
+CSV progress is saved after each completed row. A shorter existing target is
+resumed by row position; keep the source, row order, and schema unchanged.
+Complete targets are retranslated. Transient request failures are retried with
+backoff for up to approximately two hours of scheduled waits.
+SIGINT/SIGTERM cancels the current request and preserves completed CSV rows;
+a second signal exits immediately. Markdoc progress is saved only per file.
+`);
 
   program.parse(argv);
 
@@ -182,16 +220,19 @@ export async function runCli(argv: string[] = process.argv, overrides: RunCliOpt
 
   const sharedOpts = {
     ...config,
+    signal,
     columnsToTranslate: options.columns,
     skipColumns: options.skipColumns,
     schema,
   };
 
   for (const filename of matchedFiles) {
+    signal.throwIfAborted();
     const inputFile = path.join(inputDir, filename);
     const processor = getProcessor(filename)!;
 
     for (const lang of options.locales) {
+      signal.throwIfAborted();
       // Prevent translating the base language into itself
       if (lang === options.source) continue;
 

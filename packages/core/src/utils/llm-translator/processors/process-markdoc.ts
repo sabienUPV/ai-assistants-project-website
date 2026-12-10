@@ -70,6 +70,7 @@ export async function processMarkdocDocument(
   const finalFileContent = matter.stringify(translatedMdocContent, translatedFrontmatter);
 
   // 7. Save the output file to the localized directory
+  options.signal?.throwIfAborted();
   await fs.mkdir(path.dirname(outputPath), { recursive: true });
   await fs.writeFile(outputPath, finalFileContent, 'utf-8');
 
@@ -91,6 +92,7 @@ function getSlotsAndChildren(node: MarkdocNode): MarkdocNode[] {
 }
 
 async function processNode(node: MarkdocNode, sourceLang: Locale, targetLang: Locale, options: TranslateOptions): Promise<void> {
+  options.signal?.throwIfAborted();
   // Special case: If the node is a "tag" type with the custom name "notranslate", we skip translating this node and all its children, since it's explicitly marked to be ignored by the LLM translation process.
   if (node.type === 'tag' && node.tag === 'notranslate') {
     console.debug(`   ⛔ Skipping translation for {% notranslate %} tag and its children` + (node.location ? ` at line ${node.location.start.line}` : ''));

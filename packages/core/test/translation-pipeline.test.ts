@@ -23,7 +23,7 @@ import { processCsvDocument } from '../src/utils/llm-translator/processors/proce
 import { processMarkdocDocument } from '../src/utils/llm-translator/processors/process-markdoc.js';
 import { loadSchema, resolveOutputPath, runCli } from '../src/utils/llm-translator/cli.js';
 import { resolveTranslationConfig } from '../src/utils/llm-translator/config.js';
-import { chatCompletion, chatCompletionsUrl } from '../src/utils/llm-translator/client.js';
+import { chatCompletion, chatCompletionsUrl, RETRY_DELAYS_MS, retryTransient, TransientRequestError } from '../src/utils/llm-translator/client.js';
 
 async function testAll() {
   const testDir = await fs.mkdtemp(path.join(os.tmpdir(), 'llm-translator-test-'));
@@ -39,12 +39,182 @@ async function testAll() {
     process.env.TRANSLATION_TIMEOUT_MS = '1000';
     await runTests(testDir, originalFetch);
     await testChatPipeline();
+    await testResilience(testDir);
   } finally {
     globalThis.fetch = originalFetch;
     for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
     Object.assign(process.env, originalEnv);
     console.debug = originalDebug;
     await fs.rm(testDir, { recursive: true, force: true });
+  }
+}
+
+async function testResilience(testDir: string) {
+  const originalFetch = globalThis.fetch;
+  const originalExitCode = process.exitCode;
+  const warnings: string[] = [];
+  const originalWarn = console.warn;
+  console.warn = (...args: unknown[]) => warnings.push(args.map(String).join(' '));
+  try {
+    const waits: number[] = [];
+    let attempts = 0;
+    await assert.rejects(retryTransient(async () => {
+      attempts++;
+      throw new TransientRequestError('temporary');
+    }, undefined, async delay => { waits.push(delay); }), /temporary/);
+    assert.equal(attempts, RETRY_DELAYS_MS.length + 1);
+    assert.deepEqual(waits, RETRY_DELAYS_MS);
+    assert(RETRY_DELAYS_MS.reduce((sum, delay) => sum + delay, 0) <= 2 * 60 * 60 * 1000);
+    assert(RETRY_DELAYS_MS.at(-1)! >= 60 * 60 * 1000);
+
+    attempts = 0;
+    const config = resolveTranslationConfig({}, {});
+    globalThis.fetch = async () => {
+      attempts++;
+      if (attempts === 1) throw new TypeError('network down');
+      if (attempts === 2) return new Response('', { status: 429 });
+      if (attempts === 3) return new Response('', { status: 503 });
+      return new Response(JSON.stringify({ choices: [{ message: { content: 'done' } }] }));
+    };
+    assert.equal(await chatCompletion(config, []), 'done');
+    assert.equal(attempts, 4);
+    attempts = 0;
+    globalThis.fetch = async () => {
+      attempts++;
+      if (attempts === 1) {
+        return new Response(new ReadableStream({
+          start(controller) { controller.error(new TypeError('response stream failed')); },
+        }));
+      }
+      return new Response(JSON.stringify({ choices: [{ message: { content: 'recovered' } }] }));
+    };
+    assert.equal(await chatCompletion(config, []), 'recovered');
+    assert.equal(attempts, 2);
+    globalThis.fetch = async () => { attempts++; return new Response('', { status: 401 }); };
+    attempts = 0;
+    await assert.rejects(translateText('A translatable sentence', 'en', 'es'), /HTTP 401/);
+    assert.equal(attempts, 1);
+
+    const abort = new AbortController();
+    globalThis.fetch = async () => new Response('', { status: 503 });
+    const retrying = chatCompletion(config, [], abort.signal);
+    await new Promise(resolve => setImmediate(resolve));
+    abort.abort(new Error('stop waiting'));
+    await assert.rejects(retrying, /stop waiting/);
+
+    const input = path.join(testDir, 'resume_en.csv');
+    const output = path.join(testDir, 'resume_es.csv');
+    await fs.writeFile(input, 'ID,description,extra\n1,First,One\n2,Second,Two\n3,Third,Three\n');
+    const requests: string[] = [];
+    globalThis.fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as { messages: { content: string }[] };
+      const value = body.messages.at(-1)!.content.split('\n\n\n').at(-1)!;
+      requests.push(value);
+      if (value === 'Two') return new Response('', { status: 401 });
+      return new Response(JSON.stringify({ choices: [{ message: { content: `translated ${value}` } }] }));
+    };
+    await assert.rejects(processCsvDocument(input, output, 'en', 'es'), /HTTP 401/);
+    assert.deepEqual(csvParse(await fs.readFile(output, 'utf8')), [
+      ['ID', 'description', 'extra'], ['1', 'translated First', 'translated One'],
+    ]);
+    requests.length = 0;
+    globalThis.fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as { messages: { content: string }[] };
+      const value = body.messages.at(-1)!.content.split('\n\n\n').at(-1)!;
+      requests.push(value);
+      return new Response(JSON.stringify({ choices: [{ message: { content: `translated ${value}` } }] }));
+    };
+    await processCsvDocument(input, output, 'en', 'es');
+    assert.deepEqual(requests, ['Second', 'Two', 'Third', 'Three']);
+    assert.equal(csvParse(await fs.readFile(output, 'utf8')).length, 4);
+
+    const categoryInput = path.join(testDir, 'resume-categories_en.csv');
+    const categoryOutput = path.join(testDir, 'resume-categories_es.csv');
+    const categorySchema = z.object({
+      list: commaSeparatedList({ category: true }),
+      country: z.string().meta({ category: true }),
+      description: z.string(),
+    });
+    await fs.writeFile(categoryInput, csvStringify([
+      ['list', 'country', 'description'],
+      ['Health, Mobility', 'Belgium', 'First'],
+      ['health, MOBILITY', 'BELGIUM', 'Second'],
+    ]));
+    await fs.writeFile(categoryOutput, csvStringify([
+      ['list', 'country', 'description'],
+      ['Salud, Movilidad', 'Belgica', 'translated First'],
+    ]));
+    requests.length = 0;
+    await processCsvDocument(categoryInput, categoryOutput, 'en', 'es', { schema: categorySchema });
+    assert.deepEqual(requests, ['Second']);
+    assert.deepEqual(csvParse(await fs.readFile(categoryOutput, 'utf8'))[2],
+      ['Salud, Movilidad', 'Belgica', 'translated Second']);
+    await fs.writeFile(categoryOutput, csvStringify([
+      ['list', 'country', 'description'],
+      ['Salud', 'Belgica', 'translated First'],
+    ]));
+    await assert.rejects(processCsvDocument(categoryInput, categoryOutput, 'en', 'es', { schema: categorySchema }),
+      /category list "list" has inconsistent item counts/);
+
+    const customCategorySchema = z.object({ list: commaSeparatedList({ category: true, separator: ' | ' }) });
+    await fs.writeFile(categoryInput, csvStringify([['list'], ['Health, Mobility'], ['health, MOBILITY']]));
+    await fs.writeFile(categoryOutput, csvStringify([['list'], ['Salud | Movilidad']]));
+    requests.length = 0;
+    await processCsvDocument(categoryInput, categoryOutput, 'en', 'es', { schema: customCategorySchema });
+    assert.deepEqual(requests, []);
+    assert.deepEqual(csvParse(await fs.readFile(categoryOutput, 'utf8'))[2], ['Salud | Movilidad']);
+
+    await fs.writeFile(output, '"Wrong","description","extra"\n');
+    await assert.rejects(processCsvDocument(input, output, 'en', 'es'), /headers do not match/);
+
+    const signalInput = path.join(testDir, 'signal_en.csv');
+    const signalOutput = path.join(testDir, 'signal_es.csv');
+    await fs.writeFile(signalInput, 'ID,description\n1,First\n2,Second\n3,Third\n');
+    let requestStarted!: () => void;
+    const started = new Promise<void>(resolve => { requestStarted = resolve; });
+    globalThis.fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as { messages: { content: string }[] };
+      const value = body.messages.at(-1)!.content.split('\n\n\n').at(-1)!;
+      if (value === 'First') return new Response(JSON.stringify({ choices: [{ message: { content: 'Primero' } }] }));
+      requestStarted();
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true });
+      });
+    };
+    const run = runCli(['node', 'cli', '-i', signalInput, '-l', 'es', '--debug']);
+    await started;
+    assert.deepEqual(csvParse(await fs.readFile(signalOutput, 'utf8')), [['ID', 'description'], ['1', 'Primero']]);
+    process.emit('SIGINT', 'SIGINT');
+    await run;
+    assert.equal(process.exitCode, 130);
+    assert.deepEqual(csvParse(await fs.readFile(signalOutput, 'utf8')), [['ID', 'description'], ['1', 'Primero']]);
+
+    let secondStarted!: () => void;
+    const startedAgain = new Promise<void>(resolve => { secondStarted = resolve; });
+    globalThis.fetch = async (_url, init) => {
+      secondStarted();
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true });
+      });
+    };
+    const exitMock = mock.method(process, 'exit', ((code?: number) => {
+      throw new Error(`forced exit ${code}`);
+    }) as typeof process.exit);
+    try {
+      const secondRun = runCli(['node', 'cli', '-i', signalInput, '-l', 'es', '--debug']);
+      await startedAgain;
+      process.emit('SIGTERM', 'SIGTERM');
+      assert.throws(() => process.emit('SIGTERM', 'SIGTERM'), /forced exit 143/);
+      await secondRun;
+      assert.equal(process.exitCode, 143);
+      assert.equal(exitMock.mock.calls.length, 1);
+    } finally {
+      exitMock.mock.restore();
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+    console.warn = originalWarn;
+    process.exitCode = originalExitCode;
   }
 }
 
@@ -64,7 +234,7 @@ async function runTests(testDir: string, originalFetch: typeof fetch) {
   const mdocOut = resolveOutputPath('packages/admin/src/content/en/posts/post-1.mdoc', 'de');
   assert(mdocOut.replace(/\\/g, '/').includes('de/posts'), 'Markdoc output should have de/posts segment');
 
-  // Verify CSV Processing (with simulated offline/fallback)
+  // Verify CSV processing.
   await fs.mkdir(testDir, { recursive: true });
   const testCsvInput = path.join(testDir, 'test_en.csv');
   const testCsvOutput = path.join(testDir, 'test_es.csv');
@@ -74,8 +244,13 @@ async function runTests(testDir: string, originalFetch: typeof fetch) {
 `;
   await fs.writeFile(testCsvInput, csvContent, 'utf-8');
 
-  // Simulate an unavailable endpoint without relying on a local port.
-  globalThis.fetch = async () => { throw new Error('Simulated endpoint failure'); };
+  const initialRequests: string[] = [];
+  globalThis.fetch = async (_url, init) => {
+    const body = JSON.parse(String(init?.body)) as { messages: { content: string }[] };
+    const input = body.messages.at(-1)!.content.split('\n\n\n').at(-1)!;
+    initialRequests.push(input);
+    return new Response(JSON.stringify({ choices: [{ message: { content: input } }] }));
+  };
   await processCsvDocument(testCsvInput, testCsvOutput, 'en', 'es', {
     endpoint: 'http://localhost:9999',
     model: 'dummy',
@@ -85,7 +260,7 @@ async function runTests(testDir: string, originalFetch: typeof fetch) {
   assert(generatedCsv.includes('"ID","Name","Link/URL","Brief Description","Registration Required","Costs/Monetization"'), 'Headers preserved');
   assert(generatedCsv.includes('"Test Tool"'), 'Row values preserved');
 
-  // Verify Markdoc Processing (with fallback)
+  // Verify Markdoc processing.
   const testMdocInput = path.join(testDir, 'test_post.mdoc');
   const testMdocOutput = path.join(testDir, 'test_post_out.mdoc');
 
@@ -111,7 +286,7 @@ Keep this text exactly as is.
 
   const generatedMdoc = await fs.readFile(testMdocOutput, 'utf-8');
   assert(generatedMdoc.includes('aiGenerated: true'), 'Frontmatter contains aiGenerated: true');
-  assert(generatedMdoc.includes('title: Original Title'), 'Frontmatter keys preserved on fallback');
+  assert(generatedMdoc.includes('title: Original Title'), 'Frontmatter keys preserved');
   assert(generatedMdoc.includes('Keep this text exactly as is'), 'notranslate block preserved');
 
   // Verify CSV skipColumns Option
@@ -144,28 +319,18 @@ Keep this text exactly as is.
 `;
   await fs.writeFile(testCsvSkipInput, skipCsvContent, 'utf-8');
 
-  const loggedErrors: string[] = [];
-  const originalError = console.error;
-  console.error = (...args: unknown[]) => {
-    loggedErrors.push(args.join(' '));
-    originalError(...args);
-  };
-
-  try {
-    await processCsvDocument(testCsvSkipInput, testCsvSkipOutput, 'en', 'es', {
+  initialRequests.length = 0;
+  await processCsvDocument(testCsvSkipInput, testCsvSkipOutput, 'en', 'es', {
       endpoint: 'http://localhost:9999',
       model: 'dummy',
       skipColumns: ['Name'],
     });
-  } finally {
-    console.error = originalError;
-  }
 
   const generatedSkipCsv = await fs.readFile(testCsvSkipOutput, 'utf-8');
   assert(generatedSkipCsv.includes('"Skip Me"'), 'Skipped column value preserved');
   assert(generatedSkipCsv.includes('"Translate Me"'), 'Processed column value preserved');
-  assert(loggedErrors.some(e => e.includes('Translate Me')), 'Unskipped column should be processed for translation');
-  assert(!loggedErrors.some(e => e.includes('Skip Me')), 'Skipped column (Name) should NOT be processed for translation');
+  assert(initialRequests.includes('Translate Me'), 'Unskipped column should be processed for translation');
+  assert(!initialRequests.includes('Skip Me'), 'Skipped column (Name) should NOT be processed for translation');
 
   // Translate textInput labels without translating AI instructions or protected content.
   const labelInput = path.join(testDir, 'label_en.mdoc');
@@ -480,8 +645,8 @@ async function testSyntheticGlossary(originalFetch: typeof fetch) {
     assert.strictEqual(await translateText(`Use ${source}`, 'en', 'fr'), `Use ${source}`);
     assert(warnings.at(-1)?.includes('Glossary unavailable'));
     readFileMock.mock.mockImplementation(async () => fixture);
-    globalThis.fetch = async () => { throw new Error('Simulated endpoint failure'); };
-    assert.strictEqual(await translateText(`  Use ${source}  `, 'en', 'fr'), `  Use ${source}  `);
+    globalThis.fetch = async () => new Response('', { status: 401 });
+    await assert.rejects(translateText(`  Use ${source}  `, 'en', 'fr'), /HTTP 401/);
   } finally {
     readFileMock.mock.restore();
     console.warn = originalWarn;
@@ -585,9 +750,9 @@ async function testChatPipeline() {
     try {
       for (const mode of ['strict', 'general'] as const) {
         for (const model of ['drops-placeholder', 'http-error']) {
-          assert.equal(await translateText('Visit https://example.test/path now', 'en', 'fr', {
+          await assert.rejects(translateText('Visit https://example.test/path now', 'en', 'fr', {
             mode, endpoint, model,
-          }), 'Visit https://example.test/path now');
+          }), model === 'http-error' ? /HTTP 401/ : /omitted protected token/);
         }
       }
       assert(errors.some(error => error.includes('omitted protected token')));
@@ -598,7 +763,10 @@ async function testChatPipeline() {
 
     await assert.rejects(chatCompletion({ ...defaults, endpoint, model: 'http-error' }, []), /HTTP 401/);
     await assert.rejects(chatCompletion({ ...defaults, endpoint, model: 'bad-response' }, []), /missing choices/);
-    await assert.rejects(chatCompletion({ ...defaults, endpoint, model: 'slow', timeoutMs: 20 }, []));
+    const timeoutAbort = new AbortController();
+    const slowRequest = chatCompletion({ ...defaults, endpoint, model: 'slow', timeoutMs: 20 }, [], timeoutAbort.signal);
+    setTimeout(() => timeoutAbort.abort(new Error('timeout test stopped')), 100);
+    await assert.rejects(slowRequest, /timeout test stopped/);
 
     const categoryInput = path.join(tempDir, 'categories_en.csv');
     const categoryOutput = path.join(tempDir, 'categories_fr.csv');

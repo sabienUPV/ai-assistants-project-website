@@ -24,8 +24,7 @@ const MAX_SNIPPET_LENGTH = -1;
  * names, hashtags, etc.) are automatically replaced with placeholders
  * before sending to the LLM and restored afterwards.
  *
- * On failure the original text is returned unchanged so that callers
- * never receive a partial or broken translation.
+ * Request and response failures are propagated to the caller.
  */
 export async function translateText(
   text: string,
@@ -33,6 +32,7 @@ export async function translateText(
   targetLang: Locale,
   options: TranslateOptions = {},
 ): Promise<string> {
+  options.signal?.throwIfAborted();
   // Capture leading and trailing whitespace to preserve formatting after translation
   const leadingSpace = text.match(/^\s*/)?.[0] || '';
   const trailingSpace = text.match(/\s*$/)?.[0] || '';
@@ -47,6 +47,7 @@ export async function translateText(
   const startTime = performance.now();
 
   const protection = await protect(coreText, text, leadingSpace, trailingSpace, sourceLang, targetLang);
+  options.signal?.throwIfAborted();
   if (protection.result !== undefined) return protection.result;
   const { protectedText, restoreProtectedTokens } = protection;
   const config = resolveTranslationConfig(options);
@@ -55,7 +56,7 @@ export async function translateText(
     : generalMessages(protectedText, sourceLang, targetLang, options.context);
 
   try {
-    let translatedText = await chatCompletion(config, messages);
+    let translatedText = await chatCompletion(config, messages, options.signal);
     for (const placeholder of protectedText.match(new RegExp(PLACEHOLDER_REGEX.source, 'g')) ?? []) {
       if (!translatedText.includes(placeholder)) throw new Error(`Translation omitted protected token ${placeholder}.`);
     }
@@ -79,10 +80,11 @@ export async function translateText(
     // Return the translated text with the original leading and trailing whitespace preserved
     return `${leadingSpace}${translatedText}${trailingSpace}`;
   } catch (error) {
+    if (options.signal?.aborted && error === options.signal.reason) throw error;
     const endTime = performance.now();
     const duration = ((endTime - startTime) / 1000).toFixed(2);
     const textSnippet = MAX_SNIPPET_LENGTH > 0 && coreText.length > MAX_SNIPPET_LENGTH ? `${coreText.substring(0, MAX_SNIPPET_LENGTH)}...` : coreText;
     console.error(`❌ [${duration}s] Translation error for: "${textSnippet}"`, error);
-    return text; // Fallback: return original text if the request fails (it already includes original whitespace)
+    throw error;
   }
 }

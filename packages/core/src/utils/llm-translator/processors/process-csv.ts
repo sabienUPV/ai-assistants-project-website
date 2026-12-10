@@ -3,6 +3,7 @@ import path from 'node:path';
 import { parse as csvParse } from 'csv-parse/sync';
 import { stringify as csvStringify } from 'csv-stringify/sync';
 import { performance } from 'node:perf_hooks';
+import { randomUUID } from 'node:crypto';
 import { z } from 'astro/zod';
 
 import { localeEnglishNames, type Locale } from '@languages';
@@ -104,10 +105,29 @@ export async function processCsvDocument(
   const translatableHeaders = resolveTranslatableHeaders(allHeaders, options.columnsToTranslate, options.skipColumns);
   console.log(`🔤 Translatable columns: [${translatableHeaders.join(', ')}]`);
 
+  const existing = await readExistingCsv(outputPath);
+  let completed: Record<string, string>[] = [];
+  if (existing) {
+    const previous: Record<string, string>[] = csvParse(existing, {
+      columns: true, skip_empty_lines: true, relax_column_count: true, trim: true, bom: true,
+    });
+    if (previous.length < records.length) {
+      const previousHeaders: string[][] = csvParse(existing, {
+        skip_empty_lines: true, relax_column_count: true, bom: true, trim: true,
+      });
+      if (JSON.stringify(previousHeaders[0]) !== JSON.stringify(allHeaders)) {
+        throw new Error(`Cannot resume ${outputPath}: CSV headers do not match the source.`);
+      }
+      completed = previous;
+      console.log(`Resuming CSV after ${completed.length} data rows.`);
+    }
+  }
+
   // 4. Translate row-by-row, field-by-field
   const totalRows = records.length;
-  for (let i = 0; i < totalRows; i++) {
-    const row = records[i];
+  for (let i = completed.length; i < totalRows; i++) {
+    options.signal?.throwIfAborted();
+    const row = { ...records[i] };
     console.log(`\n📝 Row ${i + 1}/${totalRows} (id: ${row['ID'] ?? row['id'] ?? i})`);
 
     for (const header of translatableHeaders) {
@@ -116,18 +136,13 @@ export async function processCsvDocument(
 
       row[header] = await translateCsvValue(value, undefined, sourceLang, targetLang, options, header);
     }
+    completed.push(row);
+    await saveCsv(outputPath, csvStringify(completed, {
+      header: true,
+      columns: allHeaders,
+      quoted: true,
+    }));
   }
-
-  // 5. Stringify back to CSV, preserving header order and quoting all fields
-  const outputCsv = csvStringify(records, {
-    header: true,
-    columns: allHeaders, // preserve original header order
-    quoted: true,        // quote all fields to match original formatting
-  });
-
-  // 6. Write the translated CSV
-  await fs.mkdir(path.dirname(outputPath), { recursive: true });
-  await fs.writeFile(outputPath, outputCsv, 'utf-8');
 
   const fileEnd = performance.now();
   const fileDuration = ((fileEnd - fileStart) / 1000).toFixed(2);
@@ -178,17 +193,45 @@ async function processSchemaCsv(
     return header === undefined ? !explicitHeaders : translatableHeaders.has(header);
   };
   console.log(`🔤 Translatable columns: [${headers.filter((_, index) => isDataColumnSelected(index)).join(', ')}]`);
-  for (let rowIndex = 0; rowIndex < records.length; rowIndex++) {
-    const row = records[rowIndex];
+  const dataStart = Math.max(skipRows, headerMode === 'named' ? 1 : 0);
+  const existing = await readExistingCsv(outputPath);
+  let completed: string[][] = [];
+  if (existing) {
+    const previous: string[][] = csvParse(existing, { relax_column_count: true, bom: true });
+    if (Math.max(0, previous.length - dataStart) < Math.max(0, records.length - dataStart) &&
+      previous.length <= records.length) {
+      const headerTranslated = translateSkippedRows === true || translateSkippedRows === 0 ||
+        (Array.isArray(translateSkippedRows) && translateSkippedRows.includes(0));
+      if (hasHeader && !headerTranslated && JSON.stringify(previous[0]) !== JSON.stringify(records[0])) {
+        throw new Error(`Cannot resume ${outputPath}: CSV headers do not match the source.`);
+      }
+      for (let index = dataStart; index < previous.length; index++) {
+        const source = records[index];
+        const target = previous[index];
+        if (source.length !== target.length) throw new Error(`Cannot resume ${outputPath}: row ${index + 1} has a different column count.`);
+        for (let column = 0; column < source.length; column++) {
+          const fieldName = fieldNames[column];
+          const field: z.ZodType | undefined = schema.shape[fieldName];
+          if (field && field.meta()?.category === true && field.meta()?.translate !== false &&
+            !isUrlSchema(field) && isDataColumnSelected(column)) {
+            restoreCategoryCache(source[column], target[column], field, fieldName, sourceLang, targetLang, categoryCache);
+          }
+        }
+      }
+      completed = previous;
+      console.log(`Resuming CSV after ${Math.max(0, completed.length - dataStart)} data rows.`);
+    }
+  }
+  for (let rowIndex = completed.length; rowIndex < records.length; rowIndex++) {
+    options.signal?.throwIfAborted();
+    const row = [...records[rowIndex]];
     const isSkipped = rowIndex < skipRows;
     const translateSkipped = translateSkippedRows === true ||
       translateSkippedRows === rowIndex ||
       (Array.isArray(translateSkippedRows) && translateSkippedRows.includes(rowIndex));
-    if (isSkipped && !translateSkipped) continue;
-    if (!isSkipped && headerMode === 'named' && rowIndex === 0) continue;
-
-    console.log(`\n📝 Row ${rowIndex + 1}/${records.length}`);
-    for (let columnIndex = 0; columnIndex < row.length; columnIndex++) {
+    const shouldTranslate = !(isSkipped && !translateSkipped) && !(!isSkipped && headerMode === 'named' && rowIndex === 0);
+    if (shouldTranslate) console.log(`\n📝 Row ${rowIndex + 1}/${records.length}`);
+    for (let columnIndex = 0; shouldTranslate && columnIndex < row.length; columnIndex++) {
       const value = row[columnIndex];
       if (!value || !containsAnyLetterOrNumberRegex.test(value)) continue;
       const header = headers[columnIndex];
@@ -204,11 +247,78 @@ async function processSchemaCsv(
         row[columnIndex] = await translateCsvValue(value, field, sourceLang, targetLang, options, fieldName, categoryCache);
       }
     }
+    completed.push(row);
+    await saveCsv(outputPath, csvStringify(completed, { quoted: true }));
   }
 
-  await fs.mkdir(path.dirname(outputPath), { recursive: true });
-  await fs.writeFile(outputPath, csvStringify(records, { quoted: true }), 'utf-8');
   console.log(`\n✅ CSV successfully saved to: ${outputPath}`);
+}
+
+async function readExistingCsv(outputPath: string): Promise<string | undefined> {
+  try {
+    const content = await fs.readFile(outputPath, 'utf-8');
+    return content.trim() ? content : undefined;
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined;
+    throw error;
+  }
+}
+
+async function saveCsv(outputPath: string, content: string): Promise<void> {
+  await fs.mkdir(path.dirname(outputPath), { recursive: true });
+  const temporary = path.join(path.dirname(outputPath), `.${path.basename(outputPath)}.${randomUUID()}.tmp`);
+  try {
+    await fs.writeFile(temporary, content, 'utf-8');
+    await fs.rename(temporary, outputPath);
+  } catch (error) {
+    await fs.rm(temporary, { force: true });
+    throw error;
+  }
+}
+
+function categoryKey(fieldName: string, sourceLang: Locale, targetLang: Locale, item: string): string {
+  return JSON.stringify([fieldName, sourceLang, targetLang, item.trim().toLowerCase()]);
+}
+
+function restoreCategoryCache(
+  source: string, target: string, field: z.ZodType, fieldName: string,
+  sourceLang: Locale, targetLang: Locale, cache: Map<string, string>,
+): void {
+  const sourceParsed = field.safeParse(source);
+  const isStringArray = (value: unknown): value is string[] =>
+    Array.isArray(value) && value.every(item => typeof item === 'string');
+  const sourceList = sourceParsed.success && isStringArray(sourceParsed.data) ? sourceParsed.data : undefined;
+  let sources = [source];
+  let targets = [target];
+  if (sourceList) {
+    const meta = field.meta();
+    const separator = typeof meta?.separator === 'string' ? meta.separator : undefined;
+    const list = getListItems(source, sourceList, separator);
+    if (!list.joiner && list.items.length > 1) {
+      throw new Error(`Cannot resume CSV: category list "${fieldName}" has no item separator.`);
+    }
+    sources = list.items;
+    targets = list.joiner ? target.split(list.joiner) : [target];
+    if (sources.length !== targets.length) {
+      throw new Error(`Cannot resume CSV: category list "${fieldName}" has inconsistent item counts.`);
+    }
+  }
+  for (let i = 0; i < sources.length; i++) {
+    if (!sources[i].trim()) continue;
+    const key = categoryKey(fieldName, sourceLang, targetLang, sources[i]);
+    if (!cache.has(key)) cache.set(key, targets[i].trim());
+  }
+}
+
+function getListItems(value: string, parsedItems: string[], separator?: string): { items: string[]; joiner: string } {
+  const delimiter = separator?.trim();
+  const originalItems = delimiter ? value.split(delimiter) : [];
+  const preserveItems = originalItems.length === parsedItems.length &&
+    originalItems.every((item, index) => item.trim() === parsedItems[index]);
+  return {
+    items: preserveItems ? originalItems : parsedItems.map(item => item.trim()),
+    joiner: preserveItems ? delimiter ?? ',' : separator ?? ', ',
+  };
 }
 
 async function translateCsvValue(
@@ -230,7 +340,7 @@ async function translateCsvValue(
     const leading = item.match(/^\s*/)?.[0] ?? '';
     const trailing = item.match(/\s*$/)?.[0] ?? '';
     const key = meta?.category === true && fieldName !== undefined && categoryCache
-      ? JSON.stringify([fieldName, sourceLang, targetLang, trimmed.toLowerCase()])
+      ? categoryKey(fieldName, sourceLang, targetLang, trimmed)
       : undefined;
     let translated = key === undefined ? undefined : categoryCache?.get(key);
     if (translated === undefined) {
@@ -249,16 +359,12 @@ async function translateCsvValue(
     if (typeof parsed.data === 'boolean') return value;
     if (Array.isArray(parsed.data) && parsed.data.every((item: unknown) => typeof item === 'string')) {
       const parsedItems: string[] = parsed.data;
-      // Use the original items when possible so whitespace survives the schema's trimming transform.
-      const originalItems = delimiter ? value.split(delimiter) : [];
-      const preserveItems = originalItems.length === parsedItems.length &&
-        originalItems.every((item, index) => item.trim() === parsedItems[index]);
-      const items = preserveItems ? originalItems : parsedItems.map(item => item.trim());
+      const { items, joiner } = getListItems(value, parsedItems, separator);
       const translated: string[] = [];
       for (const item of items) {
         translated.push(await translateItem(item, true));
       }
-      return translated.join(preserveItems ? delimiter : separator ?? ', ');
+      return translated.join(joiner);
     }
   }
   return translateItem(value, false);

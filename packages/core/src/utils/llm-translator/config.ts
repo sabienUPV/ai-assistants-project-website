@@ -13,6 +13,7 @@ export interface TranslateOptions {
   timeoutMs?: number;
   context?: string;
   debug?: boolean;
+  signal?: AbortSignal;
 }
 
 export interface TranslationConfig {
