@@ -84,7 +84,7 @@ function getProcessor(filePath: string): FileProcessor | undefined {
 
 export async function runCli(argv: string[] = process.argv, overrides: RunCliOptions = {}): Promise<void> {
   try {
-    process.loadEnvFile(fileURLToPath(new URL('../../../../../.env', import.meta.url)));
+    process.loadEnvFile(fileURLToPath(new URL('.env', import.meta.url)));
   } catch (error) {
     if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error;
   }

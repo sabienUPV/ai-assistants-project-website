@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
+import { fileURLToPath } from 'node:url';
 import { mock } from 'node:test';
 import { z } from 'astro/zod';
 import { parse as csvParse } from 'csv-parse/sync';
@@ -615,22 +616,32 @@ async function testChatPipeline() {
     process.env.TRANSLATION_GENERAL_URL = endpoint;
     process.env.TRANSLATION_GENERAL_MODEL = 'general-model';
     process.env.TRANSLATION_GENERAL_API_KEY = 'test-key';
-    await runCli(['node', 'cli', '-i', input, '-l', 'fr', '--mode', 'general']);
-    const cliRequest = requests.at(-1)!;
-    assert.equal(cliRequest.body.model, 'general-model');
-    assert.deepEqual(cliRequest.body.messages.map(message => message.role), ['system', 'user']);
-    assert.match(cliRequest.body.messages[0].content, /CSV field: description/);
-    assert.equal(cliRequest.authorization, 'Bearer test-key');
-    assert.match(await fs.readFile(path.join(tempDir, 'input_fr.csv'), 'utf8'), /Hello world/);
-    process.env.TRANSLATION_MODE = 'general';
-    process.env.TRANSLATION_STRICT_URL = endpoint;
-    process.env.TRANSLATION_STRICT_MODEL = 'strict-model';
-    await runCli(['node', 'cli', '-i', input, '-l', 'fr', '--mode', 'strict']);
-    const strictRequest = requests.at(-1)!;
-    assert.equal(strictRequest.body.model, 'strict-model');
-    assert.deepEqual(strictRequest.body.messages.map(message => message.role), ['user']);
-    assert.equal(strictRequest.authorization, undefined);
-    await assert.rejects(runCli(['node', 'cli', '--mode', 'unknown']), /Invalid translation mode/);
+    const loadEnvMock = mock.method(process, 'loadEnvFile', () => {});
+    try {
+      await runCli(['node', 'cli', '-i', input, '-l', 'fr', '--mode', 'general']);
+      assert.equal(loadEnvMock.mock.calls[0].arguments[0],
+        fileURLToPath(new URL('../src/utils/llm-translator/.env', import.meta.url)));
+      const cliRequest = requests.at(-1)!;
+      assert.equal(cliRequest.body.model, 'general-model');
+      assert.deepEqual(cliRequest.body.messages.map(message => message.role), ['system', 'user']);
+      assert.match(cliRequest.body.messages[0].content, /CSV field: description/);
+      assert.equal(cliRequest.authorization, 'Bearer test-key');
+      assert.match(await fs.readFile(path.join(tempDir, 'input_fr.csv'), 'utf8'), /Hello world/);
+      process.env.TRANSLATION_MODE = 'general';
+      process.env.TRANSLATION_STRICT_URL = endpoint;
+      process.env.TRANSLATION_STRICT_MODEL = 'strict-model';
+      loadEnvMock.mock.mockImplementation(() => { throw Object.assign(new Error('File not found'), { code: 'ENOENT' }); });
+      await runCli(['node', 'cli', '-i', input, '-l', 'fr', '--mode', 'strict']);
+      const strictRequest = requests.at(-1)!;
+      assert.equal(strictRequest.body.model, 'strict-model');
+      assert.deepEqual(strictRequest.body.messages.map(message => message.role), ['user']);
+      assert.equal(strictRequest.authorization, undefined);
+      await assert.rejects(runCli(['node', 'cli', '--mode', 'unknown']), /Invalid translation mode/);
+      loadEnvMock.mock.mockImplementation(() => { throw Object.assign(new Error('Access denied'), { code: 'EACCES' }); });
+      await assert.rejects(runCli(['node', 'cli']), /Access denied/);
+    } finally {
+      loadEnvMock.mock.restore();
+    }
   } finally {
     for (const key of Object.keys(process.env)) if (!(key in previousEnv)) delete process.env[key];
     Object.assign(process.env, previousEnv);
