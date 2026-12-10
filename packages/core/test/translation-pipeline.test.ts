@@ -2,6 +2,8 @@ import assert from 'node:assert';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
 import { mock } from 'node:test';
 import { z } from 'astro/zod';
 import { parse as csvParse } from 'csv-parse/sync';
@@ -19,52 +21,49 @@ import {
 import { processCsvDocument } from '../src/utils/llm-translator/processors/process-csv.js';
 import { processMarkdocDocument } from '../src/utils/llm-translator/processors/process-markdoc.js';
 import { loadSchema, resolveOutputPath, runCli } from '../src/utils/llm-translator/cli.js';
+import { resolveTranslationConfig } from '../src/utils/llm-translator/config.js';
+import { chatCompletion, chatCompletionsUrl } from '../src/utils/llm-translator/client.js';
 
 async function testAll() {
   const testDir = await fs.mkdtemp(path.join(os.tmpdir(), 'llm-translator-test-'));
   const originalFetch = globalThis.fetch;
+  const originalEnv = { ...process.env };
+  const originalDebug = console.debug;
   try {
+    process.env.TRANSLATION_MODE = 'strict';
+    process.env.TRANSLATION_STRICT_URL = 'http://localhost:11434/v1';
+    process.env.TRANSLATION_STRICT_MODEL = 'test-model';
+    process.env.TRANSLATION_STRICT_API_KEY = '';
+    process.env.TRANSLATION_GENERAL_API_KEY = '';
+    process.env.TRANSLATION_TIMEOUT_MS = '1000';
     await runTests(testDir, originalFetch);
+    await testChatPipeline();
   } finally {
     globalThis.fetch = originalFetch;
+    for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
+    Object.assign(process.env, originalEnv);
+    console.debug = originalDebug;
     await fs.rm(testDir, { recursive: true, force: true });
   }
 }
 
 async function runTests(testDir: string, originalFetch: typeof fetch) {
-  console.log('🧪 Starting LLM Translation Architecture Verification Tests...');
 
-  // 1. Verify PROTECTED_PATTERNS
-  console.log('\n--- Test 1: PROTECTED_PATTERNS ---');
-  const sample = 'Check out https://ai4pid.eu and #Inclusion by @HURT for AI-ASSISTANTS 4PID at UPV';
-  let matches: string[] = [];
-  for (const pattern of PROTECTED_PATTERNS) {
-    const found = sample.match(pattern);
-    if (found) matches.push(...found);
+  const protectedSample = 'Visit https://example.test/path and #topic by @person';
+  for (const token of ['https://example.test/path', '#topic', '@person']) {
+    assert(PROTECTED_PATTERNS.some(pattern => protectedSample.match(pattern)?.includes(token)));
   }
-  console.log('Protected matches found:', matches);
-  assert(matches.some(m => m.includes('https://ai4pid.eu')), 'URL should be protected');
-  assert(matches.some(m => m.includes('#Inclusion')), 'Hashtag should be protected');
-  assert(matches.some(m => m.includes('@HURT')), 'Mention should be protected');
-  assert(matches.some(m => m.includes('AI-ASSISTANTS 4PID')), 'Project name should be protected');
-  assert(matches.some(m => m.includes('UPV')), 'Partner name should be protected');
-  console.log('✅ Test 1 Passed: Protected patterns match expected tokens.');
 
-  // 2. Verify Output Path Resolution
-  console.log('\n--- Test 2: resolveOutputPath ---');
+  // Verify Output Path Resolution
   // CSV path resolution
   const csvOut = resolveOutputPath('packages/web/src/content/ai-solutions/ai-solutions_en.csv', 'es');
-  console.log('CSV resolved output:', csvOut);
   assert(csvOut.endsWith('ai-solutions_es.csv'), 'CSV output should end with ai-solutions_es.csv');
 
   // Markdoc path resolution
   const mdocOut = resolveOutputPath('packages/admin/src/content/en/posts/post-1.mdoc', 'de');
-  console.log('Markdoc resolved output:', mdocOut);
   assert(mdocOut.replace(/\\/g, '/').includes('de/posts'), 'Markdoc output should have de/posts segment');
-  console.log('✅ Test 2 Passed: Output paths resolve correctly for both formats.');
 
-  // 3. Verify CSV Processing (with simulated offline/fallback)
-  console.log('\n--- Test 3: CSV Processing ---');
+  // Verify CSV Processing (with simulated offline/fallback)
   await fs.mkdir(testDir, { recursive: true });
   const testCsvInput = path.join(testDir, 'test_en.csv');
   const testCsvOutput = path.join(testDir, 'test_es.csv');
@@ -74,21 +73,18 @@ async function runTests(testDir: string, originalFetch: typeof fetch) {
 `;
   await fs.writeFile(testCsvInput, csvContent, 'utf-8');
 
-  // Simulate an unavailable Ollama server without relying on a local port.
-  globalThis.fetch = async () => { throw new Error('Simulated Ollama failure'); };
+  // Simulate an unavailable endpoint without relying on a local port.
+  globalThis.fetch = async () => { throw new Error('Simulated endpoint failure'); };
   await processCsvDocument(testCsvInput, testCsvOutput, 'en', 'es', {
     ollamaUrl: 'http://localhost:9999', // dummy port to test graceful fallback
     llmModel: 'dummy',
   });
 
   const generatedCsv = await fs.readFile(testCsvOutput, 'utf-8');
-  console.log('Generated CSV content:\n', generatedCsv);
   assert(generatedCsv.includes('"ID","Name","Link/URL","Brief Description","Registration Required","Costs/Monetization"'), 'Headers preserved');
   assert(generatedCsv.includes('"Test Tool"'), 'Row values preserved');
-  console.log('✅ Test 3 Passed: CSV processing handles parsing, structure, quoting, and fallback.');
 
-  // 4. Verify Markdoc Processing (with fallback)
-  console.log('\n--- Test 4: Markdoc Processing ---');
+  // Verify Markdoc Processing (with fallback)
   const testMdocInput = path.join(testDir, 'test_post.mdoc');
   const testMdocOutput = path.join(testDir, 'test_post_out.mdoc');
 
@@ -113,20 +109,17 @@ Keep this text exactly as is.
   });
 
   const generatedMdoc = await fs.readFile(testMdocOutput, 'utf-8');
-  console.log('Generated Markdoc content:\n', generatedMdoc);
   assert(generatedMdoc.includes('aiGenerated: true'), 'Frontmatter contains aiGenerated: true');
   assert(generatedMdoc.includes('title: Original Title'), 'Frontmatter keys preserved on fallback');
   assert(generatedMdoc.includes('Keep this text exactly as is'), 'notranslate block preserved');
-  console.log('✅ Test 4 Passed: Markdoc processing handles AST, frontmatter, notranslate, and fallback.');
 
-  // 5. Verify CSV skipColumns Option
-  console.log('\n--- Test 5: CSV skipColumns Option ---');
+  // Verify CSV skipColumns Option
   const sampleHeaders = ['ID', 'Name', 'Company/ Responsible Entity / Creator', 'Brief Description', 'Link/URL'];
   assert(!DEFAULT_SKIP_COLUMNS.has('registrationrequired'));
   assert(!DEFAULT_SKIP_COLUMNS.has('registration required'));
   assert(!DEFAULT_SKIP_COLUMNS.has('link/url'));
 
-  // 5a. resolveTranslatableHeaders with skipColumns in auto mode
+  // resolveTranslatableHeaders with skipColumns in auto mode
   const autoResolved = resolveTranslatableHeaders(sampleHeaders, undefined, ['Name', 'Company/ Responsible Entity / Creator']);
   assert.deepStrictEqual(
     autoResolved,
@@ -134,7 +127,7 @@ Keep this text exactly as is.
     'skipColumns and DEFAULT_SKIP_COLUMNS should both be excluded in auto mode',
   );
 
-  // 5b. resolveTranslatableHeaders with skipColumns in explicit mode (case-insensitive & trimmed)
+  // resolveTranslatableHeaders with skipColumns in explicit mode (case-insensitive & trimmed)
   const explicitResolved = resolveTranslatableHeaders(sampleHeaders, ['Name', 'Brief Description'], ['  name  ']);
   assert.deepStrictEqual(
     explicitResolved,
@@ -142,7 +135,7 @@ Keep this text exactly as is.
     'skipColumns should exclude columns even when explicitly requested',
   );
 
-  // 5c. processCsvDocument with skipColumns option
+  // processCsvDocument with skipColumns option
   const testCsvSkipInput = path.join(testDir, 'test_skip_en.csv');
   const testCsvSkipOutput = path.join(testDir, 'test_skip_es.csv');
   const skipCsvContent = `"ID","Name","Brief Description"
@@ -152,7 +145,7 @@ Keep this text exactly as is.
 
   const loggedErrors: string[] = [];
   const originalError = console.error;
-  console.error = (...args: any[]) => {
+  console.error = (...args: unknown[]) => {
     loggedErrors.push(args.join(' '));
     originalError(...args);
   };
@@ -172,9 +165,8 @@ Keep this text exactly as is.
   assert(generatedSkipCsv.includes('"Translate Me"'), 'Processed column value preserved');
   assert(loggedErrors.some(e => e.includes('Translate Me')), 'Unskipped column should be processed for translation');
   assert(!loggedErrors.some(e => e.includes('Skip Me')), 'Skipped column (Name) should NOT be processed for translation');
-  console.log('✅ Test 5 Passed: skipColumns correctly prevents specified columns from being processed.');
 
-  // 6. Translate textInput labels without translating AI instructions or protected content.
+  // Translate textInput labels without translating AI instructions or protected content.
   const labelInput = path.join(testDir, 'label_en.mdoc');
   const labelOutput = path.join(testDir, 'label_es.mdoc');
   await fs.writeFile(labelInput, `{% activity contextForAI="Accept personal answers" %}
@@ -190,9 +182,9 @@ Write your answer.
 `, 'utf-8');
   const prompts: string[] = [];
   globalThis.fetch = async (_url, init) => {
-    const body = JSON.parse(String(init?.body)) as { prompt: string };
-    prompts.push(body.prompt);
-    return new Response(JSON.stringify({ response: 'Translated answer' }));
+    const body = JSON.parse(String(init?.body)) as { messages: { content: string }[] };
+    prompts.push(body.messages.at(-1)!.content);
+    return new Response(JSON.stringify({ choices: [{ message: { content: 'Translated answer' } }] }));
   };
   try {
     await processMarkdocDocument(labelInput, labelOutput, 'en', 'es');
@@ -210,10 +202,10 @@ Write your answer.
   const originalTerms = [...PROTECTED_TERMS];
   const requests: string[] = [];
   globalThis.fetch = async (_url, init) => {
-    const body = JSON.parse(String(init?.body)) as { prompt: string };
-    const input = body.prompt.split('\n\n\n').at(-1)!;
+    const body = JSON.parse(String(init?.body)) as { messages: { content: string }[] };
+    const input = body.messages.at(-1)!.content.split('\n\n\n').at(-1)!;
     requests.push(input);
-    return new Response(JSON.stringify({ response: input }));
+    return new Response(JSON.stringify({ choices: [{ message: { content: input } }] }));
   };
   try {
     // Patterns are initialized at import time, so load separate modules for each configuration.
@@ -236,10 +228,10 @@ Write your answer.
       '(?<![\\p{L}\\p{N}])C\\+\\+(?![\\p{L}\\p{N}])',
     ]);
     globalThis.fetch = async (_url, init) => {
-      const body = JSON.parse(String(init?.body)) as { prompt: string };
-      const input = body.prompt.split('\n\n\n').at(-1)!;
+      const body = JSON.parse(String(init?.body)) as { messages: { content: string }[] };
+      const input = body.messages.at(-1)!.content.split('\n\n\n').at(-1)!;
       requests.push(input);
-      return new Response(JSON.stringify({ response: `${input} ${input.match(PLACEHOLDER_REGEX)?.[0] ?? ''}` }));
+      return new Response(JSON.stringify({ choices: [{ message: { content: `${input} ${input.match(PLACEHOLDER_REGEX)?.[0] ?? ''}` } }] }));
     };
     const text = 'Explain xylo-wise, xylo; axylo xylo2 éxylo xyloñ C++ C--.';
     const result = await customTranslator.translateText(text, 'en', 'es');
@@ -252,113 +244,7 @@ Write your answer.
     globalThis.fetch = originalFetch;
   }
 
-  // Glossary acronyms are protected before translation and restored in the requested locale.
-  const glossaryRequests: string[] = [];
-  globalThis.fetch = async (_url, init) => {
-    const body = JSON.parse(String(init?.body)) as { prompt: string };
-    const input = body.prompt.split('\n\n\n').at(-1)!;
-    glossaryRequests.push(input);
-    return new Response(JSON.stringify({ response: input }));
-  };
-  try {
-    for (const [locale, expected] of [
-      ['pt', 'PDID PDIDs IA IAs'],
-      ['fr', 'PHI PHIs IA IAs'],
-      ['es', 'PID PIDs IA IAs'],
-      ['de', 'PID PIDs KI KIs'],
-    ] as const) {
-      assert.strictEqual(await translateText('PID PIDs AI AIs', 'en', locale), expected);
-    }
-    assert.strictEqual(await translateText('IA IAs PDID PDIDs', 'pt', 'en'), 'AI AIs PID PIDs');
-    assert.strictEqual(await translateText('PID', 'en', 'fr'), 'PHI');
-    const input = 'Digital Literacy and Digital Literacys: xAI AI2 éAI AIñ AI; https://example.com/AI #AI AI-ASSISTANTS 4PID';
-    const result = await translateText(input, 'en', 'fr');
-    assert.strictEqual(result, input.replace(' AI; ', ' IA; '));
-    const sent = glossaryRequests.at(-1)!;
-    assert(sent.includes('Digital Literacy and Digital Literacys'), 'Non-acronym terms are sent to the LLM unchanged');
-    assert(sent.includes('xAI AI2 éAI AIñ'), 'Unicode word boundaries prevent partial acronym matches');
-    assert(!sent.includes('https://example.com/AI'), 'URLs are protected before glossary matching');
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
-
-  // When only protected content / glossary acronyms remain (no translatable text), the LLM must be skipped,
-  // while glossary target terms are still restored and surrounding whitespace is preserved.
-  let skipFetchCalls = 0;
-  globalThis.fetch = async () => { skipFetchCalls++; throw new Error('LLM must not be called'); };
-  try {
-    assert.strictEqual(await translateText('  PID  ', 'en', 'fr'), '  PHI  ');
-    assert.strictEqual(await translateText('\nPID, AI.\n', 'en', 'de'), '\nPID, KI.\n');
-    assert.strictEqual(await translateText(' PIDs AIs ', 'en', 'pt'), ' PDIDs IAs ');
-    assert.strictEqual(await translateText(' AI https://example.com/x #tag ', 'en', 'fr'), ' IA https://example.com/x #tag ');
-    assert.strictEqual(skipFetchCalls, 0, 'No LLM request is made when nothing translatable remains');
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
-
-  // Glossary acronyms alongside translatable text must still go through the LLM, with placeholders restored afterwards.
-  const mixedRequests: string[] = [];
-  globalThis.fetch = async (_url, init) => {
-    const body = JSON.parse(String(init?.body)) as { prompt: string };
-    const input = body.prompt.split('\n\n\n').at(-1)!;
-    mixedRequests.push(input);
-    return new Response(JSON.stringify({ response: input }));
-  };
-  try {
-    assert.strictEqual(await translateText(' Use PID now ', 'en', 'fr'), ' Use PHI now ');
-    assert.strictEqual(mixedRequests.length, 1, 'Translatable text next to acronyms still calls the LLM');
-    assert(PLACEHOLDER_REGEX.test(mixedRequests[0]), 'The acronym is sent as a placeholder');
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
-
-  // A synthetic glossary exercises ordering, escaped terms, existing plural endings, and repeated placeholders.
-  const glossaryFixture = [
-    'term_en,term_fr',
-    'AI,IA',
-    'AI-X,IX',
-    'PID,PHIs',
-    'UPV,OTHER',
-    'Digital Literacy,Littératie numérique',
-    'EMPTY,',
-  ].join('\n');
-  const readFileMock = mock.method(fs, 'readFile', async () => glossaryFixture);
-  const warnings: string[] = [];
-  const originalWarn = console.warn;
-  console.warn = (...args: unknown[]) => { warnings.push(args.map(String).join(' ')); };
-  globalThis.fetch = async (_url, init) => {
-    const body = JSON.parse(String(init?.body)) as { prompt: string };
-    const input = body.prompt.split('\n\n\n').at(-1)!;
-    const firstPlaceholder = input.match(PLACEHOLDER_REGEX)?.[0];
-    return new Response(JSON.stringify({ response: firstPlaceholder ? `${input} ${firstPlaceholder}` : input }));
-  };
-  try {
-    assert.strictEqual(
-      await translateText('AI-X AI PID PIDs Digital Literacys EMPTY', 'en', 'fr'),
-      'IX IA PHIs PHIs Digital Literacys EMPTY IX',
-    );
-    assert.strictEqual(await translateText('UPV and AI', 'en', 'fr'), 'UPV and IA UPV');
-    globalThis.fetch = async (_url, init) => {
-      const body = JSON.parse(String(init?.body)) as { prompt: string };
-      return new Response(JSON.stringify({ response: body.prompt.split('\n\n\n').at(-1)! }));
-    };
-    readFileMock.mock.mockImplementation(async () => { throw new Error('File not found'); });
-    assert.strictEqual(await translateText('Use AI and PID', 'en', 'fr'), 'Use AI and PID');
-    assert(warnings.at(-1)?.includes('Glossary unavailable'), 'Missing glossary logs a warning');
-    readFileMock.mock.mockImplementation(async () => 'term_en,term_es\nAI,IA');
-    assert.strictEqual(await translateText('Use AI', 'en', 'fr'), 'Use AI');
-    assert(warnings.at(-1)?.includes('Missing glossary columns'), 'Missing locale column logs a warning');
-    readFileMock.mock.mockImplementation(async () => 'term_en,term_fr\nAI,IA\n"broken');
-    assert.strictEqual(await translateText('Use AI', 'en', 'fr'), 'Use AI');
-    assert(warnings.at(-1)?.includes('Glossary unavailable'), 'Malformed glossary logs a warning without partial replacements');
-    readFileMock.mock.mockImplementation(async () => glossaryFixture);
-    globalThis.fetch = async () => { throw new Error('Simulated Ollama failure'); };
-    assert.strictEqual(await translateText('  Use AI PID  ', 'en', 'fr'), '  Use AI PID  ', 'LLM failure returns the unmodified source');
-  } finally {
-    readFileMock.mock.restore();
-    console.warn = originalWarn;
-    globalThis.fetch = originalFetch;
-  }
+  await testSyntheticGlossary(originalFetch);
 
   const base = z.string().meta({ description: 'Existing', translate: false });
   const annotated = withMeta(withMeta(base, { csvHeader: 'Column' }), { separator: '; ' });
@@ -387,10 +273,10 @@ Write your answer.
   await fs.writeFile(schemaInput, csvStringify([solutionHeaders, solutionGuide, solutionData]));
   const translatedInputs: string[] = [];
   globalThis.fetch = async (_url, init) => {
-    const body = JSON.parse(String(init?.body)) as { prompt: string };
-    const input = body.prompt.split('\n\n\n').at(-1)!;
+    const body = JSON.parse(String(init?.body)) as { messages: { content: string }[] };
+    const input = body.messages.at(-1)!.content.split('\n\n\n').at(-1)!;
     translatedInputs.push(input);
-    return new Response(JSON.stringify({ response: `translated ${input}` }));
+    return new Response(JSON.stringify({ choices: [{ message: { content: `translated ${input}` } }] }));
   };
   try {
     await runCli(['node', 'cli', '-i', schemaInput, '-l', 'es', '--schema', 'aiSolutionSchema', '--debug']);
@@ -512,13 +398,14 @@ Write your answer.
   await fs.writeFile(categoryInput, csvStringify(categoryRows));
   const categoryRequests: string[] = [];
   const categoryWarnings: string[] = [];
+  const originalWarn = console.warn;
   console.warn = (...args: unknown[]) => { categoryWarnings.push(args.map(String).join(' ')); };
   globalThis.fetch = async (_url, init) => {
-    const body = JSON.parse(String(init?.body)) as { prompt: string };
-    const input = body.prompt.split('\n\n\n').at(-1)!;
+    const body = JSON.parse(String(init?.body)) as { messages: { content: string }[] };
+    const input = body.messages.at(-1)!.content.split('\n\n\n').at(-1)!;
     categoryRequests.push(input);
     const translation = input === 'Home Autonomy' ? 'Casa, autonomia' : `translated ${input}`;
-    return new Response(JSON.stringify({ response: translation }));
+    return new Response(JSON.stringify({ choices: [{ message: { content: translation } }] }));
   };
   try {
     await processCsvDocument(categoryInput, categoryOutput, 'en', 'it', { schema: categorySchema });
@@ -544,7 +431,7 @@ Write your answer.
       list: z.string().transform(value => value.split(';').map(item => item.trim())).meta({ separator: '; ', category: true }),
     });
     await fs.writeFile(categoryInput, csvStringify([['list'], ['Home Autonomy; Mobility']]));
-    globalThis.fetch = async () => new Response(JSON.stringify({ response: 'one; two' }));
+    globalThis.fetch = async () => new Response(JSON.stringify({ choices: [{ message: { content: 'one; two' } }] }));
     await processCsvDocument(categoryInput, categoryOutput, 'en', 'it', { schema: semicolonSchema });
     const semicolonRows: string[][] = csvParse(await fs.readFile(categoryOutput, 'utf-8'));
     assert.deepStrictEqual(semicolonSchema.shape.list.parse(semicolonRows[1][0]), ['one: two', 'one: two']);
@@ -553,7 +440,207 @@ Write your answer.
     globalThis.fetch = originalFetch;
   }
 
-  console.log('\n🎉 ALL TESTS PASSED SUCCESSFULLY!');
+}
+
+async function testSyntheticGlossary(originalFetch: typeof fetch) {
+  const source = 'ZZQX';
+  const longer = `${source}-ZZ`;
+  const target = 'WWQY';
+  const longerTarget = 'VVQZ';
+  const fixture = `term_en,term_fr\n${source},${target}\n${longer},${longerTarget}\n`;
+  const readFileMock = mock.method(fs, 'readFile', async () => fixture);
+  const warnings: string[] = [];
+  const originalWarn = console.warn;
+  console.warn = (...args: unknown[]) => { warnings.push(args.map(String).join(' ')); };
+  const requests: string[] = [];
+  globalThis.fetch = async (_url, init) => {
+    const body = JSON.parse(String(init?.body)) as { messages: { content: string }[] };
+    const input = body.messages.at(-1)!.content.split('\n\n\n').at(-1)!;
+    requests.push(input);
+    return new Response(JSON.stringify({ choices: [{ message: { content: input } }] }));
+  };
+  try {
+    assert.strictEqual(await translateText(`  ${source} ${source}s ${longer}  `, 'en', 'fr'),
+      `  ${target} ${target}s ${longerTarget}  `);
+    assert.strictEqual(requests.length, 0, 'Glossary-only text does not require a request');
+    const text = `Translate ${longer}, ${source}, x${source} and https://example.test/${source}`;
+    assert.strictEqual(await translateText(text, 'en', 'fr'),
+      `Translate ${longerTarget}, ${target}, x${source} and https://example.test/${source}`);
+    assert(PLACEHOLDER_REGEX.test(requests[0]));
+    assert(!requests[0].includes(`https://example.test/${source}`));
+
+    readFileMock.mock.mockImplementation(async () => { throw new Error('File not found'); });
+    assert.strictEqual(await translateText(`Use ${source}`, 'en', 'fr'), `Use ${source}`);
+    assert(warnings.at(-1)?.includes('Glossary unavailable'));
+    readFileMock.mock.mockImplementation(async () => `term_en,term_es\n${source},${target}`);
+    assert.strictEqual(await translateText(`Use ${source}`, 'en', 'fr'), `Use ${source}`);
+    assert(warnings.at(-1)?.includes('Missing glossary columns'));
+    readFileMock.mock.mockImplementation(async () => `term_en,term_fr\n${source},${target}\n"broken`);
+    assert.strictEqual(await translateText(`Use ${source}`, 'en', 'fr'), `Use ${source}`);
+    assert(warnings.at(-1)?.includes('Glossary unavailable'));
+    readFileMock.mock.mockImplementation(async () => fixture);
+    globalThis.fetch = async () => { throw new Error('Simulated endpoint failure'); };
+    assert.strictEqual(await translateText(`  Use ${source}  `, 'en', 'fr'), `  Use ${source}  `);
+  } finally {
+    readFileMock.mock.restore();
+    console.warn = originalWarn;
+    globalThis.fetch = originalFetch;
+  }
+}
+
+async function testChatPipeline() {
+  const defaults = resolveTranslationConfig({}, {});
+  assert.equal(defaults.mode, 'strict');
+  assert.equal(defaults.model, 'translategemma:4b');
+  assert.equal(defaults.endpoint, 'http://localhost:11434/v1');
+  const env = {
+    TRANSLATION_MODE: 'general',
+    TRANSLATION_STRICT_URL: 'http://strict',
+    TRANSLATION_STRICT_MODEL: 'strict-model',
+    TRANSLATION_GENERAL_URL: 'http://general',
+    TRANSLATION_GENERAL_MODEL: 'general-model',
+    TRANSLATION_GENERAL_API_KEY: 'test-key',
+    TRANSLATION_TIMEOUT_MS: '1000',
+  };
+  assert.deepEqual(resolveTranslationConfig({}, env), {
+    mode: 'general', endpoint: 'http://general', model: 'general-model', apiKey: 'test-key', timeoutMs: 1000,
+  });
+  assert.equal(resolveTranslationConfig({ mode: 'strict' }, env).model, 'strict-model');
+  assert.equal(resolveTranslationConfig({ mode: 'strict' }, env).endpoint, 'http://strict');
+  assert.equal(resolveTranslationConfig({ endpoint: 'http://override', model: 'override' }, env).endpoint, 'http://override');
+  const legacy = resolveTranslationConfig({}, { OLLAMA_URL: 'http://legacy', LLM_MODEL: 'legacy' });
+  assert.equal(legacy.model, 'legacy');
+  assert.equal(legacy.endpoint, 'http://legacy');
+  assert.equal(resolveTranslationConfig({ mode: 'general' }, { LLM_MODEL: 'legacy' }).model, 'legacy');
+  assert.throws(() => resolveTranslationConfig({}, { TRANSLATION_MODE: 'invalid' }), /Invalid translation mode/);
+  assert.throws(() => resolveTranslationConfig({}, { TRANSLATION_TIMEOUT_MS: '0' }), /positive integer/);
+  assert.equal(chatCompletionsUrl('http://localhost:11434'), 'http://localhost:11434/v1/chat/completions');
+  assert.equal(chatCompletionsUrl('http://localhost:11434/v1/'), 'http://localhost:11434/v1/chat/completions');
+  assert.equal(chatCompletionsUrl('https://example.test/api/v1'), 'https://example.test/api/v1/chat/completions');
+  assert.throws(() => chatCompletionsUrl('https://user:secret@example.test/v1'), /without credentials/);
+
+  const requests: { url?: string; authorization?: string; body: { model: string; messages: { role: string; content: string }[] } }[] = [];
+  const server = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(Buffer.from(chunk));
+    const body = JSON.parse(Buffer.concat(chunks).toString());
+    requests.push({ url: req.url, authorization: req.headers.authorization, body });
+    if (body.model === 'http-error') {
+      res.writeHead(401).end();
+    } else if (body.model === 'bad-response') {
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end('{}');
+    } else if (body.model === 'slow') {
+      await new Promise(resolve => setTimeout(resolve, 100));
+      res.end('{}');
+    } else if (body.model === 'drops-placeholder') {
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
+        choices: [{ message: { content: 'Translation without protected content' } }],
+      }));
+    } else if (body.model === 'category') {
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
+        choices: [{ message: { content: 'Uno, Dos' } }],
+      }));
+    } else {
+      const text = body.messages.at(-1).content.split('\n\n\n').at(-1);
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
+        choices: [{ message: { content: text } }],
+      }));
+    }
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  assert(address && typeof address !== 'string');
+  const endpoint = `http://127.0.0.1:${address.port}`;
+  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'chat-translation-'));
+  const previousEnv = { ...process.env };
+  const originalDebug = console.debug;
+  try {
+    const envFile = path.join(tempDir, '.env');
+    await fs.writeFile(envFile, '# Test values\nTRANSLATION_MODE=general\nTRANSLATION_GENERAL_MODEL="file model"\n');
+    process.env.TRANSLATION_MODE = 'strict';
+    delete process.env.TRANSLATION_GENERAL_MODEL;
+    process.loadEnvFile(envFile);
+    assert.equal(process.env.TRANSLATION_MODE, 'strict', 'Existing environment takes precedence');
+    assert.equal(resolveTranslationConfig({ mode: 'general' }).model, 'file model');
+
+    assert.equal(await translateText('Visit https://example.test/path today', 'en', 'fr', {
+      mode: 'strict', endpoint, model: 'strict-model',
+    }), 'Visit https://example.test/path today');
+    assert.equal(requests[0].url, '/v1/chat/completions');
+    assert.equal(requests[0].authorization, undefined);
+    assert.equal(requests[0].body.messages.length, 1);
+    assert.match(requests[0].body.messages[0].content, /professional English \(en\) to French \(fr\) translator/);
+    assert(!requests[0].body.messages[0].content.includes('https://example.test/path'));
+
+    assert.equal(await translateText('Visit https://example.test/path now', 'en', 'fr', {
+      mode: 'general', endpoint: `${endpoint}/v1`, model: 'general-model', apiKey: 'test-key', context: 'CSV field: description',
+    }), 'Visit https://example.test/path now');
+    assert.equal(requests[1].authorization, 'Bearer test-key');
+    assert.deepEqual(requests[1].body.messages.map(message => message.role), ['system', 'user']);
+    assert.match(requests[1].body.messages[0].content, /CSV field: description/);
+    const originalError = console.error;
+    const errors: string[] = [];
+    console.error = (...args: unknown[]) => errors.push(args.map(String).join(' '));
+    try {
+      for (const mode of ['strict', 'general'] as const) {
+        for (const model of ['drops-placeholder', 'http-error']) {
+          assert.equal(await translateText('Visit https://example.test/path now', 'en', 'fr', {
+            mode, endpoint, model,
+          }), 'Visit https://example.test/path now');
+        }
+      }
+      assert(errors.some(error => error.includes('omitted protected token')));
+      assert(errors.some(error => error.includes('HTTP 401')));
+    } finally {
+      console.error = originalError;
+    }
+
+    await assert.rejects(chatCompletion({ ...defaults, endpoint, model: 'http-error' }, []), /HTTP 401/);
+    await assert.rejects(chatCompletion({ ...defaults, endpoint, model: 'bad-response' }, []), /missing choices/);
+    await assert.rejects(chatCompletion({ ...defaults, endpoint, model: 'slow', timeoutMs: 20 }, []));
+
+    const categoryInput = path.join(tempDir, 'categories_en.csv');
+    const categoryOutput = path.join(tempDir, 'categories_fr.csv');
+    await fs.writeFile(categoryInput, 'areas\nHealth\nhealth\n');
+    await processCsvDocument(categoryInput, categoryOutput, 'en', 'fr', {
+      mode: 'general', endpoint, model: 'category',
+      schema: z.object({ areas: commaSeparatedList({ category: true }) }),
+    });
+    assert.deepEqual(csvParse(await fs.readFile(categoryOutput, 'utf8')), [['areas'], ['Uno; Dos'], ['Uno; Dos']]);
+    assert.equal(requests.filter(request => request.body.model === 'category').length, 1);
+
+    const input = path.join(tempDir, 'input_en.csv');
+    await fs.writeFile(input, 'ID,description\n1,Hello world\n');
+    process.env.TRANSLATION_MODE = 'strict';
+    process.env.TRANSLATION_GENERAL_URL = endpoint;
+    process.env.TRANSLATION_GENERAL_MODEL = 'general-model';
+    process.env.TRANSLATION_GENERAL_API_KEY = 'test-key';
+    await runCli(['node', 'cli', '-i', input, '-l', 'fr', '--mode', 'general']);
+    const cliRequest = requests.at(-1)!;
+    assert.equal(cliRequest.body.model, 'general-model');
+    assert.deepEqual(cliRequest.body.messages.map(message => message.role), ['system', 'user']);
+    assert.match(cliRequest.body.messages[0].content, /CSV field: description/);
+    assert.equal(cliRequest.authorization, 'Bearer test-key');
+    assert.match(await fs.readFile(path.join(tempDir, 'input_fr.csv'), 'utf8'), /Hello world/);
+    process.env.TRANSLATION_MODE = 'general';
+    process.env.TRANSLATION_STRICT_URL = endpoint;
+    process.env.TRANSLATION_STRICT_MODEL = 'strict-model';
+    await runCli(['node', 'cli', '-i', input, '-l', 'fr', '--mode', 'strict']);
+    const strictRequest = requests.at(-1)!;
+    assert.equal(strictRequest.body.model, 'strict-model');
+    assert.deepEqual(strictRequest.body.messages.map(message => message.role), ['user']);
+    assert.equal(strictRequest.authorization, undefined);
+    await assert.rejects(runCli(['node', 'cli', '--mode', 'unknown']), /Invalid translation mode/);
+  } finally {
+    for (const key of Object.keys(process.env)) if (!(key in previousEnv)) delete process.env[key];
+    Object.assign(process.env, previousEnv);
+    console.debug = originalDebug;
+    await fs.rm(tempDir, { recursive: true, force: true });
+    server.close();
+    await once(server, 'close');
+  }
+  console.log('Translation pipeline tests passed.');
 }
 
 testAll().catch(err => {

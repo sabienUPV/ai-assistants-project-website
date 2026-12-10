@@ -10,8 +10,6 @@ import { getCsvColumnNames, getCsvSchemaMetadata } from '@schemas/helpers';
 import {
   translateText,
   containsAnyLetterOrNumberRegex,
-  DEFAULT_OLLAMA_URL,
-  DEFAULT_LLM_MODEL,
   type TranslateOptions,
 } from '../translator.js';
 
@@ -56,8 +54,8 @@ export const DEFAULT_SKIP_COLUMNS = new Set([
 // ============================================================
 
 /**
- * Reads a CSV file, translates the requested columns row-by-row via the
- * Ollama LLM, and writes the result to `outputPath`.
+ * Reads a CSV file, translates the requested columns row-by-row via an
+ * OpenAI-compatible LLM, and writes the result to `outputPath`.
  *
  * The output CSV preserves the exact same headers, column order, and
  * quoting style as the input.
@@ -69,12 +67,6 @@ export async function processCsvDocument(
   targetLang: Locale,
   options: CsvTranslateOptions = {},
 ): Promise<void> {
-  const ollamaUrl = options.ollamaUrl ?? DEFAULT_OLLAMA_URL;
-  const llmModel = options.llmModel ?? DEFAULT_LLM_MODEL;
-
-  console.log(`🌐 Using Ollama URL: ${ollamaUrl}`);
-  console.log(`🤖 Using LLM model: ${llmModel}`);
-
   const fileStart = performance.now();
   console.log(`\n📄 Processing CSV: ${path.basename(inputPath)} -> Target: ${targetLang.toUpperCase()} (${localeEnglishNames[targetLang]})`);
 
@@ -122,7 +114,7 @@ export async function processCsvDocument(
       const value = row[header];
       if (!value || !containsAnyLetterOrNumberRegex.test(value)) continue;
 
-      row[header] = await translateCsvValue(value, undefined, sourceLang, targetLang, ollamaUrl, llmModel);
+      row[header] = await translateCsvValue(value, undefined, sourceLang, targetLang, options, header);
     }
   }
 
@@ -173,8 +165,6 @@ async function processSchemaCsv(
   const translatableHeaders = new Set(resolveTranslatableHeaders(headers, options.columnsToTranslate, options.skipColumns));
   const explicitHeaders = options.columnsToTranslate?.length ? new Set(options.columnsToTranslate) : undefined;
   const skippedHeaders = new Set(options.skipColumns?.map(header => header.trim().toLowerCase()));
-  const ollamaUrl = options.ollamaUrl ?? DEFAULT_OLLAMA_URL;
-  const llmModel = options.llmModel ?? DEFAULT_LLM_MODEL;
   const categoryCache = new Map<string, string>();
 
   const isDataColumnSelected = (columnIndex: number): boolean => {
@@ -206,12 +196,12 @@ async function processSchemaCsv(
         if (header !== undefined && (skippedHeaders.has(header.trim().toLowerCase()) ||
           (explicitHeaders && !explicitHeaders.has(header)))) continue;
         if (header === undefined && explicitHeaders) continue;
-        row[columnIndex] = await translateText(value, sourceLang, targetLang, ollamaUrl, llmModel);
+        row[columnIndex] = await translateText(value, sourceLang, targetLang, options);
       } else {
         const fieldName = fieldNames[columnIndex];
         if (!isDataColumnSelected(columnIndex)) continue;
         const field: z.ZodType | undefined = schema.shape[fieldName];
-        row[columnIndex] = await translateCsvValue(value, field, sourceLang, targetLang, ollamaUrl, llmModel, fieldName, categoryCache);
+        row[columnIndex] = await translateCsvValue(value, field, sourceLang, targetLang, options, fieldName, categoryCache);
       }
     }
   }
@@ -226,8 +216,7 @@ async function translateCsvValue(
   field: z.ZodType | undefined,
   sourceLang: Locale,
   targetLang: Locale,
-  ollamaUrl: string,
-  llmModel: string,
+  options: TranslateOptions,
   fieldName?: string,
   categoryCache?: Map<string, string>,
 ): Promise<string> {
@@ -245,7 +234,7 @@ async function translateCsvValue(
       : undefined;
     let translated = key === undefined ? undefined : categoryCache?.get(key);
     if (translated === undefined) {
-      translated = await translateText(trimmed, sourceLang, targetLang, ollamaUrl, llmModel);
+      translated = await translateText(trimmed, sourceLang, targetLang, { ...options, context: fieldName ? `CSV field: ${fieldName}` : options.context });
       if (listItem && delimiter && translated.includes(delimiter)) {
         const sanitized = translated.replaceAll(delimiter, delimiter === ';' ? ':' : ';');
         console.warn(`Sanitized delimiter in field "${fieldName ?? '(unknown)'}" (${sourceLang} -> ${targetLang}): source ${JSON.stringify(trimmed)}, translation ${JSON.stringify(translated)}, sanitized ${JSON.stringify(sanitized)}.`);

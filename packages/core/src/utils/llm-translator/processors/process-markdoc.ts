@@ -8,8 +8,6 @@ import { localeEnglishNames, type Locale } from '@languages';
 import {
   translateText,
   containsAnyLetterOrNumberRegex,
-  DEFAULT_OLLAMA_URL,
-  DEFAULT_LLM_MODEL,
   type TranslateOptions,
 } from '../translator.js';
 
@@ -33,13 +31,6 @@ export async function processMarkdocDocument(
   targetLang: Locale,
   options: TranslateOptions = {},
 ): Promise<void> {
-  const ollamaUrl = options.ollamaUrl ?? DEFAULT_OLLAMA_URL;
-  const llmModel = options.llmModel ?? DEFAULT_LLM_MODEL;
-
-  // Log URL and model being used for translation
-  console.log(`🌐 Using Ollama URL: ${ollamaUrl}`);
-  console.log(`🤖 Using LLM model: ${llmModel}`);
-
   const fileStart = performance.now();
   console.log(`\n📄 Processing: ${path.basename(inputPath)} -> Target: ${targetLang.toUpperCase()} (${localeEnglishNames[targetLang]})`);
 
@@ -55,7 +46,7 @@ export async function processMarkdocDocument(
 
   for (const key of keysToTranslate) {
     if (translatedFrontmatter[key]) {
-      translatedFrontmatter[key] = await translateText(translatedFrontmatter[key], sourceLang, targetLang, ollamaUrl, llmModel);
+      translatedFrontmatter[key] = await translateText(translatedFrontmatter[key], sourceLang, targetLang, { ...options, context: `Markdoc frontmatter: ${key}` });
     }
   }
 
@@ -66,10 +57,10 @@ export async function processMarkdocDocument(
   console.log('🌳 Generating Markdoc AST...');
   const ast = Markdoc.parse(mdocContent);
 
-  console.log('🤖 Sending block nodes to local LLM...');
+  console.log('🤖 Sending block nodes to LLM...');
 
   // 5. Recursively process the AST nodes, translating text and safe blocks
-  await processNode(ast, sourceLang, targetLang, ollamaUrl, llmModel);
+  await processNode(ast, sourceLang, targetLang, options);
 
   console.log('🏗️ Rebuilding the document...');
   // Markdoc.format() converts the mutated AST back to a markdown string
@@ -99,7 +90,7 @@ function getSlotsAndChildren(node: MarkdocNode): MarkdocNode[] {
   return [...slots, ...children];
 }
 
-async function processNode(node: MarkdocNode, sourceLang: Locale, targetLang: Locale, ollamaUrl: string, llmModel: string): Promise<void> {
+async function processNode(node: MarkdocNode, sourceLang: Locale, targetLang: Locale, options: TranslateOptions): Promise<void> {
   // Special case: If the node is a "tag" type with the custom name "notranslate", we skip translating this node and all its children, since it's explicitly marked to be ignored by the LLM translation process.
   if (node.type === 'tag' && node.tag === 'notranslate') {
     console.debug(`   ⛔ Skipping translation for {% notranslate %} tag and its children` + (node.location ? ` at line ${node.location.start.line}` : ''));
@@ -108,25 +99,25 @@ async function processNode(node: MarkdocNode, sourceLang: Locale, targetLang: Lo
 
   if (node.type === 'tag' && node.tag === 'textInput' && typeof node.attributes.label === 'string'
       && containsAnyLetterOrNumberRegex.test(node.attributes.label)) {
-    node.attributes.label = await translateText(node.attributes.label, sourceLang, targetLang, ollamaUrl, llmModel);
+    node.attributes.label = await translateText(node.attributes.label, sourceLang, targetLang, { ...options, context: 'Markdoc text input label' });
   }
 
   // First, check if the node is a safe block node (like a paragraph or heading) that can be translated as a whole
   if (isSafeMarkdownBlockNode(node)) {
-    await processSafeMarkdownBlockNode(node, sourceLang, targetLang, ollamaUrl, llmModel);
+    await processSafeMarkdownBlockNode(node, sourceLang, targetLang, options);
     return;
   }
 
   // If the node is not a safe block, we check if it's a text node that can be translated individually
   if (isTextNode(node)) {
-    await processTextNode(node, sourceLang, targetLang, ollamaUrl, llmModel);
+    await processTextNode(node, sourceLang, targetLang, options);
     return;
   }
 
   // If the node is neither a safe block nor a text node, we recursively process its slots and children (if any)
   const childNodes = getSlotsAndChildren(node);
   for (const child of childNodes) {
-    await processNode(child, sourceLang, targetLang, ollamaUrl, llmModel);
+    await processNode(child, sourceLang, targetLang, options);
   }
 }
 
@@ -145,7 +136,7 @@ function containsUnsafeNode(node: MarkdocNode): boolean {
   return getSlotsAndChildren(node).some(child => containsUnsafeNode(child));
 }
 
-async function processSafeMarkdownBlockNode(node: MarkdocNode, sourceLang: Locale, targetLang: Locale, ollamaUrl: string, llmModel: string): Promise<void> {
+async function processSafeMarkdownBlockNode(node: MarkdocNode, sourceLang: Locale, targetLang: Locale, options: TranslateOptions): Promise<void> {
   // Convert the sub-tree to Markdown (preserving **bold**, _italics_, etc.)
   const rawMarkdown = Markdoc.format(node).trim();
 
@@ -153,7 +144,7 @@ async function processSafeMarkdownBlockNode(node: MarkdocNode, sourceLang: Local
     return; // Skip translation if the text doesn't contain any letters or numbers
   }
 
-  const translatedMarkdown = await translateText(rawMarkdown, sourceLang, targetLang, ollamaUrl, llmModel);
+  const translatedMarkdown = await translateText(rawMarkdown, sourceLang, targetLang, { ...options, context: `Markdoc ${node.type}` });
 
   // Parse the translated markdown back into a sub-tree AST
   const translatedAst = Markdoc.parse(translatedMarkdown);
@@ -168,14 +159,14 @@ async function processSafeMarkdownBlockNode(node: MarkdocNode, sourceLang: Local
 function isTextNode(node: MarkdocNode): boolean {
   return node.type === 'text' && typeof node.attributes.content === 'string';
 }
-async function processTextNode(node: MarkdocNode, sourceLang: Locale, targetLang: Locale, ollamaUrl: string, llmModel: string): Promise<void> {
+async function processTextNode(node: MarkdocNode, sourceLang: Locale, targetLang: Locale, options: TranslateOptions): Promise<void> {
   const originalText = node.attributes.content;
 
   if (!containsAnyLetterOrNumberRegex.test(originalText)) {
     return; // Skip translation if the text doesn't contain any letters or numbers
   }
 
-  const translatedText = await translateText(originalText, sourceLang, targetLang, ollamaUrl, llmModel);
+  const translatedText = await translateText(originalText, sourceLang, targetLang, options);
 
   // Update the node's content with the translated text
   node.attributes.content = translatedText;

@@ -6,7 +6,7 @@
   "private": true,
   "scripts": {
     "translate": "tsx src/utils/llm-translator/cli.ts",
-    "test": "tsx test/llm-translator.test.ts"
+    "test": "tsx test/translation-pipeline.test.ts"
   },
   "dependencies": {
     "@markdoc/markdoc": "^0.5.7",

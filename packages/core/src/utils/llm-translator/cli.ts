@@ -28,7 +28,8 @@ import { Command } from 'commander';
 import { z } from 'astro/zod';
 
 import { locales, defaultLocale, type Locale } from '@languages';
-import { DEFAULT_OLLAMA_URL, DEFAULT_LLM_MODEL } from './translator.js';
+import { resolveTranslationConfig, type TranslateOptions, type TranslationMode } from './config.js';
+import { chatCompletionsUrl } from './client.js';
 import { processMarkdocDocument } from './processors/process-markdoc.js';
 import { processCsvDocument } from './processors/process-csv.js';
 
@@ -38,8 +39,9 @@ import { processCsvDocument } from './processors/process-csv.js';
 
 export interface CliOptions {
   debug: boolean;
-  url: string;
-  model: string;
+  url?: string;
+  model?: string;
+  mode?: TranslationMode;
   glob?: string;
   source: Locale;
   locales: Locale[];
@@ -59,9 +61,7 @@ type FileProcessor = (
   outputPath: string,
   sourceLang: Locale,
   targetLang: Locale,
-  options: {
-    ollamaUrl: string;
-    llmModel: string;
+  options: TranslateOptions & {
     columnsToTranslate?: string[];
     skipColumns?: string[];
     schema?: z.ZodObject;
@@ -83,14 +83,20 @@ function getProcessor(filePath: string): FileProcessor | undefined {
 // ============================================================
 
 export async function runCli(argv: string[] = process.argv, overrides: RunCliOptions = {}): Promise<void> {
+  try {
+    process.loadEnvFile(fileURLToPath(new URL('../../../../../.env', import.meta.url)));
+  } catch (error) {
+    if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error;
+  }
   const program = new Command();
 
   program
     .name('llm-translate')
-    .description('Translate .mdoc and .csv files to all supported locales using a local LLM (Ollama).')
+    .description('Translate .mdoc and .csv files using an OpenAI-compatible LLM.')
     .option('-d, --debug', 'enable debug logs', false)
-    .option('--url <url>', 'Ollama API URL', DEFAULT_OLLAMA_URL)
-    .option('-m, --model <model>', 'LLM model name', DEFAULT_LLM_MODEL)
+    .option('--mode <mode>', 'translation mode: strict or general')
+    .option('--url <url>', 'OpenAI-compatible API base URL')
+    .option('-m, --model <model>', 'LLM model name')
     .option('-g, --glob <glob-pattern>', 'glob pattern or filename to match files (optional)')
     .option('-s, --source <source>', `source locale (default: "${defaultLocale}")`, defaultLocale)
     .option(
@@ -106,6 +112,9 @@ export async function runCli(argv: string[] = process.argv, overrides: RunCliOpt
   program.parse(argv);
 
   const options = program.opts<CliOptions>();
+  const config = resolveTranslationConfig({ mode: options.mode, endpoint: options.url, model: options.model });
+  chatCompletionsUrl(config.endpoint);
+  console.log(`Translation mode: ${config.mode}; endpoint: ${config.endpoint}; model: ${config.model}`);
   const schema = options.schema ? await loadSchema(options.schema) : undefined;
 
   // Filter locales to only include those that are actually supported
@@ -172,8 +181,7 @@ export async function runCli(argv: string[] = process.argv, overrides: RunCliOpt
   }
 
   const sharedOpts = {
-    ollamaUrl: options.url,
-    llmModel: options.model,
+    ...config,
     columnsToTranslate: options.columns,
     skipColumns: options.skipColumns,
     schema,
