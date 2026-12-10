@@ -8,8 +8,6 @@ export {
   PROTECTED_PATTERNS,
   PLACEHOLDER_REGEX,
   containsAnyLetterOrNumberRegex,
-  DEFAULT_OLLAMA_URL,
-  DEFAULT_LLM_MODEL,
   type TranslateOptions,
 } from './translator.js';
 

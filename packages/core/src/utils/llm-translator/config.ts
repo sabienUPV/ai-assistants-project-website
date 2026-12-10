@@ -1,7 +1,9 @@
 export type TranslationMode = 'strict' | 'general';
 
-export const DEFAULT_OLLAMA_URL = 'http://localhost:11434/v1';
-export const DEFAULT_LLM_MODEL = 'translategemma:4b';
+// Ollama's local OpenAI-compatible /v1 API, not its native /api endpoints.
+const DEFAULT_STRICT_URL = 'http://localhost:11434/v1';
+const DEFAULT_STRICT_MODEL = 'translategemma:4b';
+const DEFAULT_GENERAL_MODEL = 'llama3.2';
 
 export interface TranslateOptions {
   mode?: TranslationMode;
@@ -10,9 +12,6 @@ export interface TranslateOptions {
   apiKey?: string;
   timeoutMs?: number;
   context?: string;
-  /** Legacy aliases for endpoint and model. */
-  ollamaUrl?: string;
-  llmModel?: string;
   debug?: boolean;
 }
 
@@ -39,9 +38,9 @@ export function resolveTranslationConfig(
   }
   return {
     mode,
-    endpoint: options.endpoint || options.ollamaUrl || env[`${prefix}_URL`] || env.OLLAMA_URL || DEFAULT_OLLAMA_URL,
-    model: options.model || options.llmModel || env[`${prefix}_MODEL`] || env.LLM_MODEL ||
-      (mode === 'strict' ? DEFAULT_LLM_MODEL : 'llama3.2'),
+    endpoint: options.endpoint || env[`${prefix}_URL`] || DEFAULT_STRICT_URL,
+    model: options.model || env[`${prefix}_MODEL`] ||
+      (mode === 'strict' ? DEFAULT_STRICT_MODEL : DEFAULT_GENERAL_MODEL),
     apiKey: options.apiKey ?? (env[`${prefix}_API_KEY`] || undefined),
     timeoutMs: timeout,
   };

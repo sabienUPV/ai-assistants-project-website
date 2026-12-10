@@ -76,8 +76,8 @@ async function runTests(testDir: string, originalFetch: typeof fetch) {
   // Simulate an unavailable endpoint without relying on a local port.
   globalThis.fetch = async () => { throw new Error('Simulated endpoint failure'); };
   await processCsvDocument(testCsvInput, testCsvOutput, 'en', 'es', {
-    ollamaUrl: 'http://localhost:9999', // dummy port to test graceful fallback
-    llmModel: 'dummy',
+    endpoint: 'http://localhost:9999',
+    model: 'dummy',
   });
 
   const generatedCsv = await fs.readFile(testCsvOutput, 'utf-8');
@@ -104,8 +104,8 @@ Keep this text exactly as is.
   await fs.writeFile(testMdocInput, mdocContent, 'utf-8');
 
   await processMarkdocDocument(testMdocInput, testMdocOutput, 'en', 'es', {
-    ollamaUrl: 'http://localhost:9999',
-    llmModel: 'dummy',
+    endpoint: 'http://localhost:9999',
+    model: 'dummy',
   });
 
   const generatedMdoc = await fs.readFile(testMdocOutput, 'utf-8');
@@ -152,8 +152,8 @@ Keep this text exactly as is.
 
   try {
     await processCsvDocument(testCsvSkipInput, testCsvSkipOutput, 'en', 'es', {
-      ollamaUrl: 'http://localhost:9999',
-      llmModel: 'dummy',
+      endpoint: 'http://localhost:9999',
+      model: 'dummy',
       skipColumns: ['Name'],
     });
   } finally {
@@ -493,6 +493,9 @@ async function testChatPipeline() {
   assert.equal(defaults.mode, 'strict');
   assert.equal(defaults.model, 'translategemma:4b');
   assert.equal(defaults.endpoint, 'http://localhost:11434/v1');
+  const generalDefaults = resolveTranslationConfig({ mode: 'general' }, {});
+  assert.equal(generalDefaults.model, 'llama3.2');
+  assert.equal(generalDefaults.endpoint, 'http://localhost:11434/v1');
   const env = {
     TRANSLATION_MODE: 'general',
     TRANSLATION_STRICT_URL: 'http://strict',
@@ -508,10 +511,6 @@ async function testChatPipeline() {
   assert.equal(resolveTranslationConfig({ mode: 'strict' }, env).model, 'strict-model');
   assert.equal(resolveTranslationConfig({ mode: 'strict' }, env).endpoint, 'http://strict');
   assert.equal(resolveTranslationConfig({ endpoint: 'http://override', model: 'override' }, env).endpoint, 'http://override');
-  const legacy = resolveTranslationConfig({}, { OLLAMA_URL: 'http://legacy', LLM_MODEL: 'legacy' });
-  assert.equal(legacy.model, 'legacy');
-  assert.equal(legacy.endpoint, 'http://legacy');
-  assert.equal(resolveTranslationConfig({ mode: 'general' }, { LLM_MODEL: 'legacy' }).model, 'legacy');
   assert.throws(() => resolveTranslationConfig({}, { TRANSLATION_MODE: 'invalid' }), /Invalid translation mode/);
   assert.throws(() => resolveTranslationConfig({}, { TRANSLATION_TIMEOUT_MS: '0' }), /positive integer/);
   assert.equal(chatCompletionsUrl('http://localhost:11434'), 'http://localhost:11434/v1/chat/completions');

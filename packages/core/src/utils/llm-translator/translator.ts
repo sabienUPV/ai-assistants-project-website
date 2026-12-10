@@ -6,7 +6,7 @@ import { createProtection } from './protection.js';
 import { strictMessages } from './modes/strict.js';
 import { generalMessages } from './modes/general.js';
 
-export { DEFAULT_OLLAMA_URL, DEFAULT_LLM_MODEL, type TranslateOptions } from './config.js';
+export type { TranslateOptions } from './config.js';
 
 const { PROTECTED_PATTERNS, PLACEHOLDER_REGEX, containsAnyLetterOrNumberRegex, protect } = createProtection();
 export { PROTECTED_PATTERNS, PLACEHOLDER_REGEX, containsAnyLetterOrNumberRegex };
@@ -31,8 +31,7 @@ export async function translateText(
   text: string,
   sourceLang: Locale,
   targetLang: Locale,
-  options: TranslateOptions | string = {},
-  llmModel?: string,
+  options: TranslateOptions = {},
 ): Promise<string> {
   // Capture leading and trailing whitespace to preserve formatting after translation
   const leadingSpace = text.match(/^\s*/)?.[0] || '';
@@ -50,11 +49,10 @@ export async function translateText(
   const protection = await protect(coreText, text, leadingSpace, trailingSpace, sourceLang, targetLang);
   if (protection.result !== undefined) return protection.result;
   const { protectedText, restoreProtectedTokens } = protection;
-  const settings = typeof options === 'string' ? { ollamaUrl: options, llmModel } : options;
-  const config = resolveTranslationConfig(settings);
+  const config = resolveTranslationConfig(options);
   const messages = config.mode === 'strict'
     ? strictMessages(protectedText, sourceLang, targetLang)
-    : generalMessages(protectedText, sourceLang, targetLang, settings.context);
+    : generalMessages(protectedText, sourceLang, targetLang, options.context);
 
   try {
     let translatedText = await chatCompletion(config, messages);
