@@ -22,7 +22,7 @@
  * CSV progress is saved atomically after each row. A shorter existing target is
  * resumed by row position; keep the source and schema unchanged between runs.
  * A first SIGINT/SIGTERM cancels the current request and preserves completed
- * CSV rows; a second signal exits immediately. Markdoc resumes only by file.
+ * CSV rows and Markdoc translation units; a second signal exits immediately.
  */
 
 import fs from 'node:fs/promises';
@@ -94,7 +94,7 @@ export async function runCli(argv: string[] = process.argv, overrides: RunCliOpt
       console.error(`Received ${signal} again; exiting immediately.`);
       process.exit(exitCode);
     }
-    console.warn(`Received ${signal}; stopping translation and preserving completed CSV rows.`);
+    console.warn(`Received ${signal}; stopping translation and preserving completed progress.`);
     process.exitCode = exitCode;
     controller.abort(new Error(`Translation interrupted by ${signal}.`));
   };
@@ -143,8 +143,11 @@ CSV progress is saved after each completed row. A shorter existing target is
 resumed by row position; keep the source, row order, and schema unchanged.
 Complete targets are retranslated. Transient request failures are retried with
 backoff for up to approximately two hours of scheduled waits.
-SIGINT/SIGTERM cancels the current request and preserves completed CSV rows;
-a second signal exits immediately. Markdoc progress is saved only per file.
+Markdoc progress is stored in a checkpoint next to the target and resumed when
+the source, locales, and translation configuration are unchanged. Remove the
+checkpoint to restart. The target is replaced only after translation completes.
+SIGINT/SIGTERM cancels the current request and preserves completed progress;
+a second signal exits immediately.
 `);
 
   program.parse(argv);

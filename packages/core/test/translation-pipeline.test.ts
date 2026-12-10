@@ -1,4 +1,5 @@
 import assert from 'node:assert';
+import type { PathLike } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -7,10 +8,12 @@ import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { mock } from 'node:test';
 import { z } from 'astro/zod';
+import matter from 'gray-matter';
 import { parse as csvParse } from 'csv-parse/sync';
 import { stringify as csvStringify } from 'csv-stringify/sync';
 import { PROTECTED_TERMS } from '../src/constants.js';
 import { aiSolutionSchema } from '../src/schemas/ai-solutions.js';
+import { postSchema } from '../src/schemas/posts.js';
 import { commaSeparatedList, getCsvParserOptions, getCsvSchemaMetadata, withMeta } from '../src/schemas/helpers.js';
 import {
   PROTECTED_PATTERNS,
@@ -40,12 +43,170 @@ async function testAll() {
     await runTests(testDir, originalFetch);
     await testChatPipeline();
     await testResilience(testDir);
+    await testMarkdocResume(testDir);
   } finally {
     globalThis.fetch = originalFetch;
     for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
     Object.assign(process.env, originalEnv);
     console.debug = originalDebug;
     await fs.rm(testDir, { recursive: true, force: true });
+  }
+}
+
+async function testMarkdocResume(testDir: string) {
+  const originalFetch = globalThis.fetch;
+  const originalExitCode = process.exitCode;
+  const input = path.join(testDir, 'resume-markdoc_en.mdoc');
+  const output = resolveOutputPath(input, 'es', 'en');
+  const checkpoint = `${output}.translation-checkpoint.json`;
+  const originalOutput = '---\ntitle: Existing title\ndescription: Existing description\n---\n\nExisting content.\n';
+  const source = `---
+title: Original title
+description: Original description
+---
+
+# Welcome heading
+
+Repeated sentence.
+
+{% activity contextForAI="Keep these instructions" %}
+Use [this link](https://example.test) now.
+
+{% textInput label="My answer" /%}
+{% /activity %}
+
+Repeated sentence.
+
+Final paragraph.
+
+{% notranslate %}
+Keep this unchanged.
+{% /notranslate %}
+`;
+  await fs.writeFile(input, source);
+  await fs.writeFile(output, originalOutput);
+  const requests: string[] = [];
+  let started!: () => void;
+  const requestStarted = new Promise<void>(resolve => { started = resolve; });
+  const requestText = (init?: RequestInit): string => {
+    const body = JSON.parse(String(init?.body)) as { messages: { content: string }[] };
+    return body.messages.at(-1)!.content.split('\n\n\n').at(-1)!;
+  };
+  const response = (value: string): Response =>
+    new Response(JSON.stringify({ choices: [{ message: { content: `${value} translated` } }] }));
+  try {
+    globalThis.fetch = async (_url, init) => {
+      const value = requestText(init);
+      requests.push(value);
+      if (value !== 'Repeated sentence.') return response(value);
+      started();
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true });
+      });
+    };
+    const run = runCli(['node', 'cli', '-i', input, '-l', 'es', '--debug']);
+    await requestStarted;
+    process.emit('SIGINT', 'SIGINT');
+    const exitMock = mock.method(process, 'exit', ((code?: number) => {
+      throw new Error(`forced exit ${code}`);
+    }) as typeof process.exit);
+    try {
+      assert.throws(() => process.emit('SIGTERM', 'SIGTERM'), /forced exit 143/);
+      assert.equal(exitMock.mock.calls.length, 1);
+    } finally {
+      exitMock.mock.restore();
+    }
+    await run;
+    assert.equal(process.exitCode, 130);
+    assert.equal(await fs.readFile(output, 'utf8'), originalOutput);
+    assert(postSchema.safeParse(matter(await fs.readFile(output, 'utf8')).data).success);
+    assert.deepEqual(requests, ['Original title', 'Original description', '# Welcome heading', 'Repeated sentence.']);
+    const savedCheckpoint = await fs.readFile(checkpoint, 'utf8');
+    assert.equal(JSON.parse(savedCheckpoint).items.length, 3);
+
+    await fs.writeFile(input, `${source}\nChanged source.\n`);
+    await assert.rejects(processMarkdocDocument(input, output, 'en', 'es'), /does not match the source or translation settings/);
+    await fs.writeFile(input, source);
+    await assert.rejects(processMarkdocDocument(input, output, 'en', 'es', { model: 'different-model' }),
+      /does not match the source or translation settings/);
+    await fs.writeFile(checkpoint, '{invalid');
+    await assert.rejects(processMarkdocDocument(input, output, 'en', 'es'), /Invalid Markdoc checkpoint/);
+    const mismatchedCheckpoint = JSON.parse(savedCheckpoint) as { items: { source: string }[] };
+    mismatchedCheckpoint.items[1].source = 'Different description';
+    await fs.writeFile(checkpoint, JSON.stringify(mismatchedCheckpoint));
+    await assert.rejects(processMarkdocDocument(input, output, 'en', 'es'), /does not match document traversal/);
+    await fs.writeFile(checkpoint, savedCheckpoint);
+
+    requests.length = 0;
+    globalThis.fetch = async (_url, init) => {
+      const value = requestText(init);
+      requests.push(value);
+      return value === 'My answer' ? new Response('', { status: 503 }) : response(value);
+    };
+    const retryDelays = [...RETRY_DELAYS_MS];
+    RETRY_DELAYS_MS.fill(0);
+    try {
+      await assert.rejects(processMarkdocDocument(input, output, 'en', 'es'), /HTTP 503/);
+      assert.equal(requests.filter(value => value === 'My answer').length, retryDelays.length + 1);
+    } finally {
+      RETRY_DELAYS_MS.splice(0, RETRY_DELAYS_MS.length, ...retryDelays);
+    }
+    assert(!requests.includes('Original title') && !requests.includes('Original description') && !requests.includes('# Welcome heading'));
+    assert(requests.includes('Repeated sentence.') && requests.includes('My answer'));
+    assert.equal(await fs.readFile(output, 'utf8'), originalOutput);
+    const afterFailure = JSON.parse(await fs.readFile(checkpoint, 'utf8')) as { items: { source: string }[] };
+    assert(afterFailure.items.some(item => item.source === '# Welcome heading'));
+    assert(!afterFailure.items.some(item => item.source === 'My answer'));
+
+    requests.length = 0;
+    globalThis.fetch = async (_url, init) => {
+      const value = requestText(init);
+      requests.push(value);
+      return response(value);
+    };
+    await processMarkdocDocument(input, output, 'en', 'es');
+    assert(!requests.includes('Original title') && !requests.includes('# Welcome heading'));
+    assert(requests.includes('My answer') && requests.includes('Final paragraph.'));
+    assert.equal(requests.filter(value => value === 'Repeated sentence.').length, 1);
+    await assert.rejects(fs.stat(checkpoint), { code: 'ENOENT' });
+    const completed = await fs.readFile(output, 'utf8');
+    assert(postSchema.safeParse(matter(completed).data).success);
+    assert(completed.includes('aiGenerated: true'));
+    assert(completed.includes('label="My answer translated"'));
+    assert(completed.includes('https://example.test'));
+    assert(completed.includes('Keep this unchanged.'));
+
+    const freshOutput = path.join(testDir, 'markdoc-fresh.mdoc');
+    await processMarkdocDocument(input, freshOutput, 'en', 'es');
+    assert.equal(await fs.readFile(freshOutput, 'utf8'), completed);
+
+    const writeFailureOutput = path.join(testDir, 'markdoc-write-failure.mdoc');
+    await fs.writeFile(writeFailureOutput, originalOutput);
+    const realRename = fs.rename.bind(fs);
+    const renameMock = mock.method(fs, 'rename', async (from: PathLike, to: PathLike) => {
+      if (to === writeFailureOutput) throw new Error('simulated publication failure');
+      return realRename(from, to);
+    });
+    try {
+      await assert.rejects(processMarkdocDocument(input, writeFailureOutput, 'en', 'es'), /simulated publication failure/);
+      assert.equal(await fs.readFile(writeFailureOutput, 'utf8'), originalOutput);
+      await fs.stat(`${writeFailureOutput}.translation-checkpoint.json`);
+    } finally {
+      renameMock.mock.restore();
+    }
+    requests.length = 0;
+    await processMarkdocDocument(input, writeFailureOutput, 'en', 'es');
+    assert.deepEqual(requests, []);
+    assert.equal(await fs.readFile(writeFailureOutput, 'utf8'), completed);
+    await assert.rejects(fs.stat(`${writeFailureOutput}.translation-checkpoint.json`), { code: 'ENOENT' });
+
+    const failedOutput = path.join(testDir, 'markdoc-failed.mdoc');
+    globalThis.fetch = async () => new Response('', { status: 401 });
+    await assert.rejects(processMarkdocDocument(input, failedOutput, 'en', 'es'), /HTTP 401/);
+    await assert.rejects(fs.stat(failedOutput), { code: 'ENOENT' });
+  } finally {
+    globalThis.fetch = originalFetch;
+    process.exitCode = originalExitCode;
   }
 }
 

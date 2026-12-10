@@ -1,10 +1,14 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import matter from 'gray-matter';
 import Markdoc, { type Node as MarkdocNode } from '@markdoc/markdoc';
 import { performance } from 'node:perf_hooks';
+import { z } from 'astro/zod';
 
 import { localeEnglishNames, type Locale } from '@languages';
+import { writeFileAtomically } from '../atomic-write.js';
+import { resolveTranslationConfig } from '../config.js';
 import {
   translateText,
   containsAnyLetterOrNumberRegex,
@@ -13,6 +17,18 @@ import {
 
 // Keys in the YAML frontmatter that should be translated
 const keysToTranslate = ['title', 'description'];
+
+const checkpointSchema = z.object({
+  version: z.literal(1),
+  fingerprint: z.string(),
+  items: z.array(z.object({
+    source: z.string(),
+    context: z.string().optional(),
+    translation: z.string(),
+  })),
+});
+
+type TranslateUnit = (text: string, context?: string) => Promise<string>;
 
 // ============================================================
 // Public API
@@ -36,6 +52,50 @@ export async function processMarkdocDocument(
 
   // 1. Read the original file
   const rawFile = await fs.readFile(inputPath, 'utf-8');
+  options.signal?.throwIfAborted();
+  const config = resolveTranslationConfig(options);
+  const fingerprint = createHash('sha256').update(JSON.stringify([
+    rawFile, sourceLang, targetLang, config.mode, config.endpoint, config.model, options.context,
+  ])).digest('hex');
+  const checkpointPath = `${outputPath}.translation-checkpoint.json`;
+  let checkpoint: z.infer<typeof checkpointSchema> = { version: 1, fingerprint, items: [] };
+  let saved: string | undefined;
+  try {
+    saved = await fs.readFile(checkpointPath, 'utf-8');
+  } catch (error) {
+    if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error;
+  }
+  if (saved !== undefined) {
+    let data: unknown;
+    try {
+      data = JSON.parse(saved);
+    } catch (error) {
+      throw new Error(`Invalid Markdoc checkpoint ${checkpointPath}; remove it to restart.`, { cause: error });
+    }
+    const parsed = checkpointSchema.safeParse(data);
+    if (!parsed.success || parsed.data.fingerprint !== fingerprint) {
+      throw new Error(`Markdoc checkpoint ${checkpointPath} is invalid or does not match the source or translation settings; remove it to restart.`);
+    }
+    checkpoint = parsed.data;
+    console.log(`Resuming Markdoc with ${checkpoint.items.length} completed translation units.`);
+  }
+  let cursor = 0;
+  const translate: TranslateUnit = async (text, context) => {
+    options.signal?.throwIfAborted();
+    const previous = checkpoint.items[cursor];
+    if (previous) {
+      if (previous.source !== text || previous.context !== context) {
+        throw new Error(`Markdoc checkpoint ${checkpointPath} does not match document traversal; remove it to restart.`);
+      }
+      cursor++;
+      return previous.translation;
+    }
+    const translation = await translateText(text, sourceLang, targetLang, { ...options, context });
+    checkpoint.items.push({ source: text, context, translation });
+    await writeFileAtomically(checkpointPath, JSON.stringify(checkpoint));
+    cursor++;
+    return translation;
+  };
 
   // 2. Separate YAML Frontmatter from the Markdoc body
   const { data: frontmatter, content: mdocContent } = matter(rawFile);
@@ -46,7 +106,7 @@ export async function processMarkdocDocument(
 
   for (const key of keysToTranslate) {
     if (translatedFrontmatter[key]) {
-      translatedFrontmatter[key] = await translateText(translatedFrontmatter[key], sourceLang, targetLang, { ...options, context: `Markdoc frontmatter: ${key}` });
+      translatedFrontmatter[key] = await translate(translatedFrontmatter[key], `Markdoc frontmatter: ${key}`);
     }
   }
 
@@ -60,7 +120,10 @@ export async function processMarkdocDocument(
   console.log('🤖 Sending block nodes to LLM...');
 
   // 5. Recursively process the AST nodes, translating text and safe blocks
-  await processNode(ast, sourceLang, targetLang, options);
+  await processNode(ast, translate, options);
+  if (cursor !== checkpoint.items.length) {
+    throw new Error(`Markdoc checkpoint ${checkpointPath} has extra translation units; remove it to restart.`);
+  }
 
   console.log('🏗️ Rebuilding the document...');
   // Markdoc.format() converts the mutated AST back to a markdown string
@@ -71,8 +134,8 @@ export async function processMarkdocDocument(
 
   // 7. Save the output file to the localized directory
   options.signal?.throwIfAborted();
-  await fs.mkdir(path.dirname(outputPath), { recursive: true });
-  await fs.writeFile(outputPath, finalFileContent, 'utf-8');
+  await writeFileAtomically(outputPath, finalFileContent);
+  await fs.rm(checkpointPath, { force: true });
 
   const fileEnd = performance.now();
   const fileDuration = ((fileEnd - fileStart) / 1000).toFixed(2);
@@ -91,7 +154,7 @@ function getSlotsAndChildren(node: MarkdocNode): MarkdocNode[] {
   return [...slots, ...children];
 }
 
-async function processNode(node: MarkdocNode, sourceLang: Locale, targetLang: Locale, options: TranslateOptions): Promise<void> {
+async function processNode(node: MarkdocNode, translate: TranslateUnit, options: TranslateOptions): Promise<void> {
   options.signal?.throwIfAborted();
   // Special case: If the node is a "tag" type with the custom name "notranslate", we skip translating this node and all its children, since it's explicitly marked to be ignored by the LLM translation process.
   if (node.type === 'tag' && node.tag === 'notranslate') {
@@ -101,25 +164,25 @@ async function processNode(node: MarkdocNode, sourceLang: Locale, targetLang: Lo
 
   if (node.type === 'tag' && node.tag === 'textInput' && typeof node.attributes.label === 'string'
       && containsAnyLetterOrNumberRegex.test(node.attributes.label)) {
-    node.attributes.label = await translateText(node.attributes.label, sourceLang, targetLang, { ...options, context: 'Markdoc text input label' });
+    node.attributes.label = await translate(node.attributes.label, 'Markdoc text input label');
   }
 
   // First, check if the node is a safe block node (like a paragraph or heading) that can be translated as a whole
   if (isSafeMarkdownBlockNode(node)) {
-    await processSafeMarkdownBlockNode(node, sourceLang, targetLang, options);
+    await processSafeMarkdownBlockNode(node, translate);
     return;
   }
 
   // If the node is not a safe block, we check if it's a text node that can be translated individually
   if (isTextNode(node)) {
-    await processTextNode(node, sourceLang, targetLang, options);
+    await processTextNode(node, translate, options.context);
     return;
   }
 
   // If the node is neither a safe block nor a text node, we recursively process its slots and children (if any)
   const childNodes = getSlotsAndChildren(node);
   for (const child of childNodes) {
-    await processNode(child, sourceLang, targetLang, options);
+    await processNode(child, translate, options);
   }
 }
 
@@ -138,7 +201,7 @@ function containsUnsafeNode(node: MarkdocNode): boolean {
   return getSlotsAndChildren(node).some(child => containsUnsafeNode(child));
 }
 
-async function processSafeMarkdownBlockNode(node: MarkdocNode, sourceLang: Locale, targetLang: Locale, options: TranslateOptions): Promise<void> {
+async function processSafeMarkdownBlockNode(node: MarkdocNode, translate: TranslateUnit): Promise<void> {
   // Convert the sub-tree to Markdown (preserving **bold**, _italics_, etc.)
   const rawMarkdown = Markdoc.format(node).trim();
 
@@ -146,7 +209,7 @@ async function processSafeMarkdownBlockNode(node: MarkdocNode, sourceLang: Local
     return; // Skip translation if the text doesn't contain any letters or numbers
   }
 
-  const translatedMarkdown = await translateText(rawMarkdown, sourceLang, targetLang, { ...options, context: `Markdoc ${node.type}` });
+  const translatedMarkdown = await translate(rawMarkdown, `Markdoc ${node.type}`);
 
   // Parse the translated markdown back into a sub-tree AST
   const translatedAst = Markdoc.parse(translatedMarkdown);
@@ -161,14 +224,14 @@ async function processSafeMarkdownBlockNode(node: MarkdocNode, sourceLang: Local
 function isTextNode(node: MarkdocNode): boolean {
   return node.type === 'text' && typeof node.attributes.content === 'string';
 }
-async function processTextNode(node: MarkdocNode, sourceLang: Locale, targetLang: Locale, options: TranslateOptions): Promise<void> {
+async function processTextNode(node: MarkdocNode, translate: TranslateUnit, context?: string): Promise<void> {
   const originalText = node.attributes.content;
 
   if (!containsAnyLetterOrNumberRegex.test(originalText)) {
     return; // Skip translation if the text doesn't contain any letters or numbers
   }
 
-  const translatedText = await translateText(originalText, sourceLang, targetLang, options);
+  const translatedText = await translate(originalText, context);
 
   // Update the node's content with the translated text
   node.attributes.content = translatedText;

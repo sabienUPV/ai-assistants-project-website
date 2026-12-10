@@ -25,3 +25,7 @@ pnpm-debug.log*
 
 # VS Code Chrome Profiles
 .vscode/chrome-profile-*/
+
+# Resumable translation checkpoints and interrupted atomic writes
+*.mdoc.translation-checkpoint.json
+*.translation-tmp

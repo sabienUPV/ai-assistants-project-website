@@ -3,11 +3,11 @@ import path from 'node:path';
 import { parse as csvParse } from 'csv-parse/sync';
 import { stringify as csvStringify } from 'csv-stringify/sync';
 import { performance } from 'node:perf_hooks';
-import { randomUUID } from 'node:crypto';
 import { z } from 'astro/zod';
 
 import { localeEnglishNames, type Locale } from '@languages';
 import { getCsvColumnNames, getCsvSchemaMetadata } from '@schemas/helpers';
+import { writeFileAtomically } from '../atomic-write.js';
 import {
   translateText,
   containsAnyLetterOrNumberRegex,
@@ -137,7 +137,7 @@ export async function processCsvDocument(
       row[header] = await translateCsvValue(value, undefined, sourceLang, targetLang, options, header);
     }
     completed.push(row);
-    await saveCsv(outputPath, csvStringify(completed, {
+    await writeFileAtomically(outputPath, csvStringify(completed, {
       header: true,
       columns: allHeaders,
       quoted: true,
@@ -248,7 +248,7 @@ async function processSchemaCsv(
       }
     }
     completed.push(row);
-    await saveCsv(outputPath, csvStringify(completed, { quoted: true }));
+    await writeFileAtomically(outputPath, csvStringify(completed, { quoted: true }));
   }
 
   console.log(`\n✅ CSV successfully saved to: ${outputPath}`);
@@ -260,18 +260,6 @@ async function readExistingCsv(outputPath: string): Promise<string | undefined> 
     return content.trim() ? content : undefined;
   } catch (error) {
     if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined;
-    throw error;
-  }
-}
-
-async function saveCsv(outputPath: string, content: string): Promise<void> {
-  await fs.mkdir(path.dirname(outputPath), { recursive: true });
-  const temporary = path.join(path.dirname(outputPath), `.${path.basename(outputPath)}.${randomUUID()}.tmp`);
-  try {
-    await fs.writeFile(temporary, content, 'utf-8');
-    await fs.rename(temporary, outputPath);
-  } catch (error) {
-    await fs.rm(temporary, { force: true });
     throw error;
   }
 }
