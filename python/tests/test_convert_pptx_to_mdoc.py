@@ -1,7 +1,9 @@
 from copy import deepcopy
 import contextlib
 import io
+import json
 import os
+import signal
 import sys
 import tempfile
 import threading
@@ -10,7 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from openai import APIError
+from openai import APIConnectionError, APIError, APIStatusError, APITimeoutError
 from PIL import Image
 from pptx import Presentation
 from pptx.dml.color import RGBColor
@@ -146,7 +148,9 @@ class ExtractTests(unittest.TestCase):
                     with contextlib.redirect_stderr(io.StringIO()):
                         result = extract.call_llm_api("prompt", config)
                 self.assertEqual(result, '{% slide title="Title" %}\nBody\n{% /slide %}')
-                factory.assert_called_once_with(api_key="key", base_url="https://example.test/v1")
+                factory.assert_called_once_with(
+                    api_key="key", base_url="https://example.test/v1", max_retries=0, timeout=120.0,
+                )
                 client.chat.completions.create.assert_called_with(
                     model="model",
                     messages=[{"role": "user", "content": "prompt"}],
@@ -165,6 +169,17 @@ class ExtractTests(unittest.TestCase):
                 contextlib.redirect_stderr(io.StringIO()):
             result = extract.call_llm_api("prompt", config)
         self.assertEqual(result, '{% slide title="Title" %}\nBody\n{% /slide %}')
+
+    def test_api_rejects_empty_response_after_stripping(self):
+        config = {"api_key": "key", "base_url": None, "model": "model"}
+        client = Mock()
+        client.chat.completions.create.return_value = SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content="```markdoc\n```"))]
+        )
+        with patch.object(extract, "OpenAI", return_value=client), \
+                contextlib.redirect_stderr(io.StringIO()), \
+                self.assertRaisesRegex(ValueError, "empty response"):
+            extract.call_llm_api("prompt", config)
 
     def test_api_request_error_propagates_from_worker(self):
         config = {"api_key": "key", "base_url": None, "model": "model"}
@@ -189,6 +204,267 @@ class ExtractTests(unittest.TestCase):
             extract.call_llm_api("prompt", config)
         self.assertTrue(thread.call_args.kwargs["daemon"])
         worker.join.assert_called_once_with(timeout=0.2)
+
+    def test_api_retries_transient_errors_and_exhaustion(self):
+        config = {"api_key": "key", "base_url": None, "model": "model"}
+        request = Mock(headers={})
+        status = lambda code: APIStatusError(
+            f"HTTP {code}", response=Mock(request=request, status_code=code, headers={}, history=[], next_request=None), body=None,
+        )
+        client = Mock()
+        client.chat.completions.create.side_effect = [
+            APIConnectionError(request=request), APITimeoutError(request=request),
+            status(429), status(503),
+            SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="Success"))]),
+        ]
+        with patch.object(extract, "OpenAI", return_value=client), \
+                patch.object(extract, "wait_for_retry") as wait, \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(extract.call_llm_api("prompt", config), "Success")
+        self.assertEqual([call.args[0] for call in wait.call_args_list], list(extract.RETRY_DELAYS[:4]))
+        self.assertEqual(client.chat.completions.create.call_count, 5)
+
+        client.chat.completions.create.reset_mock(side_effect=True)
+        client.chat.completions.create.side_effect = status(503)
+        with patch.object(extract, "OpenAI", return_value=client), \
+                patch.object(extract, "wait_for_retry") as wait, \
+                contextlib.redirect_stderr(io.StringIO()), \
+                self.assertRaises(APIStatusError):
+            extract.call_llm_api("prompt", config)
+        self.assertEqual(client.chat.completions.create.call_count, len(extract.RETRY_DELAYS) + 1)
+        self.assertEqual([call.args[0] for call in wait.call_args_list], list(extract.RETRY_DELAYS))
+        self.assertLessEqual(sum(extract.RETRY_DELAYS), 2 * 60 * 60)
+        self.assertGreaterEqual(extract.RETRY_DELAYS[-1], 60 * 60)
+
+        client.chat.completions.create.reset_mock(side_effect=True)
+        client.chat.completions.create.side_effect = status(400)
+        with patch.object(extract, "OpenAI", return_value=client), \
+                patch.object(extract, "wait_for_retry") as wait, \
+                contextlib.redirect_stderr(io.StringIO()), \
+                self.assertRaises(APIStatusError):
+            extract.call_llm_api("prompt", config)
+        wait.assert_not_called()
+        self.assertEqual(client.chat.completions.create.call_count, 1)
+
+    def test_schema_fetch_retries_transient_http_error(self):
+        from urllib.error import HTTPError
+        error = HTTPError(extract.LLMS_SCHEMA_URL, 503, "unavailable", {}, None)
+        with patch.object(extract, "urlopen", side_effect=[error, io.BytesIO(b"Schema")]) as opener, \
+                patch.object(extract, "wait_for_retry") as wait, \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(extract.get_llms_schema_context(), ("Schema", True))
+        self.assertEqual(opener.call_count, 2)
+        wait.assert_called_once_with(extract.RETRY_DELAYS[0])
+
+    def test_signal_handlers_stop_wait_and_escalate(self):
+        previous = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
+        with contextlib.redirect_stderr(io.StringIO()), extract.interrupt_handlers():
+            signal.raise_signal(signal.SIGINT)
+            with self.assertRaises(extract.ConversionInterrupted):
+                extract.wait_for_retry(3600)
+            with patch.object(extract.os, "_exit", side_effect=SystemExit) as immediate:
+                with self.assertRaises(SystemExit):
+                    signal.raise_signal(signal.SIGTERM)
+                immediate.assert_called_once_with(128 + signal.SIGTERM)
+        self.assertFalse(extract._stop_event.is_set())
+        self.assertEqual({sig: signal.getsignal(sig) for sig in previous}, previous)
+
+        def terminate(*_args):
+            signal.raise_signal(signal.SIGTERM)
+            extract.check_interrupted()
+
+        with patch.object(sys, "argv", ["converter", "--api", "-y"]), \
+                patch.object(extract, "resolve_config", return_value={"api_key": "key", "model": "model", "base_url": None}), \
+                patch.object(extract, "extract_pptx_data", side_effect=terminate), \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(extract.main(), 143)
+
+    def test_signal_interrupts_in_flight_request(self):
+        config = {"api_key": "key", "base_url": None, "model": "model"}
+        started = threading.Event()
+        release = threading.Event()
+        finished = threading.Event()
+        client = Mock()
+
+        def blocked_request(**_kwargs):
+            started.set()
+            release.wait()
+            finished.set()
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="unused"))])
+
+        def interrupt():
+            if started.wait(2):
+                signal.raise_signal(signal.SIGINT)
+
+        client.chat.completions.create.side_effect = blocked_request
+        sender = threading.Thread(target=interrupt)
+        try:
+            with patch.object(extract, "OpenAI", return_value=client), \
+                    contextlib.redirect_stderr(io.StringIO()), extract.interrupt_handlers():
+                sender.start()
+                with self.assertRaises(extract.ConversionInterrupted):
+                    extract.call_llm_api("prompt", config)
+        finally:
+            release.set()
+            sender.join(timeout=2)
+            self.assertTrue(finished.wait(2))
+        self.assertEqual(client.chat.completions.create.call_count, 1)
+
+    def test_interrupted_slide_extraction_and_result_resume(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            input_path = root / "1 - Example.pptx"
+            presentation = Presentation()
+            for index in range(3):
+                slide = presentation.slides.add_slide(presentation.slide_layouts[6])
+                slide.shapes.add_textbox(100000, 100000, 3000000, 500000).text = f"Slide {index + 1}"
+            presentation.save(input_path)
+            original_pptx = input_path.read_bytes()
+            local = root / "local"
+            content = root / "content" / "en" / "courses"
+            assets = root / "assets"
+            content.mkdir(parents=True)
+            output = content / "1.mdoc"
+            output.write_text("existing output", encoding="utf-8")
+            checkpoint_path = local / "1" / ".pptx-conversion-checkpoint.json"
+            config = {"api_key": "key", "base_url": "https://example.test/v1", "model": "model"}
+            real_parse = extract.extract_rich_text
+
+            def parse_then_interrupt(shape):
+                result = real_parse(shape)
+                extract._stop_event.set()
+                return result
+
+            with patch.object(extract, "LOCAL_IMG_DIR", str(local)), \
+                    patch.object(extract, "CONTENT_DIR", str(content)), \
+                    patch.object(extract, "ASSETS_DIR", str(assets)), \
+                    patch.object(extract, "get_llms_schema_context", return_value=("schema", True)), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                try:
+                    with patch.object(extract, "extract_rich_text", side_effect=parse_then_interrupt), \
+                            self.assertRaises(extract.ConversionInterrupted):
+                        extract.extract_pptx_data("api", False, config, str(input_path), no_prompt=True)
+                finally:
+                    extract._stop_event.clear()
+                self.assertEqual(len(json.loads(checkpoint_path.read_text(encoding="utf-8"))["slides"]), 1)
+                self.assertEqual(output.read_text(encoding="utf-8"), "existing output")
+                saved_first = checkpoint_path.read_bytes()
+                with self.assertRaisesRegex(ValueError, "input or settings do not match"):
+                    extract.extract_pptx_data("api", False, {**config, "model": "different"}, str(input_path), no_prompt=True)
+                tampered = json.loads(saved_first)
+                tampered["slides"][0]["elements"][0]["content"] = "altered"
+                checkpoint_path.write_text(json.dumps(tampered), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+                    extract.extract_pptx_data("api", False, config, str(input_path), no_prompt=True)
+                checkpoint_path.write_text("{invalid", encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "Invalid or mismatched checkpoint"):
+                    extract.extract_pptx_data("api", False, config, str(input_path), no_prompt=True)
+                checkpoint_path.write_bytes(saved_first)
+
+                real_replace = extract.os.replace
+
+                def fail_publication(source, destination):
+                    if Path(destination) == output:
+                        raise OSError("publication failed")
+                    real_replace(source, destination)
+
+                with patch.object(extract, "extract_rich_text", wraps=extract.extract_rich_text) as parse_text, \
+                        patch.object(extract, "call_llm_api", return_value="{% slideshow %}\n{% /slideshow %}") as api, \
+                        patch.object(extract.os, "replace", side_effect=fail_publication):
+                    with self.assertRaisesRegex(OSError, "publication failed"):
+                        extract.extract_pptx_data("api", False, config, str(input_path), no_prompt=True)
+                self.assertEqual(parse_text.call_count, 2)
+                self.assertEqual(api.call_count, 1)
+                saved = json.loads(checkpoint_path.read_text(encoding="utf-8"))
+                self.assertEqual(len(saved["slides"]), 3)
+                self.assertIn("response", saved["result"])
+                self.assertEqual(output.read_text(encoding="utf-8"), "existing output")
+                self.assertEqual(list(content.glob("*.conversion-tmp")), [])
+
+                input_path.write_bytes(original_pptx + b"changed")
+                with self.assertRaisesRegex(ValueError, "input or settings do not match"):
+                    extract.extract_pptx_data("api", False, config, str(input_path), no_prompt=True)
+                input_path.write_bytes(original_pptx)
+                with patch.object(extract, "get_llms_schema_context", return_value=("different schema", True)), \
+                        self.assertRaisesRegex(ValueError, "Prompt or schema changed"):
+                    extract.extract_pptx_data("api", False, config, str(input_path), no_prompt=True)
+
+                with patch.object(extract, "extract_rich_text") as parse_text, \
+                        patch.object(extract, "call_llm_api") as api:
+                    self.assertEqual(extract.extract_pptx_data("api", False, config, str(input_path), no_prompt=True), 0)
+                parse_text.assert_not_called()
+                api.assert_not_called()
+                self.assertIn("unit: '1'", output.read_text(encoding="utf-8"))
+                self.assertFalse(checkpoint_path.exists())
+
+    def test_batch_resume_preserves_completed_units(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            files = []
+            for unit in (1, 2):
+                presentation = Presentation()
+                slide = presentation.slides.add_slide(presentation.slide_layouts[6])
+                slide.shapes.add_textbox(100000, 100000, 3000000, 500000).text = f"Slide {unit}"
+                file = root / f"{unit} - Unit {unit}.pptx"
+                presentation.save(file)
+                files.append(str(file))
+            local = root / "local"
+            content = root / "content" / "en" / "courses"
+            config = {"api_key": "key", "base_url": None, "model": "model"}
+            error = APIError("failed", request=Mock(headers={}), body=None)
+            response = "{% slideshow %}\n{% /slideshow %}"
+            with patch.object(extract, "LOCAL_IMG_DIR", str(local)), \
+                    patch.object(extract, "CONTENT_DIR", str(content)), \
+                    patch.object(extract, "ASSETS_DIR", str(root / "assets")), \
+                    patch.object(extract.glob, "glob", return_value=files), \
+                    patch.object(extract, "get_llms_schema_context", return_value=("schema", True)), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                with patch.object(extract, "call_llm_api", side_effect=[response, error]) as api, \
+                        self.assertRaises(APIError):
+                    extract.extract_pptx_data("api", False, config, no_prompt=True)
+                self.assertEqual(api.call_count, 2)
+                first_checkpoint = local / "1" / ".pptx-conversion-checkpoint.json"
+                self.assertIn("completed", json.loads(first_checkpoint.read_text(encoding="utf-8"))["result"])
+                first_output = content / "1.mdoc"
+                original = first_output.read_bytes()
+                first_output.write_text("edited", encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "Published output changed"):
+                    extract.extract_pptx_data("api", False, config, no_prompt=True)
+                first_output.write_bytes(original)
+                with patch.object(extract, "call_llm_api", return_value=response) as api:
+                    self.assertEqual(extract.extract_pptx_data("api", False, config, no_prompt=True), 0)
+                self.assertEqual(api.call_count, 1)
+                self.assertFalse(first_checkpoint.exists())
+                self.assertFalse((local / "2" / ".pptx-conversion-checkpoint.json").exists())
+                self.assertTrue((content / "2.mdoc").is_file())
+
+    def test_image_copy_failure_does_not_replace_existing_markdoc(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            images = root / "images"
+            images.mkdir()
+            (images / "slide_1_picture.png").write_bytes(b"image")
+            content = root / "content" / "en" / "courses"
+            content.mkdir(parents=True)
+            output = content / "1.mdoc"
+            output.write_text("existing output", encoding="utf-8")
+            real_write = extract.atomic_write
+
+            def failing_write(path, data):
+                if Path(path).suffix == ".png":
+                    raise OSError("asset write failed")
+                real_write(path, data)
+
+            with patch.object(extract, "CONTENT_DIR", str(content)), \
+                    patch.object(extract, "ASSETS_DIR", str(root / "assets")), \
+                    patch.object(extract, "atomic_write", side_effect=failing_write), \
+                    contextlib.redirect_stderr(io.StringIO()), \
+                    self.assertRaisesRegex(OSError, "asset write failed"):
+                extract.postprocess_and_save(
+                    "![](slide_1_picture.png)", "1", "Example", "1", str(images),
+                    {"slide_1_picture.png"}, no_prompt=True,
+                )
+            self.assertEqual(output.read_text(encoding="utf-8"), "existing output")
 
     def test_batch_fetches_schema_once_including_fallback(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -218,6 +494,7 @@ class ExtractTests(unittest.TestCase):
                                 patch.object(extract.glob, "glob", return_value=paths), \
                                 patch.object(extract, "urlopen", opener), \
                                 patch.object(extract, "postprocess_and_save", return_value=False), \
+                                patch.object(extract, "completed_output", return_value={"output_hash": "test", "images": {}, "arasaac": False}), \
                                 patch.object(sys, "stdin", Mock(read=Mock(return_value="Markdoc"))), \
                                 contextlib.redirect_stdout(stdout), \
                                 contextlib.redirect_stderr(stderr):
@@ -402,11 +679,25 @@ class ExtractTests(unittest.TestCase):
             fallback = picture(second, "yellow", 8.5, 0.6, described=False)
             logo_elsewhere = picture(second, "red", 3, 3)
             presentation.save(pptx_path)
+            real_save = extract.save_checkpoint
+
+            def save_then_interrupt(path, checkpoint):
+                real_save(path, checkpoint)
+                if len(checkpoint["slides"]) == 1:
+                    extract._stop_event.set()
+
             with patch.object(extract, "LOCAL_IMG_DIR", str(root / "images")), \
                     patch.object(extract, "get_llms_schema_context", return_value=("schema", True)), \
                     patch.object(extract, "call_llm_api", return_value="result") as api, \
                     patch.object(extract, "postprocess_and_save", return_value=False) as save, \
+                    patch.object(extract, "completed_output", return_value={"output_hash": "test", "images": {}, "arasaac": False}), \
                     contextlib.redirect_stderr(io.StringIO()):
+                try:
+                    with patch.object(extract, "save_checkpoint", side_effect=save_then_interrupt), \
+                            self.assertRaises(extract.ConversionInterrupted):
+                        extract.extract_pptx_data("api", False, {}, str(pptx_path))
+                finally:
+                    extract._stop_event.clear()
                 self.assertEqual(extract.extract_pptx_data("api", False, {}, str(pptx_path)), 0)
             saved = set(p.name for p in (root / "images" / "1").iterdir())
             self.assertEqual(saved, {genuine, same_slide1, same_slide2})
@@ -824,7 +1115,7 @@ class ExtractTests(unittest.TestCase):
             self.assertIn("npm run web:sync-arasaac", stderr.getvalue())
             self.assertTrue(stderr.getvalue().strip().endswith("(runs sync-arasaac.mjs)."))
 
-    def test_api_error_does_not_stop_batch(self):
+    def test_api_error_stops_batch(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             input_dir = root / "input"
@@ -845,15 +1136,29 @@ class ExtractTests(unittest.TestCase):
                     patch.object(extract, "postprocess_and_save", return_value=False) as save, \
                     contextlib.redirect_stdout(io.StringIO()) as stdout, \
                     contextlib.redirect_stderr(stderr):
-                result = extract.extract_pptx_data("api", False, {})
-            self.assertEqual(result, 0)
-            self.assertEqual(api.call_count, 2)
-            save.assert_called_once_with(
-                "Markdoc", "2", "Unit 2", "2", str(root / "images" / "2"),
-                set(), False, False,
-            )
-            self.assertIn("LLM API request failed for 1 - Unit 1.pptx", stderr.getvalue())
+                with self.assertRaises(APIError):
+                    extract.extract_pptx_data("api", False, {})
+            self.assertEqual(api.call_count, 1)
+            save.assert_not_called()
+            self.assertIn("Processing: Unit 1", stderr.getvalue())
+            self.assertNotIn("Processing: Unit 2", stderr.getvalue())
             self.assertEqual(stdout.getvalue(), "")
+
+    def test_invalid_presentation_aborts_batch(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            first = root / "1 - Bad.pptx"
+            second = root / "2 - Later.pptx"
+            first.write_bytes(b"not a presentation")
+            second.write_bytes(b"also not a presentation")
+            with patch.object(extract, "LOCAL_IMG_DIR", str(root / "images")), \
+                    patch.object(extract.glob, "glob", return_value=[str(first), str(second)]), \
+                    patch.object(extract, "call_llm_api") as api, \
+                    contextlib.redirect_stderr(io.StringIO()) as stderr:
+                with self.assertRaisesRegex(RuntimeError, "Error processing 1 - Bad.pptx"):
+                    extract.extract_pptx_data("api", False, {})
+            api.assert_not_called()
+            self.assertNotIn("Processing: Unit 2", stderr.getvalue())
 
 
 if __name__ == "__main__":

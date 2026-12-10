@@ -8,3 +8,6 @@ input/
 
 # Ignore .env file
 .env
+
+# Resumable conversion checkpoints
+.pptx-conversion-checkpoint.json

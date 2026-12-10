@@ -89,7 +89,12 @@ Print prompts without choosing a mode, calling the API, writing files, staging i
 .\convert_pptx_to_mdoc.ps1 --api -y
 ```
 
-- Press `Ctrl+C` at any time to stop the batch, including while waiting for an LLM response (the in-flight request may still complete on the server).
+- Transient connection, timeout, HTTP 429, and HTTP 5xx failures are retried with exponential backoff and longer waits (under two hours of scheduled waits). Exhausted retries stop the batch with an error.
+- Press `Ctrl+C` or send `SIGTERM` to stop after saving current progress. A second signal exits immediately. An in-flight API request may still complete on the server.
+- Progress is saved after each extracted slide and after the complete presentation response. The whole presentation is still sent in one request so quiz merging across slides remains intact; an interrupted in-flight request must be repeated.
+- Re-run the same command to resume. Checkpoints live at `python/input/extracted_images/<unit>/.pptx-conversion-checkpoint.json` and are removed after the entire batch succeeds. Already completed units are skipped on resume only if their published output and images still match.
+- Resume requires unchanged input, converter code, mode, model, endpoint, output locations, and cleanup settings. A saved response also requires an unchanged schema and prompt. If these change, or a checkpoint is invalid, review and remove that unit's checkpoint to restart it. API keys are not stored in checkpoints.
+- Images are copied before the final Markdoc is atomically replaced, so an interrupted or failed conversion does not publish an incomplete document.
 
 ### Manual Copy-Paste Mode (`--manual`)
 
@@ -100,6 +105,7 @@ Prints each spatial prompt to `stdout` and reads the LLM's Markdoc response from
 ```
 
 After pasting the response, press `Enter`, then `Ctrl+D` (macOS/Linux) or `Ctrl+Z` followed by `Enter` (Windows).
+The same checkpoint and resume behavior applies to manual responses.
 
 ### Unused Image Cleanup (`--clean-images-only`)
 

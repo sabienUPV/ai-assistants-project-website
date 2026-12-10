@@ -29,3 +29,4 @@ pnpm-debug.log*
 # Resumable translation checkpoints and interrupted atomic writes
 *.mdoc.translation-checkpoint.json
 *.translation-tmp
+*.conversion-tmp

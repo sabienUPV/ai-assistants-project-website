@@ -1,18 +1,25 @@
 import argparse
+import base64
+import binascii
 import getpass
 import hashlib
+import json
 import os
 import glob
 import queue
 import re
+import signal
 import sys
-import shutil
+import tempfile
 import threading
+import time
+from contextlib import contextmanager
 from pathlib import Path
+from urllib.error import HTTPError, URLError
 from urllib.parse import unquote
 from urllib.request import urlopen
 from dotenv import load_dotenv
-from openai import APIError, OpenAI
+from openai import APIConnectionError, APIError, APIStatusError, OpenAI
 from pptx import Presentation
 from pptx.enum.shapes import MSO_SHAPE_TYPE
 
@@ -28,6 +35,209 @@ LLMS_SCHEMA_URL = "https://ai4pid.eu/llms.txt"
 LLMS_SCHEMA_FALLBACK = "[MANUALLY PASTE THE CONTENT OF YOUR llms.txt HERE]"
 _llms_schema_context = None
 _llms_schema_error = None
+RETRY_DELAYS = (1, 2, 4, 8, 16, 30, 60, 300, 900, 1800, 3600)
+_stop_event = threading.Event()
+_stop_signal = None
+_waiting_for_input = False
+
+
+class ConversionInterrupted(KeyboardInterrupt):
+    pass
+
+
+def check_interrupted():
+    if _stop_event.is_set():
+        raise ConversionInterrupted()
+
+
+@contextmanager
+def interrupt_handlers():
+    global _stop_signal
+    _stop_event.clear()
+    _stop_signal = None
+
+    def handle_signal(signum, _frame):
+        global _stop_signal
+        if _stop_event.is_set():
+            os._exit(128 + signum)
+        _stop_signal = signum
+        _stop_event.set()
+        if _waiting_for_input:
+            raise ConversionInterrupted()
+
+    previous = {}
+    try:
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            previous[signum] = signal.signal(signum, handle_signal)
+        yield
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+        _stop_event.clear()
+        _stop_signal = None
+
+
+def is_transient_error(error):
+    if isinstance(error, (APIStatusError, HTTPError)):
+        status = error.status_code if isinstance(error, APIStatusError) else error.code
+        return status == 429 or 500 <= status < 600
+    return isinstance(error, (APIConnectionError, URLError, TimeoutError, ConnectionError))
+
+
+def wait_for_retry(delay):
+    deadline = time.monotonic() + delay
+    while True:
+        check_interrupted()
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return
+        _stop_event.wait(min(remaining, 0.2))
+
+
+def retry_transient(operation):
+    for attempt in range(len(RETRY_DELAYS) + 1):
+        check_interrupted()
+        try:
+            return operation()
+        except Exception as error:
+            check_interrupted()
+            if not is_transient_error(error) or attempt == len(RETRY_DELAYS):
+                raise
+            delay = RETRY_DELAYS[attempt]
+            print(f"⚠️ Request failed ({error}); retrying in {delay}s.", file=sys.stderr)
+            wait_for_retry(delay)
+
+
+def atomic_write(path, data):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=path.parent, prefix=f".{path.name}.",
+                                         suffix=".conversion-tmp", delete=False) as handle:
+            temporary = Path(handle.name)
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def file_hash(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            check_interrupted()
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def checkpoint_fingerprint(pptx_path, unit, title, mode, config, prune_images, no_prompt):
+    settings = [
+        file_hash(pptx_path), file_hash(__file__), unit, title, mode,
+        config.get("base_url") if mode == "api" else None,
+        config.get("model") if mode == "api" else None,
+        str(Path(CONTENT_DIR).resolve()), str(Path(ASSETS_DIR).resolve()),
+        prune_images, no_prompt,
+    ]
+    return hashlib.sha256(json.dumps(settings).encode("utf-8")).hexdigest()
+
+
+def save_checkpoint(path, checkpoint):
+    content = json.dumps(checkpoint, ensure_ascii=False, sort_keys=True).encode("utf-8")
+    saved = {**checkpoint, "checksum": hashlib.sha256(content).hexdigest()}
+    atomic_write(path, json.dumps(saved, ensure_ascii=False).encode("utf-8"))
+
+
+def load_checkpoint(path, fingerprint):
+    if not path.exists():
+        return {"version": 1, "fingerprint": fingerprint, "slides": []}
+    try:
+        checkpoint = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(checkpoint, dict):
+            raise ValueError("invalid checkpoint")
+        checksum = checkpoint.pop("checksum", None)
+        content = json.dumps(checkpoint, ensure_ascii=False, sort_keys=True).encode("utf-8")
+        if checksum != hashlib.sha256(content).hexdigest():
+            raise ValueError("checksum mismatch")
+        if (checkpoint.get("version") != 1
+                or checkpoint.get("fingerprint") != fingerprint
+                or not isinstance(checkpoint.get("slides"), list)):
+            raise ValueError("input or settings do not match")
+        for index, slide in enumerate(checkpoint["slides"]):
+            if (not isinstance(slide, dict) or slide.get("index") != index
+                    or not isinstance(slide.get("skip"), bool)
+                    or not isinstance(slide.get("elements"), list)):
+                raise ValueError("invalid slide progress")
+        result = checkpoint.get("result")
+        if result is not None and (
+            not isinstance(result, dict) or not isinstance(result.get("prompt_hash"), str)
+            or not isinstance(result.get("response"), str) or not result["response"].strip()
+            or ("completed" in result and not isinstance(result["completed"], dict))
+        ):
+            raise ValueError("invalid result progress")
+    except ValueError as error:
+        raise ValueError(f"Invalid or mismatched checkpoint {path}; remove it to restart: {error}") from error
+    print(f"Resuming {path} after {len(checkpoint['slides'])} extracted slides.", file=sys.stderr)
+    return checkpoint
+
+
+def encode_slide(index, skip_slide, elements):
+    encoded = []
+    for element in elements:
+        item = dict(element)
+        if "blob" in item:
+            item["blob"] = base64.b64encode(item["blob"]).decode("ascii")
+        encoded.append(item)
+    return {"index": index, "skip": skip_slide, "elements": encoded}
+
+
+def decode_slide(slide, checkpoint_path):
+    elements = []
+    try:
+        for saved in slide["elements"]:
+            if not isinstance(saved, dict) or not isinstance(saved.get("type"), str):
+                raise ValueError("invalid element")
+            item = dict(saved)
+            if item["type"] == "Image":
+                item["blob"] = base64.b64decode(item["blob"], validate=True)
+                if hashlib.sha256(item["blob"]).hexdigest() != item["hash"]:
+                    raise ValueError("image checksum mismatch")
+            elements.append(item)
+    except (KeyError, TypeError, ValueError, binascii.Error) as error:
+        raise ValueError(f"Invalid checkpoint {checkpoint_path}; remove it to restart: {error}") from error
+    return elements
+
+
+def completed_output(unit_folder, extracted_images, has_arasaac):
+    output = Path(CONTENT_DIR) / f"{unit_folder}.mdoc"
+    assets = Path(ASSETS_DIR) / unit_folder
+    return {
+        "output_hash": file_hash(output),
+        "images": {
+            name: file_hash(assets / name)
+            for name in sorted(extracted_images) if (assets / name).is_file()
+        },
+        "arasaac": has_arasaac,
+    }
+
+
+def validate_completed(completed, unit_folder, extracted_images, checkpoint_path):
+    if (not isinstance(completed.get("output_hash"), str)
+            or not isinstance(completed.get("images"), dict)
+            or not isinstance(completed.get("arasaac"), bool)
+            or any(name not in extracted_images or not isinstance(digest, str)
+                   for name, digest in completed["images"].items())):
+        raise ValueError(f"Invalid completed progress in {checkpoint_path}; remove it to restart.")
+    output = Path(CONTENT_DIR) / f"{unit_folder}.mdoc"
+    assets = Path(ASSETS_DIR) / unit_folder
+    if (not output.is_file() or file_hash(output) != completed["output_hash"]
+            or any(not (assets / name).is_file() or file_hash(assets / name) != digest
+                   for name, digest in completed["images"].items())):
+        raise ValueError(f"Published output changed since checkpoint {checkpoint_path}; review it and remove the checkpoint to restart.")
+    return completed["arasaac"]
 
 LOGO_Y_THRESHOLD_TITLE = 0.15  # Upper 15% of the slide to filter out header logos in title slide (first slide)
 LOGO_Y_THRESHOLD_CONTENT = 0.05  # Upper 5% of the slide to filter out header logos in content slides (subsequent slides)
@@ -75,7 +285,19 @@ def resolve_config(args):
 
 def read_stderr_input(prompt):
     print(prompt, end="", file=sys.stderr, flush=True)
-    return sys.stdin.readline().strip()
+    return read_interruptibly(sys.stdin.readline).strip()
+
+
+def read_interruptibly(reader):
+    global _waiting_for_input
+    _waiting_for_input = True
+    try:
+        check_interrupted()
+        value = reader()
+        check_interrupted()
+        return value
+    finally:
+        _waiting_for_input = False
 
 
 def interactive_menu():
@@ -129,7 +351,7 @@ def configure_api(args, config):
 
     if (not config["api_key"] or edit_requested) and args.api_key is None:
         current = "configured; press Enter to keep it" if config["api_key"] else "required"
-        entered = getpass.getpass(f"LLM API key ({current}): ")
+        entered = read_interruptibly(lambda: getpass.getpass(f"LLM API key ({current}): "))
         if entered:
             config["api_key"] = entered
 
@@ -154,12 +376,15 @@ def configure_api(args, config):
 def get_llms_schema_context(allow_fallback=False):
     global _llms_schema_context, _llms_schema_error
     if _llms_schema_context is None and _llms_schema_error is None:
-        try:
+        def fetch_schema():
             with urlopen(LLMS_SCHEMA_URL, timeout=10) as response:
                 content = response.read().decode("utf-8").strip()
             if not content:
                 raise ValueError("The llms.txt response was empty")
-            _llms_schema_context = (content, True)
+            return content, True
+
+        try:
+            _llms_schema_context = fetch_schema() if allow_fallback else retry_transient(fetch_schema)
         except Exception as error:
             _llms_schema_error = str(error)
 
@@ -180,37 +405,44 @@ def get_llms_schema_context(allow_fallback=False):
 
 
 def call_llm_api(prompt_text, config):
-    client_options = {"api_key": config["api_key"]}
+    client_options = {"api_key": config["api_key"], "max_retries": 0, "timeout": 120.0}
     if config["base_url"]:
         client_options["base_url"] = config["base_url"]
     client = OpenAI(**client_options)
     print(f"🤖 Sending slides to {config['model']}...", file=sys.stderr)
-    results = queue.SimpleQueue()
+    def perform_request():
+        results = queue.SimpleQueue()
 
-    def request():
-        try:
-            response = client.chat.completions.create(
-                model=config["model"],
-                messages=[{"role": "user", "content": prompt_text}],
-                temperature=0.1,
-            )
-        except BaseException as error:
-            # Propagate worker failures, including interrupts, on the main thread.
-            results.put((False, error))
-        else:
-            results.put((True, response))
+        def request():
+            try:
+                response = client.chat.completions.create(
+                    model=config["model"],
+                    messages=[{"role": "user", "content": prompt_text}],
+                    temperature=0.1,
+                )
+            except BaseException as error:
+                results.put((False, error))
+            else:
+                results.put((True, response))
 
-    worker = threading.Thread(target=request, daemon=True)
-    worker.start()
-    while worker.is_alive():
-        worker.join(timeout=0.2)
+        worker = threading.Thread(target=request, daemon=True)
+        worker.start()
+        while worker.is_alive():
+            worker.join(timeout=0.2)
+            if worker.is_alive():
+                check_interrupted()
 
-    succeeded, response = results.get_nowait()
-    if not succeeded:
-        raise response
+        succeeded, response = results.get_nowait()
+        if not succeeded:
+            raise response
+        return response
 
+    response = retry_transient(perform_request)
+
+    if not response.choices:
+        raise ValueError("The LLM API returned no choices.")
     content = response.choices[0].message.content
-    if not content:
+    if not isinstance(content, str) or not content.strip():
         raise ValueError("The LLM API returned an empty response.")
 
     content = content.strip()
@@ -222,7 +454,10 @@ def call_llm_api(prompt_text, config):
     )
     content = re.sub(r"\A```(?:markdoc|markdown)?[ \t]*\r?\n", "", content, flags=re.IGNORECASE)
     content = re.sub(r"\r?\n?```[ \t]*\Z", "", content)
-    return content.strip()
+    content = content.strip()
+    if not content:
+        raise ValueError("The LLM API returned an empty response.")
+    return content
 
 
 def sanitize_markdoc_tags(mdoc_text):
@@ -295,6 +530,7 @@ def _is_escaped(text, index):
 
 
 def clean_unused_images(unit_folder, dry_run=False, prune_images=False, no_prompt=False):
+    check_interrupted()
     mdoc_path = Path(CONTENT_DIR) / f"{unit_folder}.mdoc"
     if not mdoc_path.is_file():
         raise ValueError(f"Markdoc file not found: {mdoc_path}")
@@ -302,6 +538,7 @@ def clean_unused_images(unit_folder, dry_run=False, prune_images=False, no_promp
     content_root = Path(CONTENT_DIR).parent.parent
     contents = []
     for path in content_root.rglob("*.mdoc"):
+        check_interrupted()
         content = unquote(path.read_text(encoding="utf-8")).casefold().replace("\\", "/")
         is_unit = path.parent.name == "courses" and path.name.casefold() == f"{unit_folder.casefold()}.mdoc"
         contents.append((is_unit, content))
@@ -311,10 +548,12 @@ def clean_unused_images(unit_folder, dry_run=False, prune_images=False, no_promp
     }
     unused = []
     for root in (Path(ASSETS_DIR) / unit_folder, Path(LOCAL_IMG_DIR) / unit_folder):
+        check_interrupted()
         if root.is_symlink():
             raise ValueError(f"Refusing to clean a symlinked image directory: {root}")
         if root.is_dir():
             for path in sorted(root.rglob("*")):
+                check_interrupted()
                 relative_path = path.relative_to(root).as_posix().casefold()
                 unit_reference = re.compile(
                     rf"(?<![\w.-]){re.escape(unit_folder.casefold())}/{re.escape(relative_path)}"
@@ -337,6 +576,7 @@ def clean_unused_images(unit_folder, dry_run=False, prune_images=False, no_promp
             delete = read_stderr_input("Delete these unused images? [y/N]: ").lower() in ("y", "yes")
         if delete:
             for path in unused:
+                check_interrupted()
                 path.unlink()
                 print(f"Deleted: {path}", file=sys.stderr)
         else:
@@ -420,25 +660,24 @@ def postprocess_and_save(llm_output, unit_str, title_str, unit_folder, output_im
     frontmatter = f"---\nunit: '{unit_str}'\ntitle: '{title_str}'\n---\n\n"
     final_mdoc = re.sub(r"\u00a0|&nbsp;", " ", frontmatter + processed_mdoc, flags=re.IGNORECASE)
 
-    # 3. Save the final .mdoc file
-    os.makedirs(CONTENT_DIR, exist_ok=True)
-    mdoc_file_path = os.path.join(CONTENT_DIR, f"{unit_folder}.mdoc")
-    with open(mdoc_file_path, "w", encoding="utf-8") as f:
-        f.write(final_mdoc)
-    print(f"✔️ Saved final Markdoc to: {mdoc_file_path}", file=sys.stderr)
-
-    # 4. Copy images to the Astro assets directory
+    # Copy assets before publishing the Markdoc that references them.
     final_img_dir = os.path.join(ASSETS_DIR, unit_folder)
     os.makedirs(final_img_dir, exist_ok=True)
 
     copied_count = 0
     for img_file in sorted(extracted_images if extracted_images is not None else os.listdir(output_img_dir)):
+        check_interrupted()
         src_path = os.path.join(output_img_dir, img_file)
         dest_path = os.path.join(final_img_dir, img_file)
-        shutil.copy2(src_path, dest_path)
+        atomic_write(dest_path, Path(src_path).read_bytes())
         copied_count += 1
 
     print(f"✔️ Copied {copied_count} images to: {final_img_dir}", file=sys.stderr)
+    check_interrupted()
+    mdoc_file_path = os.path.join(CONTENT_DIR, f"{unit_folder}.mdoc")
+    atomic_write(mdoc_file_path, final_mdoc.encode("utf-8"))
+    print(f"✔️ Saved final Markdoc to: {mdoc_file_path}", file=sys.stderr)
+    check_interrupted()
     print(f"🎉 Unit {unit_str} fully processed and integrated!", file=sys.stderr)
     return clean_unused_images(unit_folder, prune_images=prune_images, no_prompt=no_prompt)
 
@@ -519,13 +758,14 @@ def extract_pptx_data(mode, dry_run, config, selected_file=None, prune_images=Fa
     filename_pattern = re.compile(r'^(?P<unit>\d+(?:\.\d+)*)\s*-\s*(?P<title>.+)\.pptx$')
 
     arasaac_found = False
+    checkpoints = []
     for pptx_path in pptx_files:
+        check_interrupted()
         filename = os.path.basename(pptx_path)
         
         match = filename_pattern.match(filename)
         if not match:
-            print(f"⚠️ SKIPPED: '{filename}' does not match the 'Unit - Title.pptx' format (e.g. '8.2 - Social participation.pptx')", file=sys.stderr)
-            continue
+            raise ValueError(f"'{filename}' does not match the 'Unit - Title.pptx' format (e.g. '8.2 - Social participation.pptx')")
             
         unit_str = match.group('unit')      # e.g., "8.2"
         title_str = match.group('title')    # e.g., "Social participation and AI"
@@ -539,6 +779,12 @@ def extract_pptx_data(mode, dry_run, config, selected_file=None, prune_images=Fa
         output_img_dir = os.path.join(LOCAL_IMG_DIR, unit_folder)
         if not dry_run:
             os.makedirs(output_img_dir, exist_ok=True)
+            checkpoint_path = Path(output_img_dir) / ".pptx-conversion-checkpoint.json"
+            fingerprint = checkpoint_fingerprint(
+                pptx_path, unit_str, title_str, mode, config, prune_images, no_prompt,
+            )
+            checkpoint = load_checkpoint(checkpoint_path, fingerprint)
+            checkpoints.append(checkpoint_path)
         extracted_images = set()
         
         spatial_data_output = []
@@ -550,7 +796,22 @@ def extract_pptx_data(mode, dry_run, config, selected_file=None, prune_images=Fa
             slide_width = prs.slide_width
             slide_height = prs.slide_height
 
+            if not dry_run and len(checkpoint["slides"]) > len(prs.slides):
+                raise ValueError(f"Invalid checkpoint {checkpoint_path}: too many slides.")
+            if not dry_run and checkpoint.get("result") is not None and len(checkpoint["slides"]) != len(prs.slides):
+                raise ValueError(f"Invalid checkpoint {checkpoint_path}: incomplete slide progress.")
             for i, slide in enumerate(prs.slides):
+                check_interrupted()
+                if not dry_run and i < len(checkpoint["slides"]):
+                    saved_slide = checkpoint["slides"][i]
+                    elements = decode_slide(saved_slide, checkpoint_path)
+                    for el in elements:
+                        if (el["type"] == "Image" and el["right_x"] >= 0.72
+                                and el["top_y"] <= 0.18 and el["width"] <= 0.25
+                                and el["height"] <= 0.25):
+                            corner_hash_slides.setdefault(el["hash"], set()).add(i)
+                    slide_elements.append((i, saved_slide["skip"], elements))
+                    continue
                 # Determine logo filter threshold based on slide index
                 logo_threshold = LOGO_Y_THRESHOLD_TITLE if i == 0 else LOGO_Y_THRESHOLD_CONTENT
                 
@@ -665,19 +926,21 @@ def extract_pptx_data(mode, dry_run, config, selected_file=None, prune_images=Fa
                                 try:
                                     # Navigate XML tree to find the relation ID (rId)
                                     blips = shape._element.xpath('.//a:blip')
-                                    if blips:
-                                        rId = blips[0].get('{http://schemas.openxmlformats.org/officeDocument/2006/relationships}embed')
-                                        if rId:
-                                            # Extract raw physical file via SlidePart relationships
-                                            rel = shape.part.rels[rId]
-                                            image_part = rel.target_part
-                                            blob = image_part.blob
-                                            
-                                            # Attempt to extract actual extension from content type
-                                            c_type = getattr(image_part, "content_type", "")
-                                            ext = c_type.split('/')[-1] if '/' in c_type else "png"
+                                    if not blips:
+                                        raise ValueError("missing image data")
+                                    rId = blips[0].get('{http://schemas.openxmlformats.org/officeDocument/2006/relationships}embed')
+                                    if not rId:
+                                        raise ValueError("missing embedded image relationship")
+                                    # Extract raw physical file via SlidePart relationships
+                                    rel = shape.part.rels[rId]
+                                    image_part = rel.target_part
+                                    blob = image_part.blob
+
+                                    # Attempt to extract actual extension from content type
+                                    c_type = getattr(image_part, "content_type", "")
+                                    ext = c_type.split('/')[-1] if '/' in c_type else "png"
                                 except Exception as e:
-                                    print(f"⚠️ Could not extract physical image from {name}: {e}", file=sys.stderr)
+                                    raise RuntimeError(f"Could not extract physical image from {name}: {e}") from e
                             else:
                                 if filtered_corner:
                                     return
@@ -745,11 +1008,15 @@ def extract_pptx_data(mode, dry_run, config, selected_file=None, prune_images=Fa
                     process_shape(shape)
 
                 slide_elements.append((i, skip_slide, elements))
+                if not dry_run:
+                    checkpoint["slides"].append(encode_slide(i, skip_slide, elements))
+                    save_checkpoint(checkpoint_path, checkpoint)
 
             repeated_corner_hashes = {
                 image_hash for image_hash, slides in corner_hash_slides.items() if len(slides) >= 2
             }
             for i, skip_slide, elements in slide_elements:
+                check_interrupted()
                 if skip_slide:
                     continue
                 elements = [
@@ -759,8 +1026,9 @@ def extract_pptx_data(mode, dry_run, config, selected_file=None, prune_images=Fa
                 ]
                 for el in elements:
                     if el["type"] == "Image" and not dry_run:
-                        with open(os.path.join(output_img_dir, el["name"]), "wb") as f:
-                            f.write(el["blob"])
+                        result = checkpoint.get("result")
+                        if result is None or "completed" not in result:
+                            atomic_write(os.path.join(output_img_dir, el["name"]), el["blob"])
                         extracted_images.add(el["name"])
                 spatial_data_output.append(f"\n--- SLIDE {i + 1} ---")
                 # Sort spatially by center point: top-to-bottom (Y), then left-to-right (X)
@@ -791,13 +1059,13 @@ def extract_pptx_data(mode, dry_run, config, selected_file=None, prune_images=Fa
                         )
 
         except Exception as e:
-            print(f"❌ Error processing {filename}: {e}", file=sys.stderr)
-            continue
+            raise RuntimeError(f"Error processing {filename}: {e}") from e
             
         # --- GENERATE PROMPT (stdout) ---
         schema_content, schema_found = get_llms_schema_context(
             allow_fallback=(mode == "manual" or dry_run)
         )
+        check_interrupted()
 
         prompt_text = f"""System Role:
 You are an expert frontend developer and content architect. Your task is to convert a spatial coordinate map extracted from PowerPoint slides into a structured Markdoc (.mdoc) file for an e-training platform.
@@ -852,7 +1120,8 @@ Process the following slides and generate the clean Markdoc code. Do not include
 
         print("\n" + "="*60, file=sys.stderr)
         print("✅ Parsing complete! Generated prompt for LLM.", file=sys.stderr)
-        if mode == "manual" or dry_run:
+        needs_manual_input = dry_run or (mode == "manual" and checkpoint.get("result") is None)
+        if needs_manual_input:
             print("Copy the text below (stdout) and paste it into your LLM.", file=sys.stderr)
         if schema_found:
             print("The schema was successfully retrieved from " + LLMS_SCHEMA_URL, file=sys.stderr)
@@ -860,7 +1129,7 @@ Process the following slides and generate the clean Markdoc code. Do not include
             print("⚠️ The schema could not be retrieved; You need to manually paste it into the prompt BEFORE submitting it to the LLM.", file=sys.stderr)
         print("="*60 + "\n", file=sys.stderr)
         
-        if mode == "manual" or dry_run:
+        if needs_manual_input:
             print(prompt_text)
             sys.stdout.flush()
 
@@ -871,15 +1140,19 @@ Process the following slides and generate the clean Markdoc code. Do not include
                 print(f"No existing Markdoc for unit {unit_folder}; skipping image cleanup check.", file=sys.stderr)
             continue
 
-        if mode == "api":
-            try:
-                llm_output = call_llm_api(prompt_text, config)
-            except APIError as e:
-                print(f"❌ LLM API request failed for {filename}: {e}", file=sys.stderr)
-                continue
-            except ValueError as e:
-                print(f"❌ LLM response failed for {filename}: {e}", file=sys.stderr)
-                continue
+        prompt_hash = hashlib.sha256(prompt_text.encode("utf-8")).hexdigest()
+        result = checkpoint.get("result")
+        if result is not None and result["prompt_hash"] != prompt_hash:
+            raise ValueError(f"Prompt or schema changed since checkpoint {checkpoint_path}; remove it to restart.")
+        if result is not None and "completed" in result:
+            arasaac_found |= validate_completed(result["completed"], unit_folder, extracted_images, checkpoint_path)
+            print(f"✔️ Already completed: {filename}", file=sys.stderr)
+            continue
+        if result is not None:
+            llm_output = result["response"]
+            print(f"Resuming saved LLM response for {filename}.", file=sys.stderr)
+        elif mode == "api":
+            llm_output = call_llm_api(prompt_text, config)
         else:
             # --- WAIT FOR USER INPUT ---
             print("\n" + "="*60, file=sys.stderr)
@@ -888,23 +1161,39 @@ Process the following slides and generate the clean Markdoc code. Do not include
             print("="*60, file=sys.stderr)
 
             # Read input, remove leftover Windows EOF characters (Ctrl+Z), and strip whitespace
-            llm_output = sys.stdin.read().replace('\x1a', '').strip()
+            llm_output = read_interruptibly(sys.stdin.read).replace('\x1a', '').strip()
         
-        if not llm_output:
-            print("⚠️ No output provided. Skipping post-processing for this file.", file=sys.stderr)
-            continue
+        if not llm_output or not llm_output.strip():
+            raise ValueError(f"No Markdoc output provided for {filename}.")
+        if result is None:
+            checkpoint["result"] = {"prompt_hash": prompt_hash, "response": llm_output}
+            save_checkpoint(checkpoint_path, checkpoint)
+        check_interrupted()
             
         print("\n🔄 Starting post-processing...", file=sys.stderr)
-        arasaac_found |= postprocess_and_save(
+        has_arasaac = postprocess_and_save(
             llm_output, unit_str, title_str, unit_folder, output_img_dir,
             extracted_images, prune_images, no_prompt,
         )
+        arasaac_found |= has_arasaac
+        checkpoint["result"]["completed"] = completed_output(unit_folder, extracted_images, has_arasaac)
+        save_checkpoint(checkpoint_path, checkpoint)
 
+    check_interrupted()
+    for checkpoint_path in checkpoints:
+        check_interrupted()
+        checkpoint_path.unlink(missing_ok=True)
+    check_interrupted()
     if arasaac_found:
         remind_arasaac()
     return 0
 
 def main():
+    with interrupt_handlers():
+        return run_main()
+
+
+def run_main():
     try:
         parser = build_parser()
         cli_args = parser.parse_args()
@@ -948,8 +1237,8 @@ def main():
         )
     except KeyboardInterrupt:
         print("\n⚠️ Extraction cancelled by user.", file=sys.stderr)
-        exit_code = 130
-    except (ValueError, OSError, APIError) as error:
+        exit_code = 128 + (_stop_signal or signal.SIGINT)
+    except (ValueError, OSError, APIError, RuntimeError) as error:
         print(f"❌ {error}", file=sys.stderr)
         exit_code = 1
     return exit_code
