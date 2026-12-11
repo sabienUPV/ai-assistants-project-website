@@ -48,6 +48,8 @@ const paginatedItems = page ? directoryItems.slice((page.currentPage - 1) * page
 <Layout title={t('ai_solutions_title')}>
   <main class="solutions-directory">
     <h1 class="directory-title">{t('ai_solutions_title')}</h1>
+
+    <p class="directory-subtitle" set:html={t('ai_solutions_subtitle', true)} />
     
     <ContentDirectory 
       items={paginatedItems}
@@ -69,5 +71,11 @@ const paginatedItems = page ? directoryItems.slice((page.currentPage - 1) * page
     font-size: 2.25rem;
     font-weight: 700;
     margin-bottom: 2rem;
+  }
+  .directory-subtitle {
+    width: fit-content;
+    max-width: 100%;
+    margin: 0 auto 2rem;
+    text-align: left;
   }
 </style>
