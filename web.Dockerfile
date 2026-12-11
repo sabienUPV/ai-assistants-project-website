@@ -1,8 +1,8 @@
-# Global scope: Workspace
+ARG NODE_VERSION=26
 ARG WORKSPACE=packages/web
 
 # Stage 1: Dependencies
-FROM node:lts-alpine AS deps
+FROM node:${NODE_VERSION}-slim AS deps
 WORKDIR /app
 
 # Note: Declaring it without a value makes it inherit the global ARG on top
@@ -21,7 +21,7 @@ COPY packages/admin/package*.json ./packages/admin/
 RUN npm ci
 
 # Stage 2: Builder
-FROM node:lts-alpine AS builder
+FROM node:${NODE_VERSION}-slim AS builder
 WORKDIR /app
 
 # Note: Declaring it without a value makes it inherit the global ARG on top

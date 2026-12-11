@@ -1,0 +1,15 @@
+.git
+.github
+node_modules
+packages/*/node_modules
+dist
+packages/*/dist
+.astro
+packages/*/.astro
+.translator
+.env
+.env.*
+!.env.example
+**/.env
+**/.env.*
+!**/.env.example

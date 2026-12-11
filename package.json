@@ -16,6 +16,15 @@
     "web:sync-arasaac": "npm run -w @sabien-upv-astro-cms/web sync:arasaac",
     "web:content-import-excel": "npm run -w @sabien-upv-astro-cms/web content:import-excel",
     "web:extract-and-convert-eu-logos": "npm run -w @sabien-upv-astro-cms/web extract-and-convert-eu-logos",
-    "web:generate-icons": "npm run -w @sabien-upv-astro-cms/web generate-icons"
+    "web:generate-icons": "npm run -w @sabien-upv-astro-cms/web generate-icons",
+    "web:docker:build": "docker compose build web",
+    "web:docker:bg": "docker compose up -d --build web",
+    "web:docker:logs": "docker compose logs -f web",
+    "web:docker:stop": "docker compose stop web",
+    "admin:docker:build": "docker compose build admin",
+    "admin:docker:bg": "docker compose up -d --build admin",
+    "admin:docker:logs": "docker compose logs -f admin",
+    "admin:docker:stop": "docker compose stop admin",
+    "docker:down": "docker compose down"
   }
 }

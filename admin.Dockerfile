@@ -1,8 +1,8 @@
-# Global scope: Workspace
+ARG NODE_VERSION=26
 ARG WORKSPACE=packages/admin
 
 # Stage 1: Dependencies
-FROM node:lts-alpine AS deps
+FROM node:${NODE_VERSION}-slim AS deps
 WORKDIR /app
 
 # Note: Declaring it without a value makes it inherit the global ARG on top
@@ -21,7 +21,7 @@ COPY packages/admin/package*.json ./packages/admin/
 RUN npm ci
 
 # Stage 2: Builder
-FROM node:lts-alpine AS builder
+FROM node:${NODE_VERSION}-slim AS builder
 WORKDIR /app
 
 # Note: Declaring it without a value makes it inherit the global ARG on top
@@ -32,7 +32,7 @@ COPY . .
 RUN npm run build -w ${WORKSPACE}
 
 # Stage 3: Runner (Node.js backend)
-FROM node:lts-alpine AS runner
+FROM node:${NODE_VERSION}-slim AS runner
 WORKDIR /app
 ENV NODE_ENV=production
 
@@ -44,14 +44,17 @@ ENV WORKSPACE=${WORKSPACE}
 
 COPY package*.json ./
 COPY packages/core/package*.json ./packages/core/
-COPY ${WORKSPACE}/package*.json ./${WORKSPACE}/
+COPY packages/web/package*.json ./packages/web/
+COPY packages/admin/package*.json ./packages/admin/
 
 RUN npm ci --omit=dev -w ${WORKSPACE}
-COPY --from=builder /app/${WORKSPACE}/dist ./${WORKSPACE}/dist
+RUN chown -R node:node /app
+COPY --from=builder --chown=node:node /app/${WORKSPACE}/dist ./${WORKSPACE}/dist
 
 EXPOSE 3000
 ENV PORT=3000
 # HOST: Needed so that the server accepts connections from outside the container, not just localhost
 ENV HOST=0.0.0.0
 
-CMD ["sh", "-c", "npm run start -w ${WORKSPACE}"]
+USER node
+CMD ["sh", "-c", "exec npm run start -w ${WORKSPACE}"]

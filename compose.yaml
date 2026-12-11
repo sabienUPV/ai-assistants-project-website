@@ -3,14 +3,37 @@ services:
     build:
       context: .
       dockerfile: admin.Dockerfile
+    ports:
+      - "${ADMIN_PORT:-3000}:3000"
     expose:
       - "3000"
+    env_file:
+      - path: ./packages/admin/.env
+        required: false
+    environment:
+      NODE_ENV: production
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - 'fetch("http://127.0.0.1:3000/").then(response => process.exit(Number(!response.ok))).catch(() => process.exit(1))'
+      interval: 30s
+      timeout: 5s
+      retries: 3
     restart: unless-stopped
 
   web:
     build:
       context: .
       dockerfile: web.Dockerfile
+    ports:
+      - "${WEB_PORT:-8080}:80"
     expose:
       - "80"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:80/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
     restart: unless-stopped
