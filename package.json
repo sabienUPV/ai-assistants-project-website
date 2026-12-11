@@ -25,6 +25,16 @@
     "admin:docker:bg": "docker compose up -d --build admin",
     "admin:docker:logs": "docker compose logs -f admin",
     "admin:docker:stop": "docker compose stop admin",
-    "docker:down": "docker compose down"
+    "docker:down": "docker compose down",
+    "translate:bg": "node packages/core/src/utils/llm-translator/runner.mjs start --",
+    "translate:status": "node packages/core/src/utils/llm-translator/runner.mjs status",
+    "translate:logs": "node packages/core/src/utils/llm-translator/runner.mjs logs",
+    "translate:stop": "node packages/core/src/utils/llm-translator/runner.mjs stop",
+    "translate:runner:test": "node --test packages/core/test/translator-runner.test.mjs",
+    "translate:docker:build": "docker compose --profile translator build translator",
+    "translate:docker:bg": "docker compose --profile translator up -d --build translator",
+    "translate:docker:run": "docker compose --profile translator run --rm translator",
+    "translate:docker:logs": "docker compose --profile translator logs -f translator",
+    "translate:docker:stop": "docker compose --profile translator stop translator"
   }
 }

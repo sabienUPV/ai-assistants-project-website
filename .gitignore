@@ -5,6 +5,7 @@ dist/
 
 # dependencies
 node_modules/
+.translator/
 
 # logs
 npm-debug.log*

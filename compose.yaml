@@ -37,3 +37,36 @@ services:
       timeout: 5s
       retries: 3
     restart: unless-stopped
+
+  translator:
+    profiles: ["translator"]
+    build:
+      context: .
+      dockerfile: translator.Dockerfile
+    restart: "no"
+    stop_grace_period: 30s
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    volumes:
+      - .:/app
+      - /app/node_modules
+      - /app/packages/core/node_modules
+      - /app/packages/web/node_modules
+      - /app/packages/admin/node_modules
+    env_file:
+      - path: ./packages/core/src/utils/llm-translator/.env
+        required: false
+    environment:
+      - TRANSLATION_MODE
+      - TRANSLATION_ENDPOINT
+      - TRANSLATION_MODEL
+      - TRANSLATION_API_KEY
+      - TRANSLATION_CONCURRENCY
+      - TRANSLATION_TIMEOUT_MS
+      - TRANSLATION_RETRIES
+      - TRANSLATION_STRICT_URL
+      - TRANSLATION_STRICT_MODEL
+      - TRANSLATION_STRICT_API_KEY
+      - TRANSLATION_GENERAL_URL
+      - TRANSLATION_GENERAL_MODEL
+      - TRANSLATION_GENERAL_API_KEY
+    command: ${TRANSLATOR_ARGS:-}
