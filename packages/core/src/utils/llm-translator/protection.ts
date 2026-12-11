@@ -4,6 +4,13 @@ import type { Locale } from '@languages';
 import { PROJECT_NAME, PARTNER_NAMES, PROTECTED_TERMS } from '@constants';
 
 export function createProtection() {
+  type GlossaryEntry = {
+    source: string;
+    sourceDefinition: string;
+    target: string;
+    targetDefinition: string;
+  };
+
   function escapeRegExp(string: string) {
     return string.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   }
@@ -20,6 +27,7 @@ export function createProtection() {
     /(@[\p{L}\p{N}_]+)/gu,         // Mentions (e.g. @HURT)
     /([\p{L}\p{N}._-]+@[\p{L}\p{N}._-]+\.[\p{L}\p{N}_-]+)/gu, // Email addresses
     /(&[a-zA-Z0-9#]+;)/g,          // HTML entities (e.g., &nbsp;, &amp;, &#160;)
+    /(\*\*|__|~~|[*_`]+)/g,         // Markdown emphasis and code delimiters
     new RegExp(`(${escapedProjectNameRegex})`, 'gi'), // Project name (e.g., "AI-ASSISTANTS 4PID") in any case (lowercase, uppercase, etc.), with flexible whitespace (note: order is important! This regex should come before the individual words of the project name, to avoid partial matches)
     ...(PROJECT_NAME_WORDS.length > 1 ? [new RegExp(`(${PROJECT_NAME_WORDS.map(word => escapeRegExp(word)).join('|')})`, 'gi')] : []), // Individual words of the project name (e.g., "AI-ASSISTANTS" and "4PID") in any case, with flexible whitespace
   ];
@@ -30,7 +38,9 @@ export function createProtection() {
   ];
 
   const protectedPartnerPatterns = [
-    ...([...PARTNER_NAMES].sort((a, b) => b.length - a.length).map(partner => new RegExp(`(${escapeRegExp(partner)})`, 'g'))), // Partner names, sorted from longest to shortest to avoid partial matches (e.g., "Westphalian University of Applied Sciences" should be matched before "Westphalian University"). Note: We use the 'g' flag for global matching, but not 'i' for case-insensitive, since partner names are usually proper nouns and should be matched in their original case. For example, "HURT" is a partner name, but "hurt" is a common English word, so we want to avoid false positives.
+    ...([...PARTNER_NAMES, 'Magic ToDo', 'Voiceitt', 'Seeing AI', 'Tiimo', 'Speechify', 'Fair Text', 'VoiceOver', 'Voice Control']
+      .sort((a, b) => b.length - a.length)
+      .map(partner => new RegExp(`(${escapeRegExp(partner)})`, 'g'))), // Preserve proper names and brands without matching ordinary words case-insensitively.
   ];
 
   const PROTECTED_PATTERNS = [...protectedPatternsBeforeGlossary, ...protectedPatternsAfterGlossary, ...protectedPartnerPatterns];
@@ -63,13 +73,15 @@ export function createProtection() {
   }
 
 
-  async function loadGlossaryAcronyms(sourceLang: Locale, targetLang: Locale): Promise<{ pattern: RegExp; target: string }[]> {
+  async function loadGlossary(sourceLang: Locale, targetLang: Locale): Promise<GlossaryEntry[]> {
     try {
       const csv = await fs.readFile(new URL('../../../../web/src/content/glossary.csv', import.meta.url), 'utf-8');
       const rows: string[][] = csvParse(csv, { bom: true, skip_empty_lines: true });
       const headers = rows[0];
       const sourceColumn = headers?.indexOf(`term_${sourceLang}`) ?? -1;
       const targetColumn = headers?.indexOf(`term_${targetLang}`) ?? -1;
+      const sourceDefinitionColumn = headers?.indexOf(`def_${sourceLang}`) ?? -1;
+      const targetDefinitionColumn = headers?.indexOf(`def_${targetLang}`) ?? -1;
       if (sourceColumn < 0 || targetColumn < 0) {
         throw new Error(`Missing glossary columns for ${sourceLang} or ${targetLang}`);
       }
@@ -78,19 +90,29 @@ export function createProtection() {
       }
 
       return rows.slice(1)
-        .map(row => ({ source: row[sourceColumn].trim(), target: row[targetColumn].trim() }))
+        .map(row => ({
+          source: row[sourceColumn]?.trim() ?? '',
+          sourceDefinition: sourceDefinitionColumn < 0 ? '' : row[sourceDefinitionColumn]?.trim() ?? '',
+          target: row[targetColumn]?.trim() ?? '',
+          targetDefinition: targetDefinitionColumn < 0 ? '' : row[targetDefinitionColumn]?.trim() ?? '',
+        }))
+        .filter(({ source, target }) => source && target);
+    } catch (error) {
+      console.warn(`Glossary unavailable for ${sourceLang} to ${targetLang}; translating without glossary entries.`, error);
+      return [];
+    }
+  }
+
+  async function loadGlossaryAcronyms(sourceLang: Locale, targetLang: Locale): Promise<{ pattern: RegExp; target: string }[]> {
+    return (await loadGlossary(sourceLang, targetLang))
         // Only all-caps terms with at least one uppercase letter are eligible; ordinary words are left to the LLM.
-        .filter(({ source, target }) => target && /\p{Lu}/u.test(source) && !/[\p{Ll}\p{Lt}]/u.test(source))
+        .filter(({ source }) => /\p{Lu}/u.test(source) && !/[\p{Ll}\p{Lt}]/u.test(source))
         .sort((a, b) => b.source.length - a.source.length)
         .map(({ source, target }) => ({
           // Unicode letter/number boundaries prevent matches inside words; capture only an optional lowercase plural s.
           pattern: new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(source)}(s)?(?![\\p{L}\\p{N}])`, 'gu'),
           target,
         }));
-    } catch (error) {
-      console.warn(`Glossary unavailable for ${sourceLang} to ${targetLang}; translating without acronym normalization.`, error);
-      return [];
-    }
   }
 
   // Generic function to determine if the text should be ignored by the LLM because it contains only protected content (like URLs, hashtags, or mentions) and no translatable text.
@@ -166,5 +188,5 @@ export function createProtection() {
 
     return { protectedText, restoreProtectedTokens };
   }
-  return { PROTECTED_PATTERNS, PLACEHOLDER_REGEX, containsAnyLetterOrNumberRegex, protect };
+  return { PROTECTED_PATTERNS, PLACEHOLDER_REGEX, containsAnyLetterOrNumberRegex, protect, loadGlossary };
 }

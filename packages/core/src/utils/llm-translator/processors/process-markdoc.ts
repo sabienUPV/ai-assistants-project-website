@@ -79,6 +79,11 @@ export async function processMarkdocDocument(
     checkpoint = parsed.data;
     console.log(`Resuming Markdoc with ${checkpoint.items.length} completed translation units.`);
   }
+  const { data: frontmatter, content: mdocContent } = matter(rawFile);
+  const documentContext = keysToTranslate
+    .filter(key => typeof frontmatter[key] === 'string' && frontmatter[key].trim())
+    .map(key => `${key}: ${frontmatter[key]}`)
+    .join('\n');
   let cursor = 0;
   const translate: TranslateUnit = async (text, context) => {
     options.signal?.throwIfAborted();
@@ -90,15 +95,16 @@ export async function processMarkdocDocument(
       cursor++;
       return previous.translation;
     }
-    const translation = await translateText(text, sourceLang, targetLang, { ...options, context });
+    const translationContext = [options.context, documentContext, context].filter(Boolean).join('\n');
+    const translation = await translateText(text, sourceLang, targetLang, {
+      ...options,
+      context: translationContext || undefined,
+    });
     checkpoint.items.push({ source: text, context, translation });
     await writeFileAtomically(checkpointPath, JSON.stringify(checkpoint));
     cursor++;
     return translation;
   };
-
-  // 2. Separate YAML Frontmatter from the Markdoc body
-  const { data: frontmatter, content: mdocContent } = matter(rawFile);
 
   // 3. Translate specific Frontmatter values
   console.log('🔄 Translating YAML Frontmatter...');

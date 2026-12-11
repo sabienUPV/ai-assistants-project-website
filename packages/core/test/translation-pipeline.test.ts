@@ -27,6 +27,7 @@ import { processMarkdocDocument } from '../src/utils/llm-translator/processors/p
 import { loadSchema, resolveOutputPath, runCli } from '../src/utils/llm-translator/cli.js';
 import { resolveTranslationConfig } from '../src/utils/llm-translator/config.js';
 import { chatCompletion, chatCompletionsUrl, RETRY_DELAYS_MS, retryTransient, TransientRequestError } from '../src/utils/llm-translator/client.js';
+import { strictMessages } from '../src/utils/llm-translator/modes/strict.js';
 
 async function testAll() {
   const testDir = await fs.mkdtemp(path.join(os.tmpdir(), 'llm-translator-test-'));
@@ -816,6 +817,10 @@ async function testSyntheticGlossary(originalFetch: typeof fetch) {
 }
 
 async function testChatPipeline() {
+  assert.deepEqual(strictMessages('A source sentence.', 'en', 'fr'), [{
+    role: 'user',
+    content: 'You are a professional English (en) to French (fr) translator. Your goal is to accurately convey the meaning and nuances of the original English text while adhering to French grammar, vocabulary, and cultural sensitivities. Produce only the French translation, without any additional explanations or commentary. Please translate the following English text into French:\n\n\nA source sentence.',
+  }], 'Strict mode retains the exact single-user TranslateGemma prompt');
   const defaults = resolveTranslationConfig({}, {});
   assert.equal(defaults.mode, 'strict');
   assert.equal(defaults.model, 'translategemma:4b');
@@ -864,7 +869,26 @@ async function testChatPipeline() {
       }));
     } else if (body.model === 'category') {
       res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
-        choices: [{ message: { content: 'Uno, Dos' } }],
+        choices: [{ message: { content: JSON.stringify({ areas: ['Uno, Dos'] }) } }],
+      }));
+    } else if (body.model === 'row-batch') {
+      const source = JSON.parse(body.messages.at(-1).content) as Record<string, string | string[]>;
+      const result = {
+        ...source,
+        description: 'Translated with row context',
+        keywords: (source.keywords as string[]).map(() => 'routine breakdown with context'),
+      };
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
+        choices: [{ message: { content: JSON.stringify(result) } }],
+      }));
+    } else if (body.model === 'row-bad-keys') {
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
+        choices: [{ message: { content: '{"unexpected":"value"}' } }],
+      }));
+    } else if (body.model === 'row-bad-array') {
+      const source = JSON.parse(body.messages.at(-1).content) as Record<string, string | string[]>;
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
+        choices: [{ message: { content: JSON.stringify({ ...source, keywords: [] }) } }],
       }));
     } else {
       const text = body.messages.at(-1).content.split('\n\n\n').at(-1);
@@ -898,6 +922,7 @@ async function testChatPipeline() {
     assert.equal(requests[0].body.messages.length, 1);
     assert.match(requests[0].body.messages[0].content, /professional English \(en\) to French \(fr\) translator/);
     assert(!requests[0].body.messages[0].content.includes('https://example.test/path'));
+    assert(PLACEHOLDER_REGEX.test(requests[0].body.messages[0].content), 'Strict mode protects URLs with placeholders');
 
     assert.equal(await translateText('Visit https://example.test/path now', 'en', 'fr', {
       mode: 'general', endpoint: `${endpoint}/v1`, model: 'general-model', apiKey: 'test-key', context: 'CSV field: description',
@@ -905,18 +930,42 @@ async function testChatPipeline() {
     assert.equal(requests[1].authorization, 'Bearer test-key');
     assert.deepEqual(requests[1].body.messages.map(message => message.role), ['system', 'user']);
     assert.match(requests[1].body.messages[0].content, /CSV field: description/);
+    assert.match(requests[1].body.messages[0].content, /AI .* -> IA/);
+    assert.match(requests[1].body.messages[0].content, /Magic ToDo/);
+    assert.match(requests[1].body.messages[1].content, /https:\/\/example\.test\/path/);
+    assert(!PLACEHOLDER_REGEX.test(requests[1].body.messages[1].content), 'General mode sends unmasked natural text');
+    const formattedText = '**AI** and `code`';
+    assert.equal(await translateText(formattedText, 'en', 'fr', {
+      mode: 'strict', endpoint, model: 'strict-model', context: 'Do not expose surrounding context.',
+    }), formattedText);
+    const strictFormattingRequest = requests.at(-1)!.body.messages[0].content;
+    assert(!strictFormattingRequest.includes('**') && !strictFormattingRequest.includes('`'));
+    assert(!strictFormattingRequest.includes('surrounding context'));
+    assert(PLACEHOLDER_REGEX.test(strictFormattingRequest), 'Strict mode protects formatting delimiters');
+    const strictBrandText = 'Magic ToDo supports AI.';
+    assert.equal(await translateText(strictBrandText, 'en', 'fr', {
+      mode: 'strict', endpoint, model: 'strict-model',
+    }), 'Magic ToDo supports IA.');
+    const strictBrandRequest = requests.at(-1)!.body.messages[0].content;
+    assert(!strictBrandRequest.includes('Magic ToDo') && !strictBrandRequest.includes('AI'));
+    assert(PLACEHOLDER_REGEX.test(strictBrandRequest), 'Strict mode protects brand names and glossary acronyms');
     const originalError = console.error;
     const errors: string[] = [];
     console.error = (...args: unknown[]) => errors.push(args.map(String).join(' '));
     try {
+      await assert.rejects(translateText('Visit https://example.test/path now', 'en', 'fr', {
+        mode: 'strict', endpoint, model: 'drops-placeholder',
+      }), /omitted protected token/);
+      assert.equal(await translateText('Visit https://example.test/path now', 'en', 'fr', {
+        mode: 'general', endpoint, model: 'drops-placeholder',
+      }), 'Translation without protected content');
       for (const mode of ['strict', 'general'] as const) {
-        for (const model of ['drops-placeholder', 'http-error']) {
+        for (const model of ['http-error']) {
           await assert.rejects(translateText('Visit https://example.test/path now', 'en', 'fr', {
             mode, endpoint, model,
-          }), model === 'http-error' ? /HTTP 401/ : /omitted protected token/);
+          }), /HTTP 401/);
         }
       }
-      assert(errors.some(error => error.includes('omitted protected token')));
       assert(errors.some(error => error.includes('HTTP 401')));
     } finally {
       console.error = originalError;
@@ -937,7 +986,45 @@ async function testChatPipeline() {
       schema: z.object({ areas: commaSeparatedList({ category: true }) }),
     });
     assert.deepEqual(csvParse(await fs.readFile(categoryOutput, 'utf8')), [['areas'], ['Uno; Dos'], ['Uno; Dos']]);
-    assert.equal(requests.filter(request => request.body.model === 'category').length, 1);
+    assert.equal(requests.filter(request => request.body.model === 'category').length, 2,
+      'General mode performs one structured call per row while reusing category translations');
+
+    const rowInput = path.join(tempDir, 'row_en.csv');
+    const rowOutput = path.join(tempDir, 'row_fr.csv');
+    await fs.writeFile(rowInput, 'id,description,keywords\n1,"Break down complex routines","routine breakdown"\n');
+    const rowSchema = z.object({
+      id: z.string().meta({ translate: false }),
+      description: z.string(),
+      keywords: commaSeparatedList(),
+    });
+    const requestCountBeforeBatch = requests.length;
+    await processCsvDocument(rowInput, rowOutput, 'en', 'fr', {
+      mode: 'general', endpoint, model: 'row-batch', schema: rowSchema,
+    });
+    const rowRequest = requests.at(-1)!;
+    assert.equal(requests.length, requestCountBeforeBatch + 1, 'A complete data row is translated in a single request');
+    assert.deepEqual(JSON.parse(rowRequest.body.messages.at(-1)!.content), {
+      description: 'Break down complex routines',
+      keywords: ['routine breakdown'],
+    });
+    assert.match(rowRequest.body.messages[0].content, /same CSV data row/);
+    assert.deepEqual(csvParse(await fs.readFile(rowOutput, 'utf8')), [
+      ['id', 'description', 'keywords'],
+      ['1', 'Translated with row context', 'routine breakdown with context'],
+    ]);
+
+    for (const [model, error] of [
+      ['row-bad-keys', /changed row keys/],
+      ['row-bad-array', /changed the array length/],
+    ] as const) {
+      const invalidOutput = path.join(tempDir, `${model}_fr.csv`);
+      await assert.rejects(processCsvDocument(rowInput, invalidOutput, 'en', 'fr', {
+        mode: 'general', endpoint, model, schema: rowSchema,
+      }), error);
+      assert.deepEqual(csvParse(await fs.readFile(invalidOutput, 'utf8')), [
+        ['id', 'description', 'keywords'],
+      ], 'An invalid translated row is not appended to the completed CSV');
+    }
 
     const input = path.join(tempDir, 'input_en.csv');
     await fs.writeFile(input, 'ID,description\n1,Hello world\n');
@@ -953,7 +1040,7 @@ async function testChatPipeline() {
       const cliRequest = requests.at(-1)!;
       assert.equal(cliRequest.body.model, 'general-model');
       assert.deepEqual(cliRequest.body.messages.map(message => message.role), ['system', 'user']);
-      assert.match(cliRequest.body.messages[0].content, /CSV field: description/);
+      assert.match(cliRequest.body.messages[0].content, /same CSV data row/);
       assert.equal(cliRequest.authorization, 'Bearer test-key');
       assert.match(await fs.readFile(path.join(tempDir, 'input_fr.csv'), 'utf8'), /Hello world/);
       process.env.TRANSLATION_MODE = 'general';

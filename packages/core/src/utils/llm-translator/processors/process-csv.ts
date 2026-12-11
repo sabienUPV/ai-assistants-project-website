@@ -8,9 +8,12 @@ import { z } from 'astro/zod';
 import { localeEnglishNames, type Locale } from '@languages';
 import { getCsvColumnNames, getCsvSchemaMetadata } from '@schemas/helpers';
 import { writeFileAtomically } from '../atomic-write.js';
+import { resolveTranslationConfig } from '../config.js';
 import {
   translateText,
+  translateStructuredObject,
   containsAnyLetterOrNumberRegex,
+  type StructuredTranslationValue,
   type TranslateOptions,
 } from '../translator.js';
 
@@ -69,6 +72,7 @@ export async function processCsvDocument(
   options: CsvTranslateOptions = {},
 ): Promise<void> {
   const fileStart = performance.now();
+  const mode = resolveTranslationConfig(options).mode;
   console.log(`\n📄 Processing CSV: ${path.basename(inputPath)} -> Target: ${targetLang.toUpperCase()} (${localeEnglishNames[targetLang]})`);
 
   // 1. Read the raw CSV (handle optional BOM)
@@ -79,7 +83,7 @@ export async function processCsvDocument(
   }
 
   if (options.schema) {
-    await processSchemaCsv(rawCsv, outputPath, sourceLang, targetLang, options.schema, options);
+    await processSchemaCsv(rawCsv, outputPath, sourceLang, targetLang, options.schema, options, mode);
     return;
   }
 
@@ -130,11 +134,23 @@ export async function processCsvDocument(
     const row = { ...records[i] };
     console.log(`\n📝 Row ${i + 1}/${totalRows} (id: ${row['ID'] ?? row['id'] ?? i})`);
 
-    for (const header of translatableHeaders) {
-      const value = row[header];
-      if (!value || !containsAnyLetterOrNumberRegex.test(value)) continue;
+    if (mode === 'general') {
+      const rowValues = allHeaders.map(header => row[header]);
+      const translated = await translateGeneralCsvRow(
+        rowValues,
+        translatableHeaders.map(header => ({ key: header, index: allHeaders.indexOf(header) })),
+        sourceLang,
+        targetLang,
+        options,
+      );
+      allHeaders.forEach((header, index) => { row[header] = translated[index]; });
+    } else {
+      for (const header of translatableHeaders) {
+        const value = row[header];
+        if (!value || !containsAnyLetterOrNumberRegex.test(value)) continue;
 
-      row[header] = await translateCsvValue(value, undefined, sourceLang, targetLang, options, header);
+        row[header] = await translateCsvValue(value, undefined, sourceLang, targetLang, options, header);
+      }
     }
     completed.push(row);
     await writeFileAtomically(outputPath, csvStringify(completed, {
@@ -160,6 +176,7 @@ async function processSchemaCsv(
   targetLang: Locale,
   schema: z.ZodObject,
   options: CsvTranslateOptions,
+  mode: 'strict' | 'general',
 ): Promise<void> {
   const { skipRows, headerMode, translateSkippedRows } = getCsvSchemaMetadata(schema);
   const records: string[][] = csvParse(rawCsv, {
@@ -231,20 +248,46 @@ async function processSchemaCsv(
       (Array.isArray(translateSkippedRows) && translateSkippedRows.includes(rowIndex));
     const shouldTranslate = !(isSkipped && !translateSkipped) && !(!isSkipped && headerMode === 'named' && rowIndex === 0);
     if (shouldTranslate) console.log(`\n📝 Row ${rowIndex + 1}/${records.length}`);
-    for (let columnIndex = 0; shouldTranslate && columnIndex < row.length; columnIndex++) {
-      const value = row[columnIndex];
-      if (!value || !containsAnyLetterOrNumberRegex.test(value)) continue;
-      const header = headers[columnIndex];
-      if (isSkipped) {
-        if (header !== undefined && (skippedHeaders.has(header.trim().toLowerCase()) ||
-          (explicitHeaders && !explicitHeaders.has(header)))) continue;
-        if (header === undefined && explicitHeaders) continue;
-        row[columnIndex] = await translateText(value, sourceLang, targetLang, options);
-      } else {
-        const fieldName = fieldNames[columnIndex];
-        if (!isDataColumnSelected(columnIndex)) continue;
-        const field: z.ZodType | undefined = schema.shape[fieldName];
-        row[columnIndex] = await translateCsvValue(value, field, sourceLang, targetLang, options, fieldName, categoryCache);
+    if (mode === 'general') {
+      const columns: GeneralCsvColumn[] = [];
+      for (let columnIndex = 0; shouldTranslate && columnIndex < row.length; columnIndex++) {
+        const header = headers[columnIndex];
+        let field: z.ZodType | undefined;
+        let fieldName: string | undefined;
+        if (isSkipped) {
+          if (header !== undefined && (skippedHeaders.has(header.trim().toLowerCase()) ||
+            (explicitHeaders && !explicitHeaders.has(header)))) continue;
+          if (header === undefined && explicitHeaders) continue;
+        } else {
+          if (!isDataColumnSelected(columnIndex)) continue;
+          fieldName = fieldNames[columnIndex];
+          field = schema.shape[fieldName];
+        }
+        columns.push({
+          key: header ?? fieldName ?? String(columnIndex),
+          index: columnIndex,
+          field,
+          fieldName,
+        });
+      }
+      const translated = await translateGeneralCsvRow(row, columns, sourceLang, targetLang, options, categoryCache);
+      row.splice(0, row.length, ...translated);
+    } else {
+      for (let columnIndex = 0; shouldTranslate && columnIndex < row.length; columnIndex++) {
+        const value = row[columnIndex];
+        if (!value || !containsAnyLetterOrNumberRegex.test(value)) continue;
+        const header = headers[columnIndex];
+        if (isSkipped) {
+          if (header !== undefined && (skippedHeaders.has(header.trim().toLowerCase()) ||
+            (explicitHeaders && !explicitHeaders.has(header)))) continue;
+          if (header === undefined && explicitHeaders) continue;
+          row[columnIndex] = await translateText(value, sourceLang, targetLang, options);
+        } else {
+          const fieldName = fieldNames[columnIndex];
+          if (!isDataColumnSelected(columnIndex)) continue;
+          const field: z.ZodType | undefined = schema.shape[fieldName];
+          row[columnIndex] = await translateCsvValue(value, field, sourceLang, targetLang, options, fieldName, categoryCache);
+        }
       }
     }
     completed.push(row);
@@ -262,6 +305,105 @@ async function readExistingCsv(outputPath: string): Promise<string | undefined> 
     if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined;
     throw error;
   }
+}
+
+interface GeneralCsvColumn {
+  key: string;
+  index: number;
+  field?: z.ZodType;
+  fieldName?: string;
+}
+
+interface GeneralCsvValue {
+  key: string;
+  index: number;
+  source: string;
+  field?: z.ZodType;
+  fieldName?: string;
+  listItems?: string[];
+  joiner?: string;
+}
+
+async function translateGeneralCsvRow(
+  row: string[],
+  columns: GeneralCsvColumn[],
+  sourceLang: Locale,
+  targetLang: Locale,
+  options: TranslateOptions,
+  categoryCache?: Map<string, string>,
+): Promise<string[]> {
+  const input: Record<string, StructuredTranslationValue> = Object.create(null) as Record<string, StructuredTranslationValue>;
+  const values: GeneralCsvValue[] = [];
+
+  for (const column of columns) {
+    const source = row[column.index];
+    if (source === undefined || !containsAnyLetterOrNumberRegex.test(source)) continue;
+    const field = column.field;
+    const meta = field?.meta();
+    if (meta?.translate === false || (field && isUrlSchema(field))) continue;
+    const parsed = field?.safeParse(source);
+    if (parsed?.success && typeof parsed.data === 'boolean') continue;
+    if (Object.hasOwn(input, column.key)) {
+      throw new Error(`Cannot translate CSV row with duplicate field key "${column.key}".`);
+    }
+
+    if (parsed?.success && Array.isArray(parsed.data) &&
+      parsed.data.every((item: unknown) => typeof item === 'string')) {
+      const parsedItems = parsed.data as string[];
+      const separator = typeof meta?.separator === 'string' ? meta.separator : undefined;
+      const { items, joiner } = getListItems(source, parsedItems, separator);
+      input[column.key] = items.map(item => item.trim());
+      values.push({ ...column, source, listItems: items, joiner });
+    } else {
+      input[column.key] = source.trim();
+      values.push({ ...column, source });
+    }
+  }
+
+  if (values.length === 0) return [...row];
+  const context = [
+    'These fields belong to the same CSV data row; use the other field values to disambiguate short labels and keywords.',
+    options.context,
+  ].filter(Boolean).join('\n');
+  const translated = await translateStructuredObject(input, sourceLang, targetLang, { ...options, context });
+  const result = [...row];
+
+  for (const value of values) {
+    const output = translated[value.key];
+    const original = input[value.key];
+    const field = value.field;
+    const meta = field?.meta();
+    const delimiter = typeof meta?.separator === 'string' ? meta.separator.trim() : undefined;
+    const category = meta?.category === true && value.fieldName !== undefined;
+    const translatedValues = typeof output === 'string' ? [output] : output;
+    const sourceItems = value.listItems ?? [value.source];
+    const formatted = translatedValues.map((translatedValue, index) => {
+      const sourceItem = sourceItems[index] ?? value.source;
+      const leading = sourceItem.match(/^\s*/)?.[0] ?? '';
+      const trailing = sourceItem.match(/\s*$/)?.[0] ?? '';
+      const key = category && value.fieldName !== undefined
+        ? categoryKey(value.fieldName, sourceLang, targetLang, sourceItem)
+        : undefined;
+      let normalized = key === undefined ? undefined : categoryCache?.get(key);
+      if (normalized === undefined) {
+        normalized = translatedValue;
+        if (value.listItems && delimiter && normalized.includes(delimiter)) {
+          const sanitized = normalized.replaceAll(delimiter, delimiter === ';' ? ':' : ';');
+          console.warn(`Sanitized delimiter in field "${value.fieldName ?? '(unknown)'}" (${sourceLang} -> ${targetLang}): source ${JSON.stringify(sourceItem.trim())}, translation ${JSON.stringify(normalized)}, sanitized ${JSON.stringify(sanitized)}.`);
+          normalized = sanitized;
+        }
+        if (key !== undefined) categoryCache?.set(key, normalized);
+      }
+      return `${leading}${normalized}${trailing}`;
+    });
+
+    if (Array.isArray(original)) {
+      result[value.index] = formatted.join(value.joiner ?? ', ');
+    } else {
+      result[value.index] = formatted[0];
+    }
+  }
+  return result;
 }
 
 function categoryKey(fieldName: string, sourceLang: Locale, targetLang: Locale, item: string): string {
