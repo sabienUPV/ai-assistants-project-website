@@ -5,12 +5,12 @@ import { chatCompletion } from './client.js';
 import { createProtection } from './protection.js';
 import { strictMessages } from './modes/strict.js';
 import { generalMessages } from './modes/general.js';
+import { formatDuration, preview, previewPair } from './logging.js';
 
 export type { TranslateOptions } from './config.js';
 
 const { PROTECTED_PATTERNS, PLACEHOLDER_REGEX, containsAnyLetterOrNumberRegex, protect, loadGlossary } = createProtection();
 export { PROTECTED_PATTERNS, PLACEHOLDER_REGEX, containsAnyLetterOrNumberRegex };
-const MAX_SNIPPET_LENGTH = -1;
 
 export type StructuredTranslationValue = string | string[];
 
@@ -34,6 +34,7 @@ export async function translateText(
   options: TranslateOptions = {},
 ): Promise<string> {
   options.signal?.throwIfAborted();
+  const startTime = performance.now();
   // Capture leading and trailing whitespace to preserve formatting after translation
   const leadingSpace = text.match(/^\s*/)?.[0] || '';
   const trailingSpace = text.match(/\s*$/)?.[0] || '';
@@ -42,10 +43,10 @@ export async function translateText(
   const coreText = text.trim();
 
   // Ignore empty strings, whitespace, or single line breaks
-  if (!coreText) return text;
-
-  // Start the high-resolution stopwatch
-  const startTime = performance.now();
+  if (!coreText) {
+    console.log(`   ⏭️ Skipped request (empty text; ${formatDuration(startTime)})`);
+    return text;
+  }
 
   const config = resolveTranslationConfig(options);
   let protectedText = coreText;
@@ -53,7 +54,10 @@ export async function translateText(
   if (config.mode === 'strict') {
     const protection = await protect(coreText, text, leadingSpace, trailingSpace, sourceLang, targetLang);
     options.signal?.throwIfAborted();
-    if (protection.result !== undefined) return protection.result;
+    if (protection.result !== undefined) {
+      console.log(`   ⏭️ Skipped request (protected content; ${formatDuration(startTime)}): ${previewPair(coreText, protection.result)}`);
+      return protection.result;
+    }
     protectedText = protection.protectedText;
     restoreProtectedTokens = protection.restoreProtectedTokens;
   }
@@ -73,26 +77,16 @@ export async function translateText(
       translatedText = restoreProtectedTokens(translatedText);
     }
 
-    // Stop the stopwatch and calculate elapsed seconds
-    const endTime = performance.now();
-    const duration = ((endTime - startTime) / 1000).toFixed(2);
+    console.log(`   🔹 Translated (${formatDuration(startTime)}): ${previewPair(coreText, translatedText)}`);
 
-    const textSnippet = MAX_SNIPPET_LENGTH > 0 && coreText.length > MAX_SNIPPET_LENGTH ? `${coreText.substring(0, MAX_SNIPPET_LENGTH)}...` : coreText;
-    const translatedSnippet = MAX_SNIPPET_LENGTH > 0 && translatedText.length > MAX_SNIPPET_LENGTH ? `${translatedText.substring(0, MAX_SNIPPET_LENGTH)}...` : translatedText;
-
-    console.log(`   🔹 [${duration}s] Translated: "${textSnippet}" -> "${translatedSnippet}"`);
-
-    if (leadingSpace) console.debug(`       🔸 Added back leading whitespace: "${leadingSpace}" (length: ${leadingSpace.length})`);
-    if (trailingSpace) console.debug(`       🔸 Added back trailing whitespace: "${trailingSpace}" (length: ${trailingSpace.length})`);
+    if (leadingSpace) console.debug(`       🔸 Restored leading whitespace (length: ${leadingSpace.length})`);
+    if (trailingSpace) console.debug(`       🔸 Restored trailing whitespace (length: ${trailingSpace.length})`);
 
     // Return the translated text with the original leading and trailing whitespace preserved
     return `${leadingSpace}${translatedText}${trailingSpace}`;
   } catch (error) {
     if (options.signal?.aborted && error === options.signal.reason) throw error;
-    const endTime = performance.now();
-    const duration = ((endTime - startTime) / 1000).toFixed(2);
-    const textSnippet = MAX_SNIPPET_LENGTH > 0 && coreText.length > MAX_SNIPPET_LENGTH ? `${coreText.substring(0, MAX_SNIPPET_LENGTH)}...` : coreText;
-    console.error(`❌ [${duration}s] Translation error for: "${textSnippet}"`, error);
+    console.error(`❌ [${formatDuration(startTime)}] Translation error for: ${JSON.stringify(preview(coreText))}`, error);
     throw error;
   }
 }

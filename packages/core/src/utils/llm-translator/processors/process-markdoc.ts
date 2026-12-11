@@ -9,6 +9,7 @@ import { z } from 'astro/zod';
 import { localeEnglishNames, type Locale } from '@languages';
 import { writeFileAtomically } from '../atomic-write.js';
 import { resolveTranslationConfig } from '../config.js';
+import { formatDuration, preview, previewPair } from '../logging.js';
 import {
   translateText,
   containsAnyLetterOrNumberRegex,
@@ -45,7 +46,7 @@ export async function processMarkdocDocument(
   outputPath: string,
   sourceLang: Locale,
   targetLang: Locale,
-  options: TranslateOptions = {},
+  options: TranslateOptions & { overwrite?: boolean } = {},
 ): Promise<void> {
   const fileStart = performance.now();
   console.log(`\n📄 Processing: ${path.basename(inputPath)} -> Target: ${targetLang.toUpperCase()} (${localeEnglishNames[targetLang]})`);
@@ -60,10 +61,15 @@ export async function processMarkdocDocument(
   const checkpointPath = `${outputPath}.translation-checkpoint.json`;
   let checkpoint: z.infer<typeof checkpointSchema> = { version: 1, fingerprint, items: [] };
   let saved: string | undefined;
-  try {
-    saved = await fs.readFile(checkpointPath, 'utf-8');
-  } catch (error) {
-    if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error;
+  if (options.overwrite) {
+    await fs.rm(checkpointPath, { force: true });
+    console.log('Starting Markdoc from the first segment (--overwrite discards checkpoint progress).');
+  } else {
+    try {
+      saved = await fs.readFile(checkpointPath, 'utf-8');
+    } catch (error) {
+      if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error;
+    }
   }
   if (saved !== undefined) {
     let data: unknown;
@@ -78,6 +84,8 @@ export async function processMarkdocDocument(
     }
     checkpoint = parsed.data;
     console.log(`Resuming Markdoc with ${checkpoint.items.length} completed translation units.`);
+  } else if (!options.overwrite) {
+    console.log('Starting Markdoc from the first segment (no checkpoint).');
   }
   const { data: frontmatter, content: mdocContent } = matter(rawFile);
   const documentContext = keysToTranslate
@@ -86,6 +94,7 @@ export async function processMarkdocDocument(
     .join('\n');
   let cursor = 0;
   const translate: TranslateUnit = async (text, context) => {
+    const segmentStart = performance.now();
     options.signal?.throwIfAborted();
     const previous = checkpoint.items[cursor];
     if (previous) {
@@ -93,6 +102,7 @@ export async function processMarkdocDocument(
         throw new Error(`Markdoc checkpoint ${checkpointPath} does not match document traversal; remove it to restart.`);
       }
       cursor++;
+      console.log(`   ⏭️ Skipped segment (checkpoint; ${formatDuration(segmentStart)}): ${previewPair(text, previous.translation)}`);
       return previous.translation;
     }
     const translationContext = [options.context, documentContext, context].filter(Boolean).join('\n');
@@ -143,9 +153,7 @@ export async function processMarkdocDocument(
   await writeFileAtomically(outputPath, finalFileContent);
   await fs.rm(checkpointPath, { force: true });
 
-  const fileEnd = performance.now();
-  const fileDuration = ((fileEnd - fileStart) / 1000).toFixed(2);
-  console.log(`✅ File successfully saved to: ${outputPath} (Total time: ${fileDuration}s)`);
+  console.log(`✅ Finished ${targetLang.toUpperCase()} (${localeEnglishNames[targetLang]}) for ${path.basename(inputPath)} in ${formatDuration(fileStart)}; saved to ${outputPath}`);
 }
 
 // ============================================================
@@ -161,10 +169,12 @@ function getSlotsAndChildren(node: MarkdocNode): MarkdocNode[] {
 }
 
 async function processNode(node: MarkdocNode, translate: TranslateUnit, options: TranslateOptions): Promise<void> {
+  const nodeStart = performance.now();
   options.signal?.throwIfAborted();
   // Special case: If the node is a "tag" type with the custom name "notranslate", we skip translating this node and all its children, since it's explicitly marked to be ignored by the LLM translation process.
   if (node.type === 'tag' && node.tag === 'notranslate') {
-    console.debug(`   ⛔ Skipping translation for {% notranslate %} tag and its children` + (node.location ? ` at line ${node.location.start.line}` : ''));
+    console.log(`   ⏭️ Skipped {% notranslate %} tag and its children` +
+      (node.location ? ` at line ${node.location.start.line}` : '') + ` (${formatDuration(nodeStart)})`);
     return;
   }
 
@@ -208,11 +218,13 @@ function containsUnsafeNode(node: MarkdocNode): boolean {
 }
 
 async function processSafeMarkdownBlockNode(node: MarkdocNode, translate: TranslateUnit): Promise<void> {
+  const segmentStart = performance.now();
   // Convert the sub-tree to Markdown (preserving **bold**, _italics_, etc.)
   const rawMarkdown = Markdoc.format(node).trim();
 
   if (!containsAnyLetterOrNumberRegex.test(rawMarkdown)) {
-    return; // Skip translation if the text doesn't contain any letters or numbers
+    if (rawMarkdown) console.log(`   ⏭️ Skipped segment (no translatable text; ${formatDuration(segmentStart)}): ${JSON.stringify(preview(rawMarkdown))}`);
+    return;
   }
 
   const translatedMarkdown = await translate(rawMarkdown, `Markdoc ${node.type}`);
@@ -231,10 +243,12 @@ function isTextNode(node: MarkdocNode): boolean {
   return node.type === 'text' && typeof node.attributes.content === 'string';
 }
 async function processTextNode(node: MarkdocNode, translate: TranslateUnit, context?: string): Promise<void> {
+  const segmentStart = performance.now();
   const originalText = node.attributes.content;
 
   if (!containsAnyLetterOrNumberRegex.test(originalText)) {
-    return; // Skip translation if the text doesn't contain any letters or numbers
+    if (originalText.trim()) console.log(`   ⏭️ Skipped segment (no translatable text; ${formatDuration(segmentStart)}): ${JSON.stringify(preview(originalText))}`);
+    return;
   }
 
   const translatedText = await translate(originalText, context);

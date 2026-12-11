@@ -52,12 +52,213 @@ async function testAll() {
     await testGeneralCsvFallback(testDir);
     await testResilience(testDir);
     await testMarkdocResume(testDir);
+    await testObservability(testDir);
   } finally {
     globalThis.fetch = originalFetch;
     for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
     Object.assign(process.env, originalEnv);
     console.debug = originalDebug;
     await fs.rm(testDir, { recursive: true, force: true });
+  }
+}
+
+async function testObservability(testDir: string) {
+  const originalFetch = globalThis.fetch;
+  const originalLog = console.log;
+  const logs: string[] = [];
+  const requests: string[] = [];
+  const duration = /\d+(?:\.\d+)?(?:ms|s)/;
+  console.log = (...args: unknown[]) => logs.push(args.map(String).join(' '));
+  globalThis.fetch = async (_url, init) => {
+    const body = JSON.parse(String(init?.body)) as { messages: { content: string }[] };
+    const text = body.messages.at(-1)!.content;
+    requests.push(text);
+    const structured = body.messages[0].content.includes('JSON object for one CSV row');
+    const content = structured
+      ? JSON.stringify(Object.fromEntries(Object.entries(JSON.parse(text) as Record<string, string>)
+        .map(([key, value]) => [key, `Translated ${value}`])))
+      : `Translated ${text.split('\n\n\n').at(-1)}`;
+    return new Response(JSON.stringify({ choices: [{ message: { content } }] }));
+  };
+  try {
+    const input = path.join(testDir, 'observability_en.csv');
+    const output = path.join(testDir, 'observability_es.csv');
+    const longText = `First\n${'word '.repeat(30)}`;
+    await fs.writeFile(input, csvStringify([
+      ['ID', 'Name', 'Description'],
+      ['1', 'Keep name', longText],
+      ['2', 'Already done', 'Already complete'],
+      ['3', '', '---'],
+    ]));
+    await fs.writeFile(output, csvStringify([
+      ['ID', 'Name', 'Description'],
+      ['1', 'Nombre guardado', ''],
+      ['2', 'Ya hecho', 'Ya completo'],
+      ['3', '', '---'],
+    ]));
+    await processCsvDocument(input, output, 'en', 'es', { mode: 'general' });
+    assert.deepEqual(csvParse(await fs.readFile(output, 'utf8')), [
+      ['ID', 'Name', 'Description'],
+      ['1', 'Nombre guardado', `Translated ${longText}`],
+      ['2', 'Ya hecho', 'Ya completo'],
+      ['3', '', '---'],
+    ]);
+    assert.equal(requests.length, 1);
+    assert.deepEqual(Object.keys(JSON.parse(requests[0])), ['Description']);
+    assert(logs.some(line => /Row 1\/3 translated \(1 field, \d+(?:\.\d+)?(?:ms|s)\)/.test(line)));
+    const fieldLog = logs.find(line => line.includes('• Description:'))!;
+    assert(fieldLog.includes('"First word word') && fieldLog.includes('..." -> "Translated First word'));
+    assert(!fieldLog.includes('\n') && fieldLog.length < 180);
+    assert(logs.some(line => /Row 2\/3 skipped \(already translated; preserved during resume/.test(line)));
+    assert(logs.some(line => /Row 3\/3 skipped \(no translatable cells/.test(line)));
+    assert(logs.some(line => line.includes('Finished ES (Spanish) for observability_en.csv in ') && duration.test(line)));
+
+    logs.length = 0;
+    requests.length = 0;
+    await processCsvDocument(input, output, 'en', 'es', { mode: 'general' });
+    assert.equal(requests.length, 2);
+    assert.equal(csvParse(await fs.readFile(output, 'utf8'))[1][1], 'Translated Keep name');
+    assert(logs.some(line => line.includes('Regenerating CSV from the first row')));
+
+    logs.length = 0;
+    requests.length = 0;
+    await fs.writeFile(output, csvStringify([
+      ['ID', 'Name', 'Description'],
+      ['1', 'Nombre guardado', ''],
+      ['2', 'Ya hecho', 'Ya completo'],
+      ['3', '', '---'],
+    ]));
+    await processCsvDocument(input, output, 'en', 'es', { mode: 'strict', overwrite: true });
+    assert(requests.length > 1);
+    assert.equal(csvParse(await fs.readFile(output, 'utf8'))[1][1], 'Translated Keep name');
+    assert(logs.some(line => line.includes('--overwrite discards partial progress')));
+    assert(logs.some(line => /Translated \(\d+(?:\.\d+)?(?:ms|s)\): "Keep name" -> "Translated Keep name"/.test(line)));
+    assert(logs.some(line => /Row 1\/3 translated \(2 fields, \d+(?:\.\d+)?(?:ms|s)\)/.test(line)));
+
+    await fs.writeFile(output, csvStringify([
+      ['ID', 'Name', 'Description'],
+      ['1', 'Nombre guardado', ''],
+      ['2', 'Ya hecho', 'Ya completo'],
+      ['3', '', '---'],
+    ]));
+    requests.length = 0;
+    await runCli(['node', 'cli', '-i', input, '-l', 'es', '--mode', 'general', '--overwrite']);
+    assert.equal(requests.length, 2);
+    assert.equal(csvParse(await fs.readFile(output, 'utf8'))[1][1], 'Translated Keep name');
+
+    const schemaInput = path.join(testDir, 'observability-schema_en.csv');
+    const schemaOutput = path.join(testDir, 'observability-schema_es.csv');
+    await fs.writeFile(schemaInput, 'id,name,description\n1,First,Second\n2,Third,Fourth\n');
+    await fs.writeFile(schemaOutput, 'id,name,description\n1,Primero,\n2,Tercero,Cuarto\n');
+    logs.length = 0;
+    requests.length = 0;
+    await processCsvDocument(schemaInput, schemaOutput, 'en', 'es', {
+      mode: 'general', schema: z.object({ id: z.string(), name: z.string(), description: z.string() }),
+    });
+    assert.deepEqual(csvParse(await fs.readFile(schemaOutput, 'utf8')), [
+      ['id', 'name', 'description'], ['1', 'Primero', 'Translated Second'], ['2', 'Tercero', 'Cuarto'],
+    ]);
+    assert.deepEqual(Object.keys(JSON.parse(requests[0])), ['description']);
+    assert(logs.some(line => line.includes('• description: "Second" -> "Translated Second"')));
+    assert(logs.some(line => line.includes('Row 3/3 skipped (already translated')));
+    assert(logs.some(line => line.includes('Finished ES (Spanish) for observability-schema_en.csv in ') && duration.test(line)));
+
+    logs.length = 0;
+    requests.length = 0;
+    await processCsvDocument(schemaInput, schemaOutput, 'en', 'es', {
+      mode: 'general', schema: z.object({ id: z.string(), name: z.string(), description: z.string() }),
+    });
+    assert.equal(requests.length, 2);
+    assert.equal(csvParse(await fs.readFile(schemaOutput, 'utf8'))[1][1], 'Translated First');
+    assert(logs.some(line => line.includes('Regenerating CSV from the first row')));
+    await fs.writeFile(schemaOutput, 'id,name,description\n1,Primero,\n2,Tercero,Cuarto\n');
+    requests.length = 0;
+    await processCsvDocument(schemaInput, schemaOutput, 'en', 'es', {
+      mode: 'general', schema: z.object({ id: z.string(), name: z.string(), description: z.string() }), overwrite: true,
+    });
+    assert.equal(requests.length, 2);
+    assert.equal(csvParse(await fs.readFile(schemaOutput, 'utf8'))[1][1], 'Translated First');
+
+    const interruptedInput = path.join(testDir, 'observability-interrupted_en.csv');
+    const interruptedOutput = path.join(testDir, 'observability-interrupted_es.csv');
+    await fs.writeFile(interruptedInput, 'id,name\n1,First\n2,Second\n3,Third\n');
+    await fs.writeFile(interruptedOutput, 'id,name\n1,\n2,\n3,Guardado\n');
+    globalThis.fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as { messages: { content: string }[] };
+      const text = body.messages.at(-1)!.content.split('\n\n\n').at(-1)!;
+      if (text === 'Second') return new Response('', { status: 401 });
+      return new Response(JSON.stringify({ choices: [{ message: { content: `Translated ${text}` } }] }));
+    };
+    const originalError = console.error;
+    console.error = () => {};
+    try {
+      await assert.rejects(processCsvDocument(interruptedInput, interruptedOutput, 'en', 'es', { mode: 'strict' }), /HTTP 401/);
+    } finally {
+      console.error = originalError;
+    }
+    assert.deepEqual(csvParse(await fs.readFile(interruptedOutput, 'utf8')), [
+      ['id', 'name'], ['1', 'Translated First'], ['2', ''], ['3', 'Guardado'],
+    ]);
+
+    globalThis.fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as { messages: { content: string }[] };
+      const text = body.messages.at(-1)!.content.split('\n\n\n').at(-1)!;
+      requests.push(text);
+      return new Response(JSON.stringify({ choices: [{ message: { content: `Translated ${text}` } }] }));
+    };
+    const mdocInput = path.join(testDir, 'observability_en.mdoc');
+    const mdocOutput = resolveOutputPath(mdocInput, 'es', 'en');
+    await fs.writeFile(mdocInput, `---\ntitle: "${'Long title '.repeat(12)}"\n---\n\nExample paragraph.\n`);
+    await fs.writeFile(mdocOutput, 'Existing document');
+    logs.length = 0;
+    requests.length = 0;
+    await runCli(['node', 'cli', '-i', mdocInput, '-l', 'es', '--debug']);
+    assert.equal(requests.length, 2);
+    assert.notEqual(await fs.readFile(mdocOutput, 'utf8'), 'Existing document');
+    assert(logs.some(line => line.includes('Starting Markdoc from the first segment (no checkpoint)')));
+    assert(logs.some(line => /Translated \(\d+(?:\.\d+)?(?:ms|s)\): "Long title.*\.\.\." -> "Translated Long title.*\.\.\."/.test(line)));
+    assert(logs.some(line => line.includes('Finished ES (Spanish) for observability_en.mdoc in ') && duration.test(line)));
+
+    await fs.writeFile(mdocOutput, 'Existing document');
+    globalThis.fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as { messages: { content: string }[] };
+      const text = body.messages.at(-1)!.content.split('\n\n\n').at(-1)!;
+      if (text === 'Example paragraph.') return new Response('', { status: 401 });
+      return new Response(JSON.stringify({ choices: [{ message: { content: `Translated ${text}` } }] }));
+    };
+    console.error = () => {};
+    try {
+      await assert.rejects(runCli(['node', 'cli', '-i', mdocInput, '-l', 'es', '--debug']), /HTTP 401/);
+    } finally {
+      console.error = originalError;
+    }
+    const checkpointPath = `${mdocOutput}.translation-checkpoint.json`;
+    const checkpoint = await fs.readFile(checkpointPath, 'utf8');
+    assert.equal(await fs.readFile(mdocOutput, 'utf8'), 'Existing document');
+    globalThis.fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as { messages: { content: string }[] };
+      const text = body.messages.at(-1)!.content.split('\n\n\n').at(-1)!;
+      requests.push(text);
+      return new Response(JSON.stringify({ choices: [{ message: { content: `Translated ${text}` } }] }));
+    };
+    requests.length = 0;
+    logs.length = 0;
+    await runCli(['node', 'cli', '-i', mdocInput, '-l', 'es', '--debug']);
+    assert.deepEqual(requests, ['Example paragraph.']);
+    assert(logs.some(line => line.includes('Resuming Markdoc with 1 completed translation units')));
+    assert(logs.some(line => line.includes('Skipped segment (checkpoint;')));
+    await fs.writeFile(checkpointPath, checkpoint);
+    logs.length = 0;
+    requests.length = 0;
+    await runCli(['node', 'cli', '-i', mdocInput, '-l', 'es', '--debug', '--overwrite']);
+    assert.equal(requests.length, 2);
+    assert(requests[0].startsWith('Long title '));
+    assert(logs.some(line => line.includes('--overwrite discards checkpoint progress')));
+    assert(!logs.some(line => line.includes('Skipped segment (checkpoint;')));
+    await assert.rejects(fs.stat(checkpointPath), { code: 'ENOENT' });
+  } finally {
+    globalThis.fetch = originalFetch;
+    console.log = originalLog;
   }
 }
 

@@ -55,6 +55,7 @@ export interface CliOptions {
   columns?: string[];
   skipColumns?: string[];
   schema?: string;
+  overwrite?: boolean;
 }
 
 export interface RunCliOptions {
@@ -71,6 +72,7 @@ type FileProcessor = (
     columnsToTranslate?: string[];
     skipColumns?: string[];
     schema?: z.ZodObject;
+    overwrite?: boolean;
   },
 ) => Promise<void>;
 
@@ -140,14 +142,18 @@ async function runCliWithSignal(argv: string[], overrides: RunCliOptions, signal
     .option('--columns <columns...>', 'specific columns to translate for CSV files (optional)')
     .option('--skip-columns <columns...>', 'additional columns to skip/exclude from translation for CSV files (optional)')
     .option('--schema <name>', 'exported Zod object schema to guide CSV translation')
+    .option('--overwrite', 'discard CSV progress and Markdoc checkpoints and start from the beginning', false)
     .addHelpText('after', `
-CSV progress is saved after each completed row. A shorter existing target is
-resumed by row position; keep the source, row order, and schema unchanged.
-Complete targets are retranslated. Transient request failures are retried with
-backoff for up to approximately two hours of scheduled waits.
-Markdoc progress is stored in a checkpoint next to the target and resumed when
-the source, locales, and translation configuration are unchanged. Remove the
-checkpoint to restart. The target is replaced only after translation completes.
+By default, complete CSV targets and Markdoc targets without checkpoints are
+regenerated. Shorter CSV targets, or targets with missing translatable cells,
+resume by row position, preserving populated target cells. Keep the source, row
+order, and schema unchanged when resuming.
+Markdoc checkpoints are resumed even if a target file exists, provided the source,
+locales, and translation configuration are unchanged. The target is replaced
+only after translation completes. --overwrite discards CSV progress and removes
+the Markdoc checkpoint, forcing a fresh translation.
+Transient request failures are retried with backoff for up to approximately two
+hours of scheduled waits.
 SIGINT/SIGTERM cancels the current request and preserves completed progress;
 a second signal exits immediately.
 `);
@@ -229,6 +235,7 @@ a second signal exits immediately.
     columnsToTranslate: options.columns,
     skipColumns: options.skipColumns,
     schema,
+    overwrite: options.overwrite,
   };
 
   for (const filename of matchedFiles) {
