@@ -33,7 +33,7 @@ export function resolveTranslationConfig(
     throw new Error(`Invalid translation mode "${mode}"; expected strict or general.`);
   }
   const prefix = mode === 'strict' ? 'TRANSLATION_STRICT' : 'TRANSLATION_GENERAL';
-  const timeout = options.timeoutMs ?? Number(env.TRANSLATION_TIMEOUT_MS || 120000);
+  const timeout = options.timeoutMs ?? Number(env.TRANSLATION_TIMEOUT_MS || 300000);
   if (!Number.isSafeInteger(timeout) || timeout <= 0) {
     throw new Error('TRANSLATION_TIMEOUT_MS must be a positive integer.');
   }
