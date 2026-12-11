@@ -1,8 +1,10 @@
 ---
 import Layout from '@layouts/Layout.astro';
-import { locales } from '@languages';
+import { defaultLocale, locales } from '@languages';
 import { getCollectionWithFallbacks, getEntryOrFallbackFromSlug, getSlugFromEntryId } from '@utils/dynamicContent';
 import ContentNotInLanguagePill from '@components/entries/ContentNotInLanguagePill.astro';
+import AiDisclaimer from '@components/entries/AiDisclaimer.astro';
+import { aiTranslatedLocales } from '../../../content/ai-solutions/ai-translated-locales';
 import { getSiblingUrlPath, getUrlFriendlyVersionOfString, getUrlObjectFromPath } from '@utils/url';
 
 export const prerender = true;
@@ -53,6 +55,9 @@ function getSearchUrlForKeyword(keyword: string) {
       <a href={solution.data.link} target="_blank" rel="noopener noreferrer" class="external-link-btn">
         {t('ai_solutions_entry_visit_solution')} &nearr;
       </a>
+      {locale !== defaultLocale && !isFallback && aiTranslatedLocales.includes(locale) && (
+        <AiDisclaimer />
+      )}
     </header>
 
     <div class="solution-content">
