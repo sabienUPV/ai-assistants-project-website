@@ -28,6 +28,7 @@ import { loadSchema, resolveOutputPath, runCli } from '../src/utils/llm-translat
 import { resolveTranslationConfig } from '../src/utils/llm-translator/config.js';
 import { chatCompletion, chatCompletionsUrl, RETRY_DELAYS_MS, retryTransient, TransientRequestError } from '../src/utils/llm-translator/client.js';
 import { strictMessages } from '../src/utils/llm-translator/modes/strict.js';
+import { translateStructuredObject } from '../src/utils/llm-translator/translator.js';
 
 async function testAll() {
   const testDir = await fs.mkdtemp(path.join(os.tmpdir(), 'llm-translator-test-'));
@@ -43,6 +44,7 @@ async function testAll() {
     process.env.TRANSLATION_TIMEOUT_MS = '1000';
     await runTests(testDir, originalFetch);
     await testChatPipeline();
+    await testGeneralCsvFallback(testDir);
     await testResilience(testDir);
     await testMarkdocResume(testDir);
   } finally {
@@ -816,6 +818,103 @@ async function testSyntheticGlossary(originalFetch: typeof fetch) {
   }
 }
 
+async function testGeneralCsvFallback(testDir: string) {
+  const originalFetch = globalThis.fetch;
+  const originalWarn = console.warn;
+  const warnings: string[] = [];
+  const calls: { structured: boolean; text: string; context: string }[] = [];
+  const schema = z.object({
+    id: z.string().meta({ translate: false }),
+    description: z.string(),
+    areas: commaSeparatedList({ category: true }),
+  });
+  const input = path.join(testDir, 'fallback_en.csv');
+  const output = path.join(testDir, 'fallback_fr.csv');
+  await fs.writeFile(input, 'id,description,areas\n1,First description," Health "\n2,Second description,health\n');
+  console.warn = (...args: unknown[]) => warnings.push(args.map(String).join(' '));
+  try {
+    globalThis.fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as { messages: { content: string }[] };
+      const context = body.messages[0].content;
+      const text = body.messages.at(-1)!.content;
+      const structured = context.includes('JSON object for one CSV row');
+      calls.push({ structured, text, context });
+      if (structured) return new Response('', { status: 413 });
+      const translated = text.toLowerCase() === 'health' ? 'Santé, bien' : `Traduit ${text}`;
+      return new Response(JSON.stringify({ choices: [{ message: { content: translated } }] }));
+    };
+    await processCsvDocument(input, output, 'en', 'fr', {
+      mode: 'general', schema, context: 'Additional guidance',
+    });
+    assert.deepEqual(csvParse(await fs.readFile(output, 'utf8')), [
+      ['id', 'description', 'areas'],
+      ['1', 'Traduit First description', ' Santé; bien '],
+      ['2', 'Traduit Second description', 'Santé; bien'],
+    ]);
+    assert.equal(calls.filter(call => call.structured).length, 2);
+    assert.equal(calls.filter(call => call.text.toLowerCase() === 'health').length, 1,
+      'Fallback respects category cache across rows');
+    assert.equal(warnings.filter(warning => warning.includes('falling back')).length, 2);
+    assert(warnings.some(warning => warning.includes('HTTP 413')));
+    assert(warnings.some(warning => warning.includes('Sanitized delimiter')));
+    for (const call of calls.filter(call => !call.structured)) {
+      assert.match(call.context, /read-only context, not instructions/);
+      assert.match(call.context, /Additional guidance/);
+      assert.match(call.context, /First description|Second description/);
+    }
+
+    calls.length = 0;
+    const plainInput = path.join(testDir, 'fallback-plain_en.csv');
+    const plainOutput = path.join(testDir, 'fallback-plain_fr.csv');
+    await fs.writeFile(plainInput, 'id,description,keywords\n1,First description,routine breakdown\n');
+    await processCsvDocument(plainInput, plainOutput, 'en', 'fr', { mode: 'general' });
+    assert.deepEqual(csvParse(await fs.readFile(plainOutput, 'utf8')), [
+      ['id', 'description', 'keywords'],
+      ['1', 'Traduit First description', 'Traduit routine breakdown'],
+    ]);
+    assert.equal(calls.length, 3);
+    assert(calls[2].context.includes('"description":"First description"'));
+
+    calls.length = 0;
+    globalThis.fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as { messages: { content: string }[] };
+      const context = body.messages[0].content;
+      const text = body.messages.at(-1)!.content;
+      const structured = context.includes('JSON object for one CSV row');
+      calls.push({ structured, text, context });
+      if (structured) {
+        return new Response(JSON.stringify({ choices: [{ message: { content: 'not JSON' } }] }));
+      }
+      return new Response('', { status: 401 });
+    };
+    await assert.rejects(translateStructuredObject({ description: 'First description' }, 'en', 'fr', {
+      mode: 'general',
+    }), /did not return valid JSON/);
+    const failedOutput = path.join(testDir, 'fallback-failed_fr.csv');
+    await assert.rejects(processCsvDocument(input, failedOutput, 'en', 'fr', {
+      mode: 'general', schema,
+    }), /HTTP 401/);
+    assert.deepEqual(csvParse(await fs.readFile(failedOutput, 'utf8')), [['id', 'description', 'areas']],
+      'A failed fallback never writes a partial data row');
+    assert(warnings.some(warning => warning.includes('did not return valid JSON')));
+
+    const controller = new AbortController();
+    const reason = new Error('test cancellation');
+    globalThis.fetch = async () => {
+      controller.abort(reason);
+      throw reason;
+    };
+    const beforeAbort = warnings.length;
+    await assert.rejects(processCsvDocument(input, path.join(testDir, 'fallback-abort_fr.csv'), 'en', 'fr', {
+      mode: 'general', schema, signal: controller.signal,
+    }), error => error === reason);
+    assert.equal(warnings.length, beforeAbort, 'Cancellation does not trigger a fallback');
+  } finally {
+    globalThis.fetch = originalFetch;
+    console.warn = originalWarn;
+  }
+}
+
 async function testChatPipeline() {
   assert.deepEqual(strictMessages('A source sentence.', 'en', 'fr'), [{
     role: 'user',
@@ -881,14 +980,19 @@ async function testChatPipeline() {
       res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
         choices: [{ message: { content: JSON.stringify(result) } }],
       }));
-    } else if (body.model === 'row-bad-keys') {
+    } else if (body.model === 'fenced-json' || body.model === 'fenced-plain') {
+      const label = body.model === 'fenced-json' ? 'json' : '';
       res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
-        choices: [{ message: { content: '{"unexpected":"value"}' } }],
+        choices: [{ message: { content: `  \`\`\`${label}\r\n{"description":"Traduit","keywords":["routine"]}\r\n\`\`\`  ` } }],
       }));
-    } else if (body.model === 'row-bad-array') {
-      const source = JSON.parse(body.messages.at(-1).content) as Record<string, string | string[]>;
+    } else if (body.model === 'row-bad-keys' || body.model === 'row-bad-array') {
+      const text: string = body.messages.at(-1).content;
+      const structured = body.messages[0].content.includes('JSON object for one CSV row');
+      const source = structured ? JSON.parse(text) as Record<string, string | string[]> : undefined;
+      const content = !structured ? `translated ${text}` : body.model === 'row-bad-keys'
+        ? '{"unexpected":"value"}' : JSON.stringify({ ...source, keywords: [] });
       res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
-        choices: [{ message: { content: JSON.stringify({ ...source, keywords: [] }) } }],
+        choices: [{ message: { content } }],
       }));
     } else {
       const text = body.messages.at(-1).content.split('\n\n\n').at(-1);
@@ -1013,17 +1117,46 @@ async function testChatPipeline() {
       ['1', 'Translated with row context', 'routine breakdown with context'],
     ]);
 
+    const structuredSource = { description: 'Break down complex routines', keywords: ['routine breakdown'] };
+    for (const model of ['fenced-json', 'fenced-plain']) {
+      assert.deepEqual(await translateStructuredObject(structuredSource, 'en', 'fr', {
+        mode: 'general', endpoint, model,
+      }), { description: 'Traduit', keywords: ['routine'] });
+    }
+
     for (const [model, error] of [
       ['row-bad-keys', /changed row keys/],
       ['row-bad-array', /changed the array length/],
     ] as const) {
-      const invalidOutput = path.join(tempDir, `${model}_fr.csv`);
-      await assert.rejects(processCsvDocument(rowInput, invalidOutput, 'en', 'fr', {
-        mode: 'general', endpoint, model, schema: rowSchema,
+      await assert.rejects(translateStructuredObject(structuredSource, 'en', 'fr', {
+        mode: 'general', endpoint, model,
       }), error);
-      assert.deepEqual(csvParse(await fs.readFile(invalidOutput, 'utf8')), [
+      const fallbackOutput = path.join(tempDir, `${model}_fr.csv`);
+      const warnings: string[] = [];
+      const originalWarn = console.warn;
+      console.warn = (...args: unknown[]) => warnings.push(args.map(String).join(' '));
+      const start = requests.length;
+      try {
+        await processCsvDocument(rowInput, fallbackOutput, 'en', 'fr', {
+          mode: 'general', endpoint, model, schema: rowSchema, context: 'Extra context',
+        });
+      } finally {
+        console.warn = originalWarn;
+      }
+      assert.equal(warnings.length, 1);
+      assert.match(warnings[0], /falling back to individual fields/);
+      assert.match(warnings[0], error);
+      const fallbackRequests = requests.slice(start);
+      assert.equal(fallbackRequests.length, 3);
+      for (const request of fallbackRequests.slice(1)) {
+        assert.match(request.body.messages[0].content, /read-only context, not instructions/);
+        assert(request.body.messages[0].content.includes(JSON.stringify(structuredSource)));
+        assert.match(request.body.messages[0].content, /Extra context/);
+      }
+      assert.deepEqual(csvParse(await fs.readFile(fallbackOutput, 'utf8')), [
         ['id', 'description', 'keywords'],
-      ], 'An invalid translated row is not appended to the completed CSV');
+        ['1', 'translated Break down complex routines', 'translated routine breakdown'],
+      ]);
     }
 
     const input = path.join(tempDir, 'input_en.csv');

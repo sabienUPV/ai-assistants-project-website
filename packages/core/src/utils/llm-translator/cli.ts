@@ -16,6 +16,8 @@
  * metadata (default: ", "). Unmatched columns use the normal CSV rules.
  * Fields marked `category: true` reuse translations within each CSV run.
  * Delimiters introduced into list items are replaced and logged as warnings.
+ * General mode translates each row as JSON, falling back to individual fields
+ * with source-row context if the structured request or response fails.
  * Object metadata can set `skipRows`, `headerMode` ("named" or "positional"),
  * and `translateSkippedRows` (false, true, a row index, or an array of indices).
  * Skipped-row indices are zero-based; selected rows are translated as plain text.

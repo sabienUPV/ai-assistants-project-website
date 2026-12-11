@@ -125,7 +125,9 @@ export async function translateStructuredObject(
   const response = await chatCompletion(config, messages, options.signal);
   let parsed: unknown;
   try {
-    parsed = JSON.parse(response);
+    const trimmed = response.trim();
+    const fenced = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+    parsed = JSON.parse(fenced ? fenced[1] : trimmed);
   } catch (error) {
     throw new Error('General CSV translation did not return valid JSON.', { cause: error });
   }
