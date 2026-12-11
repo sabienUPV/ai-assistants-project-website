@@ -11,7 +11,12 @@ import { z } from 'astro/zod';
 import matter from 'gray-matter';
 import { parse as csvParse } from 'csv-parse/sync';
 import { stringify as csvStringify } from 'csv-stringify/sync';
-import { PROTECTED_TERMS } from '../src/constants.js';
+import {
+  PARTNER_NAMES,
+  PROJECT_NAME,
+  PROTECTED_TERMS,
+  TRANSLATION_DOMAIN_GUIDELINES,
+} from '../src/constants.js';
 import { aiSolutionSchema } from '../src/schemas/ai-solutions.js';
 import { postSchema } from '../src/schemas/posts.js';
 import { commaSeparatedList, getCsvParserOptions, getCsvSchemaMetadata, withMeta } from '../src/schemas/helpers.js';
@@ -1034,11 +1039,22 @@ async function testChatPipeline() {
     assert.equal(requests[1].authorization, 'Bearer test-key');
     assert.deepEqual(requests[1].body.messages.map(message => message.role), ['system', 'user']);
     assert.match(requests[1].body.messages[0].content, /CSV field: description/);
-    assert.match(requests[1].body.messages[0].content, /AI .* -> IA/);
-    assert.match(requests[1].body.messages[0].content, /Magic ToDo/);
+    const generalPrompt = requests[1].body.messages[0].content;
+    for (const configuredName of new Set([PROJECT_NAME, ...PARTNER_NAMES, ...PROTECTED_TERMS])) {
+      assert(generalPrompt.includes(configuredName), `General mode includes configured term "${configuredName}"`);
+    }
+    assert.match(generalPrompt, /target-language equivalents from the supplied glossary/);
+    assert.match(generalPrompt, /grammatical agreement around acronyms and glossary terms/);
+    assert.match(generalPrompt, /articles, grammatical gender, contractions or elisions, case inflections/);
+    assert.match(generalPrompt, /native target-language pluralization rather than English "-s" suffixes/);
+    if (TRANSLATION_DOMAIN_GUIDELINES.trim()) {
+      assert(generalPrompt.includes(TRANSLATION_DOMAIN_GUIDELINES));
+    } else {
+      assert(!generalPrompt.includes('TRANSLATION_DOMAIN_GUIDELINES'));
+    }
     assert.match(requests[1].body.messages[1].content, /https:\/\/example\.test\/path/);
     assert(!PLACEHOLDER_REGEX.test(requests[1].body.messages[1].content), 'General mode sends unmasked natural text');
-    const formattedText = '**AI** and `code`';
+    const formattedText = '**A sample** and `code`';
     assert.equal(await translateText(formattedText, 'en', 'fr', {
       mode: 'strict', endpoint, model: 'strict-model', context: 'Do not expose surrounding context.',
     }), formattedText);
@@ -1046,13 +1062,15 @@ async function testChatPipeline() {
     assert(!strictFormattingRequest.includes('**') && !strictFormattingRequest.includes('`'));
     assert(!strictFormattingRequest.includes('surrounding context'));
     assert(PLACEHOLDER_REGEX.test(strictFormattingRequest), 'Strict mode protects formatting delimiters');
-    const strictBrandText = 'Magic ToDo supports AI.';
+    const strictBrand = PROTECTED_TERMS.find(term => /\s\p{Lu}{2,}$/u.test(term)) ?? PROTECTED_TERMS[0];
+    assert(strictBrand, 'At least one configured protected term is available for the test');
+    const strictBrandText = `${strictBrand} supports a feature.`;
     assert.equal(await translateText(strictBrandText, 'en', 'fr', {
       mode: 'strict', endpoint, model: 'strict-model',
-    }), 'Magic ToDo supports IA.');
+    }), strictBrandText);
     const strictBrandRequest = requests.at(-1)!.body.messages[0].content;
-    assert(!strictBrandRequest.includes('Magic ToDo') && !strictBrandRequest.includes('AI'));
-    assert(PLACEHOLDER_REGEX.test(strictBrandRequest), 'Strict mode protects brand names and glossary acronyms');
+    for (const word of strictBrand.split(/\s+/)) assert(!strictBrandRequest.includes(word));
+    assert(PLACEHOLDER_REGEX.test(strictBrandRequest), 'Strict mode protects configured terms');
     const originalError = console.error;
     const errors: string[] = [];
     console.error = (...args: unknown[]) => errors.push(args.map(String).join(' '));

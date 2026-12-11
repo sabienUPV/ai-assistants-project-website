@@ -53,7 +53,19 @@ export const getTechProviderUrlForLocale = (locale: string) =>
 
 
 // List of protected terms to be preserved during translation, to avoid altering them in the translated text. This is important for proper nouns, organization names, and other specific terms that should remain unchanged across languages.
-export const PROTECTED_TERMS: string[] = [];
+export const PROTECTED_TERMS: string[] = [
+  'Magic ToDo',
+  'Voiceitt',
+  'Seeing AI',
+  'Tiimo',
+  'Speechify',
+  'Fair Text',
+  'VoiceOver',
+  'Voice Control',
+];
+
+export const TRANSLATION_DOMAIN_GUIDELINES =
+  'Preserve the distinction between AI assistants, AI tools, and AI. Use clear, simple wording when the source or context indicates Easy Read content.';
 
 // List of partner names (and all their variations) to be preserved during translation, to avoid altering them in the translated text. This is important for proper nouns, organization names, and other specific terms that should remain unchanged across languages.
 // Note: This is used for the LLM translation process to ensure that these names are not modified or mistranslated, which could lead to confusion or misrepresentation of the project and its partners.

@@ -23,27 +23,27 @@ export function createProtection() {
 
   const protectedPatternsBeforeGlossary = [
     /(https?:\/\/[^\s)\]"']+)/g, // URLs
-    /(#[\p{L}\p{N}_]+)/gu,        // Hashtags (e.g. #AIforGood, #Inclusion)
+    /(#[\p{L}\p{N}_]+)/gu,        // Hashtags
     /(@[\p{L}\p{N}_]+)/gu,         // Mentions (e.g. @HURT)
     /([\p{L}\p{N}._-]+@[\p{L}\p{N}._-]+\.[\p{L}\p{N}_-]+)/gu, // Email addresses
     /(&[a-zA-Z0-9#]+;)/g,          // HTML entities (e.g., &nbsp;, &amp;, &#160;)
     /(\*\*|__|~~|[*_`]+)/g,         // Markdown emphasis and code delimiters
-    new RegExp(`(${escapedProjectNameRegex})`, 'gi'), // Project name (e.g., "AI-ASSISTANTS 4PID") in any case (lowercase, uppercase, etc.), with flexible whitespace (note: order is important! This regex should come before the individual words of the project name, to avoid partial matches)
-    ...(PROJECT_NAME_WORDS.length > 1 ? [new RegExp(`(${PROJECT_NAME_WORDS.map(word => escapeRegExp(word)).join('|')})`, 'gi')] : []), // Individual words of the project name (e.g., "AI-ASSISTANTS" and "4PID") in any case, with flexible whitespace
+    new RegExp(`(${escapedProjectNameRegex})`, 'gi'), // Match the full project name before its individual words to avoid partial matches.
+    ...(PROJECT_NAME_WORDS.length > 1 ? [new RegExp(`(${PROJECT_NAME_WORDS.map(word => escapeRegExp(word)).join('|')})`, 'gi')] : []), // Individual words of the project name.
   ];
 
-  const protectedPatternsAfterGlossary = [
+  const protectedTermPatterns = [
     ...[...PROTECTED_TERMS].sort((a, b) => b.length - a.length).map(term =>
       new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(term)}(?![\\p{L}\\p{N}])`, 'gu')),
   ];
 
   const protectedPartnerPatterns = [
-    ...([...PARTNER_NAMES, 'Magic ToDo', 'Voiceitt', 'Seeing AI', 'Tiimo', 'Speechify', 'Fair Text', 'VoiceOver', 'Voice Control']
+    ...([...PARTNER_NAMES]
       .sort((a, b) => b.length - a.length)
       .map(partner => new RegExp(`(${escapeRegExp(partner)})`, 'g'))), // Preserve proper names and brands without matching ordinary words case-insensitively.
   ];
 
-  const PROTECTED_PATTERNS = [...protectedPatternsBeforeGlossary, ...protectedPatternsAfterGlossary, ...protectedPartnerPatterns];
+  const PROTECTED_PATTERNS = [...protectedPatternsBeforeGlossary, ...protectedTermPatterns, ...protectedPartnerPatterns];
 
   // Regular expression to check if the text contains at least one alphanumeric character
   // \p{L} matches any letter from any language, \p{N} matches any number
@@ -154,9 +154,10 @@ export function createProtection() {
 
     protectPatterns(protectedPatternsBeforeGlossary);
     protectPatterns(protectedPartnerPatterns);
+    protectPatterns(protectedTermPatterns);
 
     // Protect glossary acronyms before translation, storing their target terms for restoration.
-    // URLs, project names, and partner names take precedence; configured protected terms follow.
+    // URLs, project names, partner names, and configured protected terms take precedence.
     let hasGlossaryMatch = false;
     for (const { pattern, target } of await loadGlossaryAcronyms(sourceLang, targetLang)) {
       protectedText = protectedText.replace(pattern, (_match, plural: string | undefined) => {
@@ -165,8 +166,6 @@ export function createProtection() {
         return createProtectedToken(protectedTokens.length - 1);
       });
     }
-    protectPatterns(protectedPatternsAfterGlossary);
-
     // Check if the text is only composed of protected content (e.g., URLs, hashtags, mentions), without additional text, and skip translation for such cases
     if (!hasGlossaryMatch && isOnlyProtectedContent(coreText)) {
       return { result: text }; // Return the original text as-is, including any leading/trailing whitespace
