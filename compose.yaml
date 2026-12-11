@@ -70,3 +70,23 @@ services:
       - TRANSLATION_GENERAL_MODEL
       - TRANSLATION_GENERAL_API_KEY
     command: ${TRANSLATOR_ARGS:-}
+
+  pptx:
+    profiles: ["pptx"]
+    build:
+      context: .
+      dockerfile: pptx.Dockerfile
+    restart: "no"
+    stop_grace_period: 30s
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    volumes:
+      - .:/app
+      - /app/python/.venv
+    env_file:
+      - path: ./python/.env
+        required: false
+    environment:
+      - LLM_API_KEY
+      - LLM_BASE_URL
+      - LLM_MODEL
+    command: ${PPTX_ARGS:-}

@@ -35,6 +35,17 @@
     "translate:docker:bg": "docker compose --profile translator up -d --build translator",
     "translate:docker:run": "docker compose --profile translator run --rm translator",
     "translate:docker:logs": "docker compose --profile translator logs -f translator",
-    "translate:docker:stop": "docker compose --profile translator stop translator"
+    "translate:docker:stop": "docker compose --profile translator stop translator",
+    "pptx:convert": "python3 python/convert_pptx_to_mdoc.py",
+    "pptx:bg": "node python/runner.mjs start --",
+    "pptx:status": "node python/runner.mjs status",
+    "pptx:logs": "node python/runner.mjs logs",
+    "pptx:stop": "node python/runner.mjs stop",
+    "pptx:runner:test": "node --test python/tests/runner.test.mjs",
+    "pptx:docker:build": "docker compose --profile pptx build pptx",
+    "pptx:docker:bg": "docker compose --profile pptx up -d --build pptx",
+    "pptx:docker:run": "docker compose --profile pptx run --rm pptx",
+    "pptx:docker:logs": "docker compose --profile pptx logs -f pptx",
+    "pptx:docker:stop": "docker compose --profile pptx stop pptx"
   }
 }

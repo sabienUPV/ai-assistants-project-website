@@ -7,6 +7,8 @@ packages/*/dist
 .astro
 packages/*/.astro
 .translator
+.pptx-converter
+python/.venv
 .env
 .env.*
 !.env.example

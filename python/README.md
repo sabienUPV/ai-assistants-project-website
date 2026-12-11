@@ -67,6 +67,33 @@ Place source presentations in `python/input/` (or pass a specific file path with
 
 Run commands from the `python/` directory using the PowerShell wrapper (`.\convert_pptx_to_mdoc.ps1`) or Python directly (`python convert_pptx_to_mdoc.py`).
 
+### Unattended Background Runs
+
+The root-level runners support unattended API or manual runs. Always specify `--api` or `--manual` and `-y` (equivalent to `--no-prompt`) so the converter does not wait for interactive input.
+
+**Native Python runner** — use this on servers with Python 3 and the `python/requirements.txt` dependencies installed. The runner checks `PPTX_PYTHON`, `python/.venv`, `.venv`, then `python3`/`python`:
+
+```sh
+npm run pptx:bg -- --api -y
+npm run pptx:status
+npm run pptx:logs
+npm run pptx:stop
+```
+
+Pass normal converter options after `--`, such as `npm run pptx:bg -- --api -y -f "python/input/8.2 - Social participation.pptx"`. Set `PPTX_PYTHON` to select a specific interpreter.
+
+**Docker Compose runner** — use this when Python is not installed on the server or container isolation is preferred. Set `PPTX_ARGS="--api -y"` in the environment or repository-root `.env` for background execution, or pass arguments directly to a one-shot run:
+
+```sh
+npm run pptx:docker:build
+PPTX_ARGS="--api -y" npm run pptx:docker:bg
+npm run pptx:docker:logs
+npm run pptx:docker:stop
+npm run pptx:docker:run -- --api -y
+```
+
+On Linux, set `HOST_UID` and `HOST_GID` to the host user's numeric IDs before running Compose so generated files are owned by that user. Whenever generated Markdoc contains `{% arasaac %}` tags, run `npm run web:sync-arasaac` from the repository root afterward.
+
 ### Preview Prompts (`--dry-run`)
 
 Print prompts without choosing a mode, calling the API, writing files, staging images, or deleting existing assets:
