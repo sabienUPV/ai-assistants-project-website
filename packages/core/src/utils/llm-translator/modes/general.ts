@@ -1,5 +1,5 @@
 import { localeEnglishNames, type Locale } from '@languages';
-import { PARTNER_NAMES, PROJECT_NAME, PROTECTED_TERMS, TRANSLATION_DOMAIN_GUIDELINES } from '@constants';
+import { siteConfig } from '@site-config';
 import type { ChatMessage } from '../client.js';
 
 export function generalMessages(
@@ -10,8 +10,12 @@ export function generalMessages(
   glossary?: string,
   structuredJson = false,
 ): ChatMessage[] {
-  const protectedNames = [...new Set([PROJECT_NAME, ...PARTNER_NAMES, ...PROTECTED_TERMS].filter(Boolean))];
-  const domainGuidelines = TRANSLATION_DOMAIN_GUIDELINES?.trim();
+  const protectedNames = [...new Set([
+    siteConfig.name,
+    ...(siteConfig.partners ?? []).flatMap((partner) => partner.protectedNames),
+    ...(siteConfig.protectedTerms ?? []),
+  ].filter(Boolean))];
+  const domainGuidelines = siteConfig.translationDomainGuidelines?.trim();
   const jsonInstructions = structuredJson
     ? ' The user message is a JSON object for one CSV row. Translate string values only, use the other fields as context, preserve every key and value type, preserve array lengths and order, and return only valid JSON with no Markdown fences.'
     : '';

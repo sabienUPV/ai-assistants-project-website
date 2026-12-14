@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import { parse as csvParse } from 'csv-parse/sync';
 import type { Locale } from '@languages';
-import { PROJECT_NAME, PARTNER_NAMES, PROTECTED_TERMS } from '@constants';
+import { siteConfig } from '@site-config';
 
 export function createProtection() {
   type GlossaryEntry = {
@@ -14,9 +14,9 @@ export function createProtection() {
   function escapeRegExp(string: string) {
     return string.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   }
-  const escapedProjectNameRegex = escapeRegExp(PROJECT_NAME).replace(/\s+/g, '\\s+');
+  const escapedProjectNameRegex = escapeRegExp(siteConfig.name).replace(/\s+/g, '\\s+');
 
-  const PROJECT_NAME_WORDS = PROJECT_NAME.split(/\s+/);
+  const PROJECT_NAME_WORDS = siteConfig.name.split(/\s+/);
 
   // Protected patterns include URLs, hashtags, and mentions. These will be ignored by the LLM translation process.
   // Note: We use \p{L} and \p{N}, combined with the 'u' flag, to ensure that we capture letters and numbers from any language, including accented characters and special letters like 'ñ'.
@@ -33,12 +33,12 @@ export function createProtection() {
   ];
 
   const protectedTermPatterns = [
-    ...[...PROTECTED_TERMS].sort((a, b) => b.length - a.length).map(term =>
+    ...[...(siteConfig.protectedTerms ?? [])].sort((a, b) => b.length - a.length).map(term =>
       new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(term)}(?![\\p{L}\\p{N}])`, 'gu')),
   ];
 
   const protectedPartnerPatterns = [
-    ...([...PARTNER_NAMES]
+    ...((siteConfig.partners ?? []).flatMap((partner) => partner.protectedNames)
       .sort((a, b) => b.length - a.length)
       .map(partner => new RegExp(`(${escapeRegExp(partner)})`, 'g'))), // Preserve proper names and brands without matching ordinary words case-insensitively.
   ];

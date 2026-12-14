@@ -1,16 +1,19 @@
 ---
 import { Icon } from "astro-icon/components";
-import { SOCIAL_LINKS } from "@constants";
+import { siteConfig } from "@site-config";
+
+const socialLinks = Object.entries(siteConfig.socialLinks);
+const getSocialLabel = (name: string) => name === 'github'
+  ? 'GitHub'
+  : `${name.charAt(0).toUpperCase()}${name.slice(1)}`;
 ---
 <div class="socials"> 
-  <a href={SOCIAL_LINKS.linkedin} target="_blank" rel="noopener noreferrer" class="social-link social-link-linkedin">
-    <Icon name="linkedin" width="36" height="36" aria-hidden="true" />
-    <span class="sr-only">Linkedin. {Astro.locals.t('opens_in_new_window')}</span>
-  </a>
-  <a href={SOCIAL_LINKS.github} target="_blank" rel="noopener noreferrer" class="social-link social-link-github">
-    <Icon name="github" width="36" height="36" aria-hidden="true" />
-    <span class="sr-only">GitHub. {Astro.locals.t('opens_in_new_window')}</span>
-  </a>
+  {socialLinks.map(([name, url]) => (
+    <a href={url} target="_blank" rel="noopener noreferrer" class:list={['social-link', `social-link-${name}`]}>
+      <Icon name={name} width="36" height="36" aria-hidden="true" />
+      <span class="sr-only">{getSocialLabel(name)}. {Astro.locals.t('opens_in_new_window')}</span>
+    </a>
+  ))}
 </div>
 
 <style>

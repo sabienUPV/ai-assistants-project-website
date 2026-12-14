@@ -7,6 +7,7 @@
       "@admin-assets/*": ["./src/assets/*"],
       "@styles/*": ["./src/styles/*"],
       "@languages": ["../core/src/languages.ts"],
+      "@site-config": ["../core/src/site.config.ts"],
       "@constants": ["../core/src/constants.ts"],
       "@schemas/*": ["../core/src/schemas/*"],
       "@markdoc-tags": ["../core/src/markdoc-tags.ts"],

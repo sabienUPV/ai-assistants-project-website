@@ -18,6 +18,7 @@ export interface SiteLegalEntity {
 
 export interface SiteConfig {
   name: string;
+  nameSegments?: string[];
   subtitle: string;
   nameForScreenReaders: string;
   seoImage: string;
@@ -136,6 +137,7 @@ const hostInstitution: SiteLegalEntity = {
 
 export const siteConfig: SiteConfig = {
   name: 'AI-ASSISTANTS 4PID',
+  nameSegments: ['AI', '-', 'ASSISTANTS 4PID'],
   subtitle: 'AI-Assisted Solutions for Enhancing the Independent Living of Persons with Intellectual Disabilities',
   nameForScreenReaders: 'A I Assistants For P I D',
   seoImage: 'social-preview.png',
@@ -171,7 +173,7 @@ export const siteConfig: SiteConfig = {
     'Preserve the distinction between AI assistants, AI tools, and AI. Use clear, simple wording when the source or context indicates Easy Read content.',
   keystaticCloudProject: 'ai-assistants-4-pid/ai4pid-web',
   analyticsUrl: 'https://community.ai4pid.eu/api-visits.php',
-  brandLogo: 'images/LOGO_AI-ASSISTANTS_NO-TEXT.svg',
+  brandLogo: 'LOGO_AI-ASSISTANTS_NO-TEXT.svg',
   partners: ai4pidPartners,
   features: {
     easyRead: true,

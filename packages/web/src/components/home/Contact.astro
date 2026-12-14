@@ -3,7 +3,7 @@ import { Icon } from "astro-icon/components";
 
 import Card from "@components/shared/Card.astro";
 import Cards from "@components/shared/Cards.astro";
-import { CONTACT_EMAIL } from "@constants";
+import { siteConfig } from "@site-config";
 
 const { t } = Astro.locals;
 ---
@@ -14,11 +14,11 @@ const { t } = Astro.locals;
       <address class="contact-wrapper">
         <p class="contact-text">{t('contact_description')}</p>
         
-        <a href={`mailto:${CONTACT_EMAIL}`} class="contact-pill">
+        <a href={`mailto:${siteConfig.contactEmail}`} class="contact-pill">
           <span class="icon-circle">
             <Icon name="email" class="icon" />
           </span>
-          <span class="email-text">{CONTACT_EMAIL}</span>
+          <span class="email-text">{siteConfig.contactEmail}</span>
         </a>
       </address>
     </Card>

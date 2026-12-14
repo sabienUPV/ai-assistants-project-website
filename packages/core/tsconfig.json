@@ -5,6 +5,7 @@
   "compilerOptions": {
     "paths": {
       "@languages": ["./src/languages.ts"],
+      "@site-config": ["./src/site.config.ts"],
       "@constants": ["./src/constants.ts"],
       "@schemas/*": ["./src/schemas/*"],
       "@markdoc-tags": ["./src/markdoc-tags.ts"],
