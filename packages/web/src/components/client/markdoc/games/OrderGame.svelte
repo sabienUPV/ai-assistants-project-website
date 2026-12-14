@@ -1,7 +1,7 @@
 <script module lang="ts">
   import type { OrderGameItem } from '@core-types/games';
 
-  // Exportamos los tipos en un bloque module separado para que el compilador no se queje
+  // Export the types in a separate module block so the compiler does not complain
   export interface GameItem extends OrderGameItem {
     id: string | number;
   }
@@ -13,7 +13,7 @@
 
   import restartIcon from '@assets/icons/restart.svg?raw';
 
-  // 1. Props usando la runa $props()
+  // 1. Props using the $props() rune
   let { 
     correctOrder = [],
     seed,
@@ -27,15 +27,15 @@
     seed?: number
   } = $props();
 
-  // 2. Estado mutable usando la runa $state()
-  // (Nota: Ignoramos el warning de Svelte 5 sobre "state_referenced_locally" porque en este caso es intencional (solo necesitamos el valor inicial de correctOrder, no un binding reactivo a correctOrder como sugiere el warning))
+  // 2. Mutable state using the $state() rune
+  // (Note: We ignore Svelte 5's "state_referenced_locally" warning because it is intentional here (we only need the initial value of correctOrder, not a reactive binding to correctOrder as the warning suggests))
   // svelte-ignore state_referenced_locally
   let currentOrder: GameItem[] = $state(
     correctOrder.length > 0 ? generateRandomOrder(seed) : []
   );
   let draggingIndex: number | null = $state(null);
 
-  // 3. Estado derivado con $derived()
+  // 3. Derived state with $derived()
   let isSuccess = $derived(isOrderSuccess(currentOrder));
 
   function isOrderSuccess(order: GameItem[]) {
@@ -43,9 +43,9 @@
       order.every((item, index) => item.id === correctOrder[index].id);
   }
 
-  // --- LÓGICA DE JUEGO ---
+  // --- GAME LOGIC ---
   function generateRandomOrder(seed?: number) {
-    // Generamos una semilla nueva para que el barajado sea distinto
+    // Generate a new seed so the shuffle is different
     let newOrder;
     let newSeed = seed;
     do {
@@ -55,10 +55,10 @@
       if (newOrder || !newSeed) newSeed = Math.floor(Math.random() * 1000000);
       newOrder = seededShuffle([...correctOrder], newSeed);
     }
-    // Si el orden barajado es igual al correcto, generamos una nueva semilla y volvemos a barajar hasta que sea distinto
+    // If the shuffled order matches the correct order, generate a new seed and shuffle again until it differs
     while (isOrderSuccess(newOrder));
 
-    // Una vez que tenemos un orden distinto al correcto, lo devolvemos para que quien llame (ya sea al principio o al reiniciar el juego) lo asigne a currentOrder
+    // Once we have an order that differs from the correct order, return it so the caller can assign it to currentOrder (either at startup or when restarting the game)
     return newOrder;
   }
 
@@ -67,7 +67,7 @@
     draggingIndex = null;
   }
 
-  // --- LÓGICA DRAG & DROP HTML5 ---
+  // --- HTML5 DRAG & DROP LOGIC ---
   function handleDragStart(event: DragEvent, index: number) {
     draggingIndex = index;
     if (event.dataTransfer) {
@@ -77,7 +77,7 @@
   }
 
   function handleDragOver(event: DragEvent, index: number) {
-    event.preventDefault(); // Necesario para permitir el drop
+    event.preventDefault(); // Required to allow the drop
     if (event.dataTransfer) {
       event.dataTransfer.dropEffect = 'move';
     }
@@ -87,7 +87,7 @@
     event.preventDefault();
     if (draggingIndex === null || draggingIndex === targetIndex) return;
 
-    // En Svelte 5, simplemente reasignar el valor dispara la reactividad
+    // In Svelte 5, simply reassigning the value triggers reactivity
     const newList = [...currentOrder];
     const [movedItem] = newList.splice(draggingIndex, 1);
     newList.splice(targetIndex, 0, movedItem);
@@ -110,7 +110,7 @@
   {/if}
 
   <ul class="drop-zone">
-    <!-- IMPORTANTE: El (item.id) es clave para que Svelte sepa qué caja animar con 'flip' -->
+    <!-- IMPORTANT: (item.id) is the key that lets Svelte know which box to animate with 'flip' -->
     {#each currentOrder as item, index (item.id)}
       <li
         class="draggable-item"

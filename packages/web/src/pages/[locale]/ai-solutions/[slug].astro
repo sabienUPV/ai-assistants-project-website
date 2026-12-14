@@ -6,10 +6,13 @@ import ContentNotInLanguagePill from '@components/entries/ContentNotInLanguagePi
 import AiDisclaimer from '@components/entries/AiDisclaimer.astro';
 import { aiTranslatedLocales } from '../../../content/ai-solutions/ai-translated-locales';
 import { getSiblingUrlPath, getUrlFriendlyVersionOfString, getUrlObjectFromPath } from '@utils/url';
+import { siteConfig } from '@site-config';
 
 export const prerender = true;
 
 export async function getStaticPaths() {
+  if (!siteConfig.features.aiSolutions) return [];
+
   let allSolutions = [];
   for (const locale of locales) {
     const { collection: solutions } = await getCollectionWithFallbacks('ai-solutions', locale);

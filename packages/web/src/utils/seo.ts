@@ -1,4 +1,4 @@
-import { PROJECT_NAME } from "@constants";
+import { siteConfig } from "@site-config";
 import type { TranslationHelper } from "@utils/translation";
 
 /**
@@ -7,7 +7,7 @@ import type { TranslationHelper } from "@utils/translation";
  * @returns The SEO title.
  */
 export function getSeoTitle(t: TranslationHelper): string {
-  return t('seo_title', false, PROJECT_NAME);
+  return t('seo_title', false, siteConfig.name);
 }
 
 /**

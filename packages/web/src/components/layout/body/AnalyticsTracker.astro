@@ -1,8 +1,14 @@
 ---
-// Define the external API endpoint hosted on your WordPress instance
+import { siteConfig } from '@site-config';
+
+// Resolve the external analytics API endpoint.
 const ANALYTICS_ENDPOINT = import.meta.env.PROD 
-  ? 'https://community.ai4pid.eu/api-visits.php' 
+  ? siteConfig.analyticsUrl
   : 'http://localhost:43212/api-visits.php'; // Or mock URL for local testing (I chose port "43212": like "4321" from the website but with a "2" at the end to avoid port conflicts with the website itself or other Astro websites such as the admin panel)
+
+if (!ANALYTICS_ENDPOINT) {
+  throw new Error('Analytics is enabled but no production analytics URL is configured.');
+}
 ---
 
 {/*

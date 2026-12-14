@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import Markdoc from '@markdoc/markdoc';
+import { siteConfig } from '../../core/src/site.config.ts';
 
 // --- CONFIGURATION ---
 // Adjust CONTENT_DIR to the folder where Keystatic saves your .mdoc files
@@ -8,6 +9,10 @@ const CONTENT_DIR = path.join(process.cwd(), '..', 'admin', 'src', 'content');
 const OUTPUT_DIR = path.join(process.cwd(), 'public', 'arasaac');
 const API_BASE = 'https://api.arasaac.org/api/pictograms';
 const API_DEFAULT_SIZE = 500; // Default size for pictograms if not specified in the content (if size is bigger, we will download the 2500px high-res version)
+
+if (!siteConfig.features.arasaac) {
+  throw new Error('ARASAAC is disabled in site.config.ts; pictogram sync is unavailable.');
+}
 
 // Detect a "--force-download" flag (or a "FORCE_DOWNLOAD" environment variable) to force re-download of all pictograms
 // Usage: `node sync-arasaac.mjs --force-download` or `FORCE_DOWNLOAD=true node sync-arasaac.mjs`

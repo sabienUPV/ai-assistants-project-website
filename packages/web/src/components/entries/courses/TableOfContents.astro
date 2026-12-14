@@ -1,8 +1,7 @@
 ---
 import { defaultLocale } from '@languages';
-import { compareCourseUnitOrder, getSlugFromEntryId, type CourseEntry } from '@utils/dynamicContent';
+import { compareCourseUnitOrder, getCollectionWithFallbacks, getSlugFromEntryId, type CourseEntry } from '@utils/dynamicContent';
 import { getSiblingUrlPath } from '@utils/url';
-import { getCollection } from 'astro:content';
 
 const { locale, t } = Astro.locals;
 
@@ -15,7 +14,7 @@ const { courses, currentUnit } = Astro.props;
 
 // Also fetch all entries from the courses collection in the default locale (if the current locale is not the default) to provide a fallback for courses that are not available in the current locale
 if (locale !== defaultLocale) {
-  const defaultLocaleCourses = await getCollection(`courses_${defaultLocale}`) as CourseEntry[];
+  const { collection: defaultLocaleCourses } = await getCollectionWithFallbacks('courses', defaultLocale);
   const missingCourses = defaultLocaleCourses.filter(defaultCourse => !courses.some(course => course.id === defaultCourse.id));
   if (missingCourses) {
     courses.push(...missingCourses);
@@ -103,12 +102,12 @@ const sortedCourses = courses.sort(compareCourseUnitOrder);
   .toc-unit-number {
     font-weight: 700;
     color: var(--color-logo-dark-grey);
-    white-space: nowrap; /* Evita que el número de unidad se parta en dos líneas */
+    white-space: nowrap; /* Prevent the unit number from wrapping onto two lines */
   }
 
   .toc-unit-title {
     flex: 1;
-    /* Evita que un título sin espacios o larguísimo estire la barra lateral a la fuerza */
+    /* Prevent a very long or unspaced title from forcibly stretching the sidebar */
     overflow-wrap: break-word;
     word-break: break-word;
   }

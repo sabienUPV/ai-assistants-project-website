@@ -2,6 +2,7 @@
 import { Font } from 'astro:assets';
 
 // Import global CSS here
+import '@styles/_theme.scss';
 import '@styles/global.scss';
 import '@styles/tooltips.css';
 
@@ -16,6 +17,7 @@ import HeadIcons from '@components/layout/head/HeadIcons.astro';
 import HeadMeta from '@components/layout/head/HeadMeta.astro';
 import HeadEasyToReadScript from '@components/layout/head/HeadEasyToReadScript.astro';
 import AnalyticsTracker from '@components/layout/body/AnalyticsTracker.astro';
+import { siteConfig } from '@site-config';
 
 const locale = Astro.currentLocale || defaultLocale;
 
@@ -43,7 +45,7 @@ const hasSidebar = Astro.slots.has('sidebar');
 
 		<HeadMeta title={title} description={description} />
 		<HeadIcons />
-    <HeadEasyToReadScript />
+    {siteConfig.features.easyRead && <HeadEasyToReadScript />}
 	</head>
 	<body id="top">
 		<SkipLink />
@@ -68,15 +70,15 @@ const hasSidebar = Astro.slots.has('sidebar');
 		<Footer />
 		<FloatingMenu />
 
-    <AnalyticsTracker />
+    {siteConfig.features.analytics && <AnalyticsTracker />}
 	</body>
 </html>
 
 <style lang="scss">
-  /* CSS Base para cuando hay un sidebar (Aplicando la técnica de 3 columnas) */
+  /* Base CSS for layouts with a sidebar (using a three-column layout) */
   .layout-with-sidebar {
     display: grid;
-    /* Columna 1: Sidebar, Columna 2: Contenido, Columna 3: Espejo vacío para centrar */
+    /* Column 1: Sidebar, Column 2: Content, Column 3: Empty mirror for centering */
     /* Note: We make the right empty column a bit shorter than the left sidebar so that it feels like the content takes some needed space for itself and doesn't look like it's not making use of available space, while keeping it looking visually centered */
     grid-template-columns: minmax(280px, 350px) minmax(0, 1000px) 140px;
     gap: 2rem;
@@ -104,18 +106,18 @@ const hasSidebar = Astro.slots.has('sidebar');
     padding: 1rem 0;
 
     /* Responsive width */
-    width: fit-content; /* Se encoge para abrazar el texto, evitando ocupar espacio vacío */
-    min-width: min(50px, 100%); /* Asegura un ancho mínimo para que sea cómodo de leer, pero usa el 100% si la pantalla es enana */
-    max-width: 100%; /* Tope de seguridad para que un título larguísimo no rompa el diseño */
+    width: fit-content; /* Shrinks to fit the text instead of occupying empty space */
+    min-width: min(50px, 100%); /* Ensures a minimum width for comfortable reading, but uses 100% if the screen is tiny */
+    max-width: 100%; /* Safety cap so an extremely long title does not break the layout */
 
     max-height: calc(100vh - 4rem);
     overflow-y: auto; /* Allow scrolling within the sidebar if it gets too long */
     z-index: 10; /* Ensure it stays above other content */
   }
 
-	/* En tablets y móviles grandes, hacemos 2 columnas en vez de 3 de forma que el contenido tome todo el espacio disponible por la derecha
-	/* (no pasa nada porque se quede descentrado por la derecha ya que como no hay mucho espacio queda bien) */
-	/* (aquí miramos el max-width a mano según cómo queda bien, no hace falta que en todo el modo tablet se vea así) */
+	/* On tablets and large phones, use 2 columns instead of 3 so the content uses all the space available on the right
+	/* (it is fine if it stays right-aligned, because there is not much space and it looks good) */
+	/* (we manually set the max-width based on how it looks; it does not need to look this way throughout tablet mode) */
   /* NOTE: Here we DON'T use the $bp-tablet variable because we manually checked at which width this "tablet-like" layout works best, and for larger phones it also looks better like this, so even though for most things we follow the $bp-tablet variable to match the Header, here we manually set it */
 	@media (max-width: 1500px) {
 		.layout-with-sidebar {
@@ -123,7 +125,7 @@ const hasSidebar = Astro.slots.has('sidebar');
 		}
 	}
 
-  /* En móviles, apilamos el TOC arriba del contenido */
+  /* On mobile, stack the TOC above the content */
   @media (max-width: $bp-mobile) {
     .layout-with-sidebar,
     html.easy-to-read .layout-with-sidebar {
@@ -138,8 +140,8 @@ const hasSidebar = Astro.slots.has('sidebar');
       max-height: none;
       margin-bottom: 2rem;
       
-      /* En vista móvil (cuando se apila arriba o abajo del contenido) 
-         sí nos interesa que recupere todo el ancho disponible */
+      /* In the mobile view (when stacked above or below the content),
+         we want it to regain the full available width */
       width: 100%;
 		}
 

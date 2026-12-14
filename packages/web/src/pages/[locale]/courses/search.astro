@@ -1,11 +1,11 @@
 ---
 import CoursesDirectory from '@components/entries/courses/CoursesDirectory.astro';
-import { locales } from '@languages';
+import { getStaticPathsForFeature } from '@utils/translation';
 
 export const prerender = true;
 
 export async function getStaticPaths() {
-  return locales.map(locale => ({ params: { locale } }));
+  return getStaticPathsForFeature('courses');
 }
 ---
 

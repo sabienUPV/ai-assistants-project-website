@@ -1,10 +1,10 @@
 type CropOption = 
-  // Forma A: Está desactivado (discriminant es false, value no existe)
+  // Form A: Disabled (discriminant is false, value does not exist)
   | { 
       discriminant: false; 
-      value?: never; // 'never' le dice a TS: "si discriminant es false, value está prohibidísimo"
+      value?: never; // 'never' tells TS: "if discriminant is false, value is forbidden"
     }
-  // Forma B: Está activado (discriminant es true, value tiene las propiedades)
+  // Form B: Enabled (discriminant is true, value has the properties)
   | { 
       discriminant: true; 
       value: {

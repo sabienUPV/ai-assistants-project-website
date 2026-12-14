@@ -42,16 +42,16 @@ const targetIndex = targetSlide - 1;
     outline: none;
   }
 
-  /* Aseguramos que el contenido interno herede bien los clicks y no se desborde */
+  /* Ensure the inner content inherits clicks correctly and does not overflow */
   .decision-content {
-    pointer-events: none; /* Evita que clicks en imágenes hijas interfieran con el onclick del botón */
+    pointer-events: none; /* Prevent clicks on child images from interfering with the button's onclick */
     display: flex;
     flex-direction: column;
     align-items: center;
     gap: 1rem;
   }
 
-  /* Anulamos márgenes extraños que pueda inyectar Markdoc al primer y último elemento */
+  /* Override unexpected margins Markdoc may inject on the first and last elements */
   .decision-content :global(> *:first-child) {
     margin-top: 0;
   }

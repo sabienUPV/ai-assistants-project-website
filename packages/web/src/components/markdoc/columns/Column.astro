@@ -6,16 +6,16 @@
   .markdoc-column {
     display: flex;
     flex-direction: column;
-    justify-content: center; /* Centra verticalmente respecto a la otra columna */
-    min-width: 0; /* Evita que los elementos internos rompan el grid */
+    justify-content: center; /* Center vertically relative to the other column */
+    min-width: 0; /* Prevent inner elements from breaking the grid */
   }
 
-  /* Si la columna contiene una imagen, centramos los elementos horizontalmente dentro de ella */
+  /* If the column contains an image, center its elements horizontally */
   .markdoc-column:has(img) {
     align-items: center;
   }
 
-  /* Quitamos el margen superior/inferior extra de las imágenes dentro de columnas para no descuadrar el centrado vertical */
+  /* Remove extra top/bottom margins from images in columns to preserve vertical centering */
   .markdoc-column :global(img),
   .markdoc-column :global(.crop-wrapper) {
     margin-block: 0.5rem;

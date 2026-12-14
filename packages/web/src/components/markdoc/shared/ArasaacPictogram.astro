@@ -1,5 +1,5 @@
 ---
-import type { ArasaacSchema } from '@schemas/common';
+import type { ArasaacSchema } from '@site-markdoc-tags';
 import { Image } from 'astro:assets';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -35,7 +35,7 @@ const imageUrl = hasLocalFile
 <style>
   .arasaac-picto {
     object-fit: contain;
-    /* Un ligero filtro para que los pictogramas queden perfectos sobre el fondo */
+    /* A subtle filter makes pictograms stand out against the background */
     filter: drop-shadow(0 4px 6px rgba(0, 0, 0, 0.1));
   }
 </style>

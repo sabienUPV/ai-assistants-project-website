@@ -32,22 +32,22 @@ const { t } = Astro.locals;
 
 <style>
   .logo {
-    /* Permitimos que se encoja la altura si el ancho lo necesita */
+    /* Allow the height to shrink if the width requires it */
     height: auto; 
-    /* Tope máximo de altura */
+    /* Maximum height */
     max-height: var(--arasaac-logo-height, 60px);
-    /* Evita que se desborde en pantallas móviles pequeñas */
+    /* Prevent overflow on small mobile screens */
     max-width: 100%; 
-    /* Si sobra espacio, se adapta a su proporción original */
+    /* If there is extra space, keep the original aspect ratio */
     width: auto; 
-    /* Mantiene las proporciones sin deformarse */
+    /* Preserve proportions without distortion */
     object-fit: contain; 
   }
 
   .copyright-notice {
-    /* Evita que el texto se desborde y se corte en pantallas pequeñas
-    (especialmente con la URL de ARASAAC, que de normal el navegador no la corta) */
-    overflow-wrap: break-word; /* 1. Respaldo para navegadores antiguos (soporte universal) */
-    overflow-wrap: anywhere; /* 2. Propiedad moderna que calcula mejor el ancho (esta línea sobreescribe la anterior si es compatible, y si es un navegador antiguo la ignora) */
+    /* Prevent text from overflowing and being clipped on small screens
+    (especially the ARASAAC URL, which browsers do not normally break) */
+    overflow-wrap: break-word; /* 1. Fallback for older browsers (universal support) */
+    overflow-wrap: anywhere; /* 2. Modern property that calculates the width better; it overrides the previous line when supported and is ignored by older browsers */
   }
 </style>

@@ -3,6 +3,7 @@ import EuLogo from '@components/shared/logos/EuLogo.astro';
 import ProjectTitle from '@components/shared/ProjectTitle.astro';
 import LocaleSelector from '@components/navigation/header/LocaleSelector.astro';
 import NavigationMenu from '@components/navigation/header/NavigationMenu.astro';
+import { siteConfig } from '@site-config';
 
 const { homeLocale: home } = Astro.locals;
 
@@ -18,12 +19,14 @@ const { includeLocaleSelector = true } = Astro.props;
         <a href={`${home()}#top`} class="title-link">
              <ProjectTitle includeLogo={true} includeSubtitle={true} class="project-title" loading="eager" />
         </a>
-        <div class="eu-logo-wrapper">
+        {siteConfig.euProject && (
+          <div class="eu-logo-wrapper">
             {/*
                 If we were loading it in renderMode="img", then we would need to add loading="eager" so that the Image component doesn't lazy load it (since we are in the Header). But since we are rendering the raw SVG directly, it will always be loaded immediately, so we don't need to add loading="eager" here.
              */}
             <EuLogo class="eu-logo" renderMode="svg" />
-        </div>
+          </div>
+        )}
     </div>
 
     <NavigationMenu class="nav-wrapper" />

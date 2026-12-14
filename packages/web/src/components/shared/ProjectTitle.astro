@@ -1,8 +1,16 @@
 ---
 import { Image } from 'astro:assets';
-import logo from '@assets/images/LOGO_AI-ASSISTANTS_NO-TEXT.svg';
+import type { ImageMetadata } from 'astro';
 import type { HTMLAttributes } from 'astro/types';
-import { PROJECT_NAME, PROJECT_NAME_FOR_SCREEN_READERS, PROJECT_SUBTITLE } from '@constants';
+import { siteConfig } from '@site-config';
+
+const logos = import.meta.glob<ImageMetadata>('@assets/images/*', { eager: true, import: 'default' });
+const logo = siteConfig.brandLogo
+  ? Object.entries(logos).find(([path]) => path.endsWith(`/${siteConfig.brandLogo}`))?.[1]
+  : undefined;
+if (siteConfig.brandLogo && !logo) {
+  throw new Error(`Configured brand logo "${siteConfig.brandLogo}" was not found in web assets.`);
+}
 
 interface Props {
   includeLogo?: boolean;
@@ -15,18 +23,17 @@ interface Props {
 const { includeLogo = false, includeSubtitle = false, loading, class: className, ...attributes } = Astro.props;
 
 // Split by the hyphen to separate "AI" and "ASSISTANTS 4PID" to show each part in a different color, as per the logo design.
-const projectNameSeparator = '-';
-const projectNameParts = PROJECT_NAME.split(projectNameSeparator, 2);
+const titleSegments = siteConfig.nameSegments ?? [siteConfig.name];
 ---
 
 <div 
   class:list={['container', { 'has-logo': includeLogo }, className]} 
   {...attributes}
 >
-  {includeLogo && (
+  {includeLogo && logo && (
     <Image 
       src={logo} 
-      alt={PROJECT_NAME} 
+      alt={siteConfig.name}
       height="120"
       class="logo"
       style="width: auto;"
@@ -35,13 +42,21 @@ const projectNameParts = PROJECT_NAME.split(projectNameSeparator, 2);
     />
   )}
   <div class="text">
-    <div class="title">
-      <span aria-hidden="true"><span class="title-first">{projectNameParts[0]}</span><span class="title-second">{projectNameSeparator}</span><span class="title-third">{projectNameParts[1]}</span></span>
-      <span class="sr-only">{PROJECT_NAME_FOR_SCREEN_READERS}</span>
+    <div class:list={['title', { 'single-segment': titleSegments.length === 1 }]}>
+      <span aria-hidden="true">
+        {titleSegments.map((segment, index) => (
+          <span class:list={['title-segment', {
+            'title-first': index === 0,
+            'title-second': index === 1,
+            'title-third': index === 2,
+          }]}>{segment}</span>
+        ))}
+      </span>
+      <span class="sr-only">{siteConfig.nameForScreenReaders}</span>
     </div>
     {includeSubtitle && (
       <p class="subtitle" lang="en">
-        {PROJECT_SUBTITLE}
+        {siteConfig.subtitle}
       </p>
     )}
   </div>
@@ -84,6 +99,10 @@ const projectNameParts = PROJECT_NAME.split(projectNameSeparator, 2);
   }
 
   .title .title-third {
+    color: var(--color-logo-medium-blue);
+  }
+
+  .title.single-segment .title-first {
     color: var(--color-logo-medium-blue);
   }
 

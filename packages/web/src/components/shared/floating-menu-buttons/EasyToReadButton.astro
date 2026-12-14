@@ -5,28 +5,28 @@ const { t } = Astro.locals;
 ---
 
 <RoundedButton class="easy-to-read-button" type="button" aria-pressed="false" label={t('easy_to_read_toggle_label')}>
-  {/* Icono de "Easy to Read" (un libro abierto) */}
+  {/* "Easy to Read" icon (an open book) */}
   <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3h6a4 4 0 0 1 4 4v14a4 4 0 0 1-4-4H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a4 4 0 0 0 4-4h6z"/></svg>
 </RoundedButton>
 
 <script>
   const easyToReadButton = document.querySelector('.easy-to-read-button');
 
-  // Al inicializar el componente, sincronizamos el aria-pressed con lo que haya en localStorage
+  // When the component initializes, sync aria-pressed with the value in localStorage
   if (localStorage.getItem('easy-to-read') === 'true') {
     easyToReadButton?.setAttribute('aria-pressed', 'true');
   }
 
   easyToReadButton && easyToReadButton.addEventListener('click', () => {
-    // Alternamos la clase global en el HTML para activar/desactivar el modo "Easy to Read"
+    // Toggle the global HTML class to enable/disable "Easy to Read" mode
     const isActive = document.documentElement.classList.toggle('easy-to-read');
-    const isActiveString = isActive.toString(); // Convertimos a string para usarlo en localStorage y ARIA
+    const isActiveString = isActive.toString(); // Convert to a string for localStorage and ARIA
 
-    // Guardamos el estado en localStorage para que persista entre páginas y sesiones
+    // Save the state in localStorage so it persists across pages and sessions
     localStorage.setItem('easy-to-read', isActiveString);
     
-    // Actualizamos el estado ARIA para los lectores de pantalla
-    // Al pasarlo a string, se actualizará dinámicamente a "true" o "false"
+    // Update the ARIA state for screen readers
+    // Converting it to a string updates it dynamically to "true" or "false"
     easyToReadButton.setAttribute('aria-pressed', isActiveString);
   });
 </script>

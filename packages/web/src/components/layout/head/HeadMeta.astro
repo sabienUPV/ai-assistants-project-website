@@ -1,5 +1,5 @@
 ---
-import { SEO_IMAGE } from '@constants';
+import { siteConfig } from '@site-config';
 import { getPlainPathNoLocale, getAbsoluteLocaleUrlFromOrigin} from '@utils/localizedUrl.ts';
 import { locales, defaultLocale } from '@languages';
 import { getAstroOriginUrl, getAstroSiteUrl, getCanonicalUrlPath, homeNoLocale } from '@utils/url.ts';
@@ -20,7 +20,7 @@ const seoDescription = getSeoDescription(t);
 const {
   title = seoTitle,
   description = seoDescription,
-  image = SEO_IMAGE,
+  image = siteConfig.seoImage,
 } = Astro.props;
 
 const siteUrl = getAstroSiteUrl(Astro); // Get the base site URL from Astro's config or fallback to the current request's origin

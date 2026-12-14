@@ -1,12 +1,12 @@
 // a11y (accessibility) utilities and constants
 
-import { PROJECT_NAME, PROJECT_NAME_FOR_SCREEN_READERS } from "@constants";
+import { siteConfig } from "@site-config";
 
 /**
  * Helper constant with accessible HTML for the project name, including a visually hidden version for screen readers.
  * @returns The accessible HTML displaying the project name
  */
-export const PROJECT_NAME_HTML = htmlTextWithScreenReaderSupport(PROJECT_NAME, PROJECT_NAME_FOR_SCREEN_READERS);
+export const PROJECT_NAME_HTML = htmlTextWithScreenReaderSupport(siteConfig.name, siteConfig.nameForScreenReaders);
 
 /**
  * Create accessible HTML that contains both the original text and a descriptive label for screen readers.

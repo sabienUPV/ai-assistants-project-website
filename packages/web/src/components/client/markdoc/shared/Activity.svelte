@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, type Snippet } from 'svelte';
   import { IS_AI_INTEGRATION_ENABLED } from '@core-utils/ai-integration';
-  import { AI_LLM_API_URL } from '@constants';
+  import { siteConfig } from '@site-config';
   import { readActivityInputs } from './activity-inputs';
 
   let {
@@ -58,8 +58,8 @@
 
     try {
       let message: string;
-      if (AI_LLM_API_URL) {
-        const response = await fetch(AI_LLM_API_URL, {
+      if (siteConfig.aiLlmApiUrl) {
+        const response = await fetch(siteConfig.aiLlmApiUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ inputs: state.inputs, context: contextForAI }),

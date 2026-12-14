@@ -8,6 +8,12 @@
 
 import Markdoc from '@markdoc/markdoc';
 import { markdocTagAttributes, type MarkdocTagDefinition } from '@markdoc-tags';
+import { siteMarkdocTagAttributes } from '@site-markdoc-tags';
+import { siteConfig } from '@site-config';
+
+const tagAttributes = siteConfig.features.arasaac
+  ? { ...markdocTagAttributes, ...siteMarkdocTagAttributes }
+  : markdocTagAttributes;
 
 export async function GET() {
   // 1. Fetch all raw .mdoc files from your content directories
@@ -28,7 +34,7 @@ export async function GET() {
 
     for (const node of ast.walk()) {
       // Check if it's a custom tag defined in our schema
-      if (node.type === 'tag' && typeof node.tag === 'string' && markdocTagAttributes[node.tag as keyof typeof markdocTagAttributes]) {
+      if (node.type === 'tag' && typeof node.tag === 'string' && tagAttributes[node.tag as keyof typeof tagAttributes]) {
         const attrCount = Object.keys(node.attributes).length;
         const currentBest = bestExamples[node.tag]?.attrCount ?? -1;
 
@@ -68,7 +74,7 @@ export async function GET() {
   }
 
   // 4. Build the JSON Schema Context dynamically
-  const tagsSchema = Object.entries<MarkdocTagDefinition>(markdocTagAttributes).map(([tag, config]) => {
+  const tagsSchema = Object.entries<MarkdocTagDefinition>(tagAttributes).map(([tag, config]) => {
     return {
       tag,
       description: config.description,

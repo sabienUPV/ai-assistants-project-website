@@ -4,13 +4,10 @@ import { getStaticPathsFromLocales as getStaticPaths } from '@utils/translation'
 export { getStaticPaths };
 
 import Layout from "@layouts/Layout.astro";
-import { 
-  IAT_NAME, IAT_ADDRESS, IAT_EMAIL, IAT_LEGAL_REP,
-  WH_NAME, WH_ADDRESS, WH_PHONE, WH_EMAIL, WH_VAT, WH_LEGAL_REP,
-  TECH_PROVIDER_NAME, getTechProviderUrlForLocale, CONTACT_EMAIL
-} from "@constants";
+import { siteConfig } from '@site-config';
 
 const { t, locale } = Astro.locals;
+const { legal, euProject, techProvider } = siteConfig;
 ---
 
 <Layout title={t('imprint_title')}>
@@ -20,53 +17,59 @@ const { t, locale } = Astro.locals;
     <section class="imprint-section">
       <h2>{t('imprint_resp_content')}</h2>
       <address class="legal-block">
-        <strong>{IAT_NAME}</strong><br />
-        {IAT_ADDRESS}<br /><br />
-        <strong>{t('imprint_email_label')}:</strong> <a href={`mailto:${IAT_EMAIL}`}>{IAT_EMAIL}</a><br />
-        <strong>{t('imprint_project_contact_label')}:</strong> <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>
+        <strong>{legal.name}</strong><br />
+        {legal.address}<br /><br />
+        <strong>{t('imprint_email_label')}:</strong> <a href={`mailto:${legal.email}`}>{legal.email}</a><br />
+        <strong>{t('imprint_project_contact_label')}:</strong> <a href={`mailto:${siteConfig.contactEmail}`}>{siteConfig.contactEmail}</a>
       </address>
       
       <p class="sub-block">
         <strong>{t('imprint_legal_rep')}:</strong><br />
-        {IAT_LEGAL_REP}
+        {legal.legalRepresentative}
       </p>
     </section>
 
-    <section class="imprint-section">
-      <p>{t('imprint_parent_org_desc')}</p>
-      
-      <address class="legal-block">
-        <strong>{WH_NAME}</strong><br />
-        {WH_ADDRESS}<br /><br />
-        <strong>{t('imprint_phone_label')}:</strong> {WH_PHONE}<br />
-        <strong>{t('imprint_email_label')}:</strong> <a href={`mailto:${WH_EMAIL}`}>{WH_EMAIL}</a>
-      </address>
+    {euProject && (
+      <section class="imprint-section">
+        <p>{t('imprint_parent_org_desc')}</p>
 
-      <p class="sub-block">
-        {t('imprint_public_law')}
-      </p>
+        <address class="legal-block">
+          <strong>{euProject.hostInstitution.name}</strong><br />
+          {euProject.hostInstitution.address}<br /><br />
+          {euProject.hostInstitution.phone && (
+            <><strong>{t('imprint_phone_label')}:</strong> {euProject.hostInstitution.phone}<br /></>
+          )}
+          <strong>{t('imprint_email_label')}:</strong> <a href={`mailto:${euProject.hostInstitution.email}`}>{euProject.hostInstitution.email}</a>
+        </address>
 
-      <p class="sub-block">
-        <strong>{t('imprint_legal_rep')}:</strong><br />
-        {WH_LEGAL_REP}
-      </p>
+        <p class="sub-block">
+          {t('imprint_public_law')}
+        </p>
 
-      <p class="sub-block">
-        <strong>{t('imprint_supervisory_title')}:</strong><br />
-        {t('imprint_supervisory_desc')}
-      </p>
+        <p class="sub-block">
+          <strong>{t('imprint_legal_rep')}:</strong><br />
+          {euProject.hostInstitution.legalRepresentative}
+        </p>
 
-      <p class="sub-block">
-        <strong>{t('imprint_vat_label')}:</strong> {WH_VAT}
-      </p>
-    </section>
+        <p class="sub-block">
+          <strong>{t('imprint_supervisory_title')}:</strong><br />
+          {t('imprint_supervisory_desc')}
+        </p>
+
+        {euProject.hostInstitution.vatNumber && (
+          <p class="sub-block">
+            <strong>{t('imprint_vat_label')}:</strong> {euProject.hostInstitution.vatNumber}
+          </p>
+        )}
+      </section>
+    )}
 
     <section class="imprint-section">
       <h2>{t('imprint_tech_title')}</h2>
       <p>
         {t('imprint_tech_desc')} 
-        <a href={getTechProviderUrlForLocale(locale)} target="_blank" rel="noopener noreferrer">
-          {TECH_PROVIDER_NAME}
+        <a href={techProvider.urlForLocale(locale)} target="_blank" rel="noopener noreferrer">
+          {techProvider.name}
         </a>.
       </p>
     </section>
@@ -77,7 +80,7 @@ const { t, locale } = Astro.locals;
       <p>{t('imprint_disclaimer_p2')}</p>
       <p>{t('imprint_copyright_p3')}</p>
       
-      <p class="eu-disclaimer">{t('eu_disclaimer')}</p>
+      {euProject && <p class="eu-disclaimer">{t('eu_disclaimer')}</p>}
     </section>
 
   </main>

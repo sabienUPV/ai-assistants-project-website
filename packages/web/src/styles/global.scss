@@ -3,36 +3,6 @@
   box-sizing: border-box;
 }
 
-:root {
-  /* Website base colors */
-  --color-background: #F4F4F4;
-  --color-primary: var(--color-logo-medium-blue);
-  --color-secondary: var(--color-dark-blue);
-  --color-tertiary: var(--color-logo-light-blue);
-  --color-text: #555555;
-  --color-text-on-secondary: var(--color-semi-transparent-white);
-  --color-link: #0066cc;
-  --color-link-hover: #26718f; /* A middle ground between the medium blue and the dark blue, for better contrast on hover */
-  --color-toggle-enabled: #309939 /* Green color for toggle buttons when enabled */;
-  
-  /* Logo palette colors */
-  --color-logo-light-blue: #A8D4DC;
-  --color-logo-medium-blue: #3BA6BC;
-  --color-logo-green: #95C11F;
-  --color-logo-dark-grey: #657176;
-
-  /* Additional colors */
-  --color-dark-blue: #15434d;
-  --color-semi-transparent-white: #FFFFFFAA;
-
-  /* Other properties */
-  --default-line-height: 1.8;
-
-  /* Include the SCSS variables from the variables.scss file as CSS variables too so that they can be used by JS as well (since JS can access CSS variables, but not SCSS variables directly since these are meant to be used only in SCSS files) */
-  /* NOTE: We use SCSS interpolation here to make sure that the SCSS variables are evaluated and their values are inserted into the CSS variables, and it doesn't output the literal string "$var" as a value for the CSS variable. (docs: https://sass-lang.com/documentation/interpolation/) */
-  --bp-mobile: #{$bp-mobile};
-  --bp-tablet: #{$bp-tablet};
-}
 html {
   background-color: var(--color-background);
 
@@ -53,9 +23,9 @@ body {
   font-weight: 400;
   color: var(--color-text);
   /* Accessibility boost: 1rem = 16px = 12pt size (set with rem for better accessibility for people that need larger font sizes), readable line height and no text justification */
-  /* (in "lectura fácil" standards they define 12pt to 14pt which is bigger than px!) */
+  /* Easy Read standards specify 12pt to 14pt, which is larger than px! */
   font-size: 1rem; /* 16px = 12pt */
-  line-height: var(--default-line-height); /* Lectura fácil recommends 1.5, but I think it's based on Microsoft Word's way of calculating line height which is different from how browsers do it. In my tests, 1.8 seems to provide a similar amount of spacing between lines as Word's 1.5, while 1.5 looks too cramped in the browser.) */
+  line-height: var(--default-line-height); /* Easy Read recommends 1.5, but I think it's based on Microsoft Word's way of calculating line height, which differs from how browsers do it. In my tests, 1.8 provides spacing similar to Word's 1.5, while 1.5 looks too cramped in the browser.) */
   text-align: left;
   overflow-x: clip; /* Prevent horizontal scrollbars from minor overflows */
 }

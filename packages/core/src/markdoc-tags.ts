@@ -4,7 +4,7 @@ import { slideAlignValues, type SlideSchema } from "./schemas/slide";
 import type { ImageContainerSchema } from "./schemas/image";
 import type { Question } from "@core-types/quiz";
 import type { MatchingGameSchema, OrderGameSchema } from "@schemas/games";
-import type { ActivitySchema, ArasaacSchema, DecisionButtonSchema, FlagSchema, TextInputSchema, YouTubeVideoSchema } from "@schemas/common";
+import type { ActivitySchema, DecisionButtonSchema, FlagSchema, TextInputSchema, YouTubeVideoSchema } from "@schemas/common";
 
 type Project = 'web' | 'admin';
 type AstroTagConfig = NonNullable<AstroMarkdocConfig['tags']>[string];
@@ -130,36 +130,6 @@ export const markdocTagAttributes = {
         description: "Alternative text for the question illustration.",
       },
     } satisfies TagAttributes<Question>,
-  },
-  arasaac: {
-    description: "Render an ARASAAC pictogram dynamically directly from their API.",
-    attributes: {
-      id: { 
-        type: String, 
-        required: true, 
-        description: "The ID of the pictogram from the ARASAAC website URL (e.g., '39705'). [How to find the ID: Go to https://arasaac.org/pictograms/search, search for the pictogram you want, click on it, and look at the URL in your browser. Example: For https://arasaac.org/pictograms/en/39705/AI, '39705' is the ID you need to use]"
-      },
-      alt: { 
-        type: String, 
-        required: true, 
-        description: "Alternative text for accessibility (e.g., 'AI brain pictogram')." 
-      },
-      size: { 
-        type: Number, 
-        description: "The width and height of the pictogram in pixels.",
-        default: 300,
-        validate: (value: number) => {
-          if (value <= 0 || value > 2500) {
-            return [{
-              id: 'invalid-arasaac-size',
-              level: 'error',
-              message: 'Size must be between 1 and 2500 pixels.'
-            }];
-          }
-          return []; // An empty array means no validation errors
-        }
-      }
-    } satisfies TagAttributes<ArasaacSchema>,
   },
   youtubeVideo: {
     description: "Insert a YouTube video into the content.",
@@ -365,10 +335,6 @@ export function getMarkdocTags(fromProject: Project = 'web'): AstroMarkdocConfig
     question: {
       ...markdocTagAttributes.question,
       render: component(getPathPrefixAcrossProjects(fromProject, 'web') + 'src/components/markdoc/quiz/Question.astro'),
-    },
-    arasaac: {
-      ...markdocTagAttributes.arasaac,
-      render: component(getPathPrefixAcrossProjects(fromProject, 'web') + 'src/components/markdoc/shared/ArasaacPictogram.astro'),
     },
     youtubeVideo: {
       ...markdocTagAttributes.youtubeVideo,

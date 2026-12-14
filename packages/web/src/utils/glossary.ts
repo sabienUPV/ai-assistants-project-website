@@ -5,9 +5,10 @@ import glossaryTermIconSvg from '@assets/icons/glossary-term.svg?raw';
 import { locales, type Locale } from '@languages';
 import { randomId } from '@utils/a11y';
 import { tForLocale } from '@utils/translation';
+import { siteConfig } from '@site-config';
 
 // Load data once (Astro optimizes this at build time)
-const glossaryEntries = await getCollection('glossary');
+const glossaryEntries = siteConfig.features.glossary ? await getCollection('glossary') : [];
 
 // Fast Glossary Lookup Map
 // { en: { term1: "definition1", term2: "definition2" }, es: { ... } }
@@ -26,6 +27,8 @@ const glossaryTermsByLanguage = glossaryEntries.reduce((acc, entry) => {
 }, {} as Record<Locale, Record<string, string>>);
 
 export function injectGlossariesHtml(locale: Locale, text: string): string {
+  if (!siteConfig.features.glossary) return text;
+
   // 1. Get all terms for this language
   const terms = glossaryTermsByLanguage[locale];
   if (!terms) return text;
@@ -65,7 +68,9 @@ export function injectGlossariesHtml(locale: Locale, text: string): string {
   return text;
 }
 
-export function getGlossaryHtmlForTermFn(locale: Locale) {
+export function getGlossaryHtmlForTermFn(locale: Locale): (term: string, containerEl?: string, textEl?: string) => string | null {
+  if (!siteConfig.features.glossary) return () => null;
+
   return (term: string, containerEl = 'span', textEl = 'span') => getGlossaryHtmlForTermInLocale(locale, term, containerEl, textEl);
 }
 export type GlossaryHelper = ReturnType<typeof getGlossaryHtmlForTermFn>;

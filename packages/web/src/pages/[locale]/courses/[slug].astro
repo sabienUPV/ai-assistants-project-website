@@ -6,6 +6,7 @@ import TableOfContents from '@components/entries/courses/TableOfContents.astro';
 import { locales } from '@languages';
 import { getCollectionWithFallbacks, getEntryOrFallbackFromSlug, getSlugFromEntryId } from '@utils/dynamicContent';
 import ContentNotInLanguagePill from '@components/entries/ContentNotInLanguagePill.astro';
+import { siteConfig } from '@site-config';
 
 export const prerender = true;
 
@@ -24,6 +25,8 @@ const { collection: allCourses } = await getCollectionWithFallbacks('courses', l
 
 // Generate static pages at build time (SSG)
 export async function getStaticPaths() {
+  if (!siteConfig.features.courses) return [];
+
   let allCourses = [];
   for (const locale of locales) {
     const { collection: courses } = await getCollectionWithFallbacks('courses', locale);

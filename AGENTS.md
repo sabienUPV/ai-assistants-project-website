@@ -33,9 +33,9 @@ The root package also provides `npm run translate:posts` and `npm run translate:
 
 Aliases are declared per workspace in its `tsconfig.json`; preserve those mappings when moving code.
 
-- `core`: `@languages`, `@constants`, `@schemas/*`, `@markdoc-tags`, `@core-utils/*`, and `@core-types/*`.
-- `web`: `@assets/*`, `@components/*`, `@layouts/*`, `@pages/*`, `@scripts/*`, `@styles/*`, `@utils/*`, plus shared core aliases. Its `@admin-assets/*` points to `packages/admin/src/assets/*`.
-- `admin`: `@admin-assets/*` points to its own `src/assets/*`, and it also defines `@styles/*` and the shared core aliases.
+- `core`: `@languages`, `@site-config`, `@site-markdoc-tags`, `@constants`, `@schemas/*`, `@markdoc-tags`, `@core-utils/*`, and `@core-types/*`.
+- `web`: `@assets/*`, `@components/*`, `@layouts/*`, `@pages/*`, `@scripts/*`, `@styles/*`, `@utils/*`, and shared core aliases including `@site-config` and `@site-markdoc-tags`. Its `@admin-assets/*` points to `packages/admin/src/assets/*`.
+- `admin`: `@admin-assets/*` points to its own `src/assets/*`, and it also defines `@styles/*` and the shared core aliases including `@site-config` and `@site-markdoc-tags`.
 
 Use aliases instead of brittle relative paths where the project already uses them. `@admin-assets` is deliberately shared by the CMS and web: Keystatic writes images under `packages/admin/src/assets/images/{posts,courses}`, while web content references those files through the same public alias.
 
@@ -45,13 +45,14 @@ Use aliases instead of brittle relative paths where the project already uses the
 - Public routes are under `packages/web/src/pages/[locale]/`; the root page detects the browser language and redirects to a localized homepage. Static locale routes use `getStaticPathsFromLocales()` or an equivalent locale-aware `getStaticPaths()`.
 - `packages/web/src/middleware.ts` sets `Astro.locals.locale`, `Astro.locals.t`, `Astro.locals.homeLocale`, and glossary helpers for pages and components. Use `Astro.locals.t()` for translated UI text rather than hardcoding interface labels.
 - Add interface strings to `packages/web/src/content/translations.csv` with a stable `id` and a value for every supported locale. Add glossary entries to `glossary.csv` with each locale's term and definition. AI-solution data is in one locale-specific CSV per language under `src/content/ai-solutions/`.
+- `siteConfig.features` controls optional courses, AI solutions, glossary, Easy Read, ARASAAC, and analytics functionality. Keep optional content collections registered with stable schemas and empty loaders when disabled; omit their generated routes and navigation links.
 - Posts and courses are stored in `packages/admin/src/content/<locale>/posts` and `courses`. The web creates a localized collection for each locale and falls back to English content when an entry is missing in the requested language. Keep corresponding entry slugs consistent across locales so fallback lookups and localized routes work.
-- `hasMarkdownFiles()` in `packages/web/src/content.config.ts` deliberately returns empty collections for missing or empty locale directories. Preserve this guard: several supported locales currently have no course files.
+- `hasMarkdownFiles()` in `packages/web/src/content.config.ts` deliberately returns empty collections for missing or empty locale directories. Preserve this guard and the courses feature gate: several supported locales currently have no course files.
 - The AI-solution CSV loader uses schema field order for its columns. Keep localized CSV columns aligned with the shared schema and with each other.
 
 ### Markdoc and interactive content
 
-- Shared tag attributes and Astro render mappings live in `packages/core/src/markdoc-tags.ts`; both `packages/web/markdoc.config.mjs` and `packages/admin/markdoc.config.mjs` use `getMarkdocTags()`. When adding or changing a tag, update its shared types/schema and attributes, its Keystatic editor component in `packages/admin/keystatic.config.ts`, and its web Astro renderer as needed.
+- The 16 generic tag attributes and Astro render mappings live in `packages/core/src/markdoc-tags.ts`; both `packages/web/markdoc.config.mjs` and `packages/admin/markdoc.config.mjs` use `getMarkdocTags()`. Site-specific tags belong in `packages/core/src/site-markdoc-tags.ts` and are composed only when their feature is enabled. When adding or changing a generic tag, update its shared types/schema and attributes, its Keystatic editor component in `packages/admin/keystatic.config.ts`, and its web Astro renderer as needed.
 - Markdoc renderer paths are relative to the consuming workspace. Preserve the `getMarkdocTags('web' | 'admin')` distinction when changing tag wiring.
 - `imageContainer` supports one image only; extra content is ignored. Keep its CMS validation and web renderer behavior aligned.
 - Use Astro components for server-rendered structure and thin wrappers around Svelte client islands in `packages/web/src/components/client/`. Svelte components use Svelte 5 runes (`$props()`, `$state()`, `$derived()`, and `$effect()`) rather than legacy component state syntax.
@@ -66,7 +67,7 @@ Use aliases instead of brittle relative paths where the project already uses the
 
 ### Keystatic CMS and assets
 
-- Keystatic creates a posts and courses collection for every supported locale, rooted at `packages/admin/src/content/<locale>/...`. Keep collection schema fields consistent with the Zod schemas in `packages/core/src/schemas`.
+- Keystatic creates a posts collection for every supported locale and course collections only when the courses feature is enabled, rooted at `packages/admin/src/content/<locale>/...`. Keep collection schema fields consistent with the Zod schemas in `packages/core/src/schemas`.
 - CMS storage defaults to local in development and cloud in production. `KEYSTATIC_STORAGE_LOCAL=true|false` overrides that choice; do not change the default or cloud project configuration casually.
 - Store course and post images under `packages/admin/src/assets/images/courses` and `posts`, respectively. Keep the CMS image `directory` and `publicPath` options aligned with the web `@admin-assets` alias and content references.
 

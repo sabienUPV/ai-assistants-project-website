@@ -3,10 +3,13 @@ import type { GetStaticPaths, Page } from "astro";
 import { getFirstLevelCourses } from '@utils/dynamicContent';
 import { locales } from "@languages";
 import CoursesDirectory from "@components/entries/courses/CoursesDirectory.astro";
+import { siteConfig } from '@site-config';
 
 export const prerender = true;
 
 export const getStaticPaths = (async function ({ paginate }) {
+  if (!siteConfig.features.courses) return [];
+
   const coursesLocalesMap = Object.fromEntries(
     await Promise.all(
       locales.map(async (currentLocale) => {
