@@ -41,7 +41,7 @@
 }
 
 /* Replicate mobile-only styles for desktop in fallback */
-@media (min-width: 850px) {
+@media (min-width: #{$bp-mobile}) {
   .mobile-only.dropdown-wrapper:not(.is-open) .dropdown-trigger {
     display: none;
   }

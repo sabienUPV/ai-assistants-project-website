@@ -8,7 +8,7 @@ export const needsDropdownPolyfill : () => boolean = () => !supportsCssAnchorPos
  */
 export async function loadDropdownPolyfill(mediaQuery?: MediaQueryList) {
   // 1. Get the URL of the CSS file using the ?url suffix
-  const cssUrl = (await import('@styles/polyfills/polyfill-dropdown.css?url')).default;
+  const cssUrl = (await import('@styles/polyfills/polyfill-dropdown.scss?url')).default;
 
   // 2. Inject the link tag manually
   if (!document.getElementById('dropdown-polyfill-css')) {
