@@ -1,9 +1,9 @@
 import { defineSiteConfig } from './types/site.js';
-import type { SiteLegalEntity, SitePartner } from './types/site.js';
+import type { SiteConfig, SiteLegalEntity, SitePartner } from './types/site.js';
 
 export type { SiteConfig, SiteConfigInput, SiteLegalEntity, SiteNavItem, SitePartner } from './types/site.js';
 
-const ai4pidPartners: SitePartner[] = [
+const partners: SitePartner[] = [
   {
     name: 'IAT',
     url: 'https://www.iat.eu',
@@ -67,8 +67,6 @@ const ai4pidPartners: SitePartner[] = [
     protectedNames: ['HURT'],
   },
 ];
-
-const partners = ai4pidPartners;
 
 const features: SiteConfig['features'] = {
   easyRead: true,
