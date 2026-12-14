@@ -11,7 +11,5 @@ $theme-colors: (
   link: #0066cc,
   link-hover: #26718f, // A middle ground between the medium blue and the dark blue, for better contrast on hover
   toggle-enabled: #309939, // Green color for toggle buttons when enabled
-  brand-segment-1: #A8D4DC,
-  brand-segment-2: #657176,
-  brand-segment-3: #3BA6BC,
+  brand-segment: (#A8D4DC, #657176, #3BA6BC),
 );

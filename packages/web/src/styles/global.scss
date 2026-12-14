@@ -1,10 +1,9 @@
 @use 'sass:color';
 @use 'sass:map';
 @use 'sass:math';
+@use 'sass:list';
+@use 'sass:meta';
 @use 'theme' as *;
-
-$header-bg: map.get($theme-colors, secondary);
-$on-header: map.get($theme-colors, text-on-secondary);
 
 @function srgb-linear($channel) {
   $normalized: math.div($channel, 255);
@@ -25,7 +24,7 @@ $on-header: map.get($theme-colors, text-on-secondary);
 }
 
 @function contrast-ratio($bg, $fg) {
-  $composited-fg: color.mix($fg, $bg, color.alpha($fg) * 100%);
+  $composited-fg: color.mix(color.change($fg, $alpha: 1), $bg, color.alpha($fg) * 100%);
   $bg-luminance: luminance($bg);
   $fg-luminance: luminance($composited-fg);
 
@@ -45,7 +44,16 @@ $on-header: map.get($theme-colors, text-on-secondary);
 
 :root {
   @each $name, $value in $theme-colors {
-    --color-#{$name}: #{$value};
+    @if $name == 'brand-segment' or meta.type-of($value) == 'list' {
+      $list-length: list.length($value);
+      @if $list-length > 0 {
+        @for $i from 1 through $list-length {
+          --color-#{$name}-#{$i}: #{list.nth($value, $i)};
+        }
+      }
+    } @else {
+      --color-#{$name}: #{$value};
+    }
   }
 
   /* Other properties */
@@ -57,12 +65,21 @@ $on-header: map.get($theme-colors, text-on-secondary);
   --bp-tablet: #{$bp-tablet};
 }
 
-/* AI4PID-specific header override: segment 2 uses --color-text-muted on light surfaces,
-   which lacks contrast against the dark --color-secondary header background. */
-/* Also redefine the subtitle color so it doesn't use the default logo subtitle color, which is too dark for the header */
 header {
+  $header-bg: map.get($theme-colors, secondary);
+  $on-header: map.get($theme-colors, text-on-secondary);
+  $segments: map.get($theme-colors, brand-segment);
+
   --color-subtitle: #{ensure-contrast($header-bg, map.get($theme-colors, text-muted), $on-header)};
-  --color-brand-segment-2: #{ensure-contrast($header-bg, map.get($theme-colors, brand-segment-2), $on-header)};
+
+  @if $segments {
+    $segments-length: list.length($segments);
+    @if $segments-length > 0 {
+      @for $i from 1 through $segments-length {
+        --color-brand-segment-#{$i}: #{ensure-contrast($header-bg, list.nth($segments, $i), $on-header, $min-ratio: 3)};
+      }
+    }
+  }
 }
 
 /* Apply border-box globally to prevent padding from affecting width */
