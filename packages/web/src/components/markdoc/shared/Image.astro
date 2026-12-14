@@ -83,19 +83,19 @@ if (!imageSrc) {
 )}
 
 <style>
-  /* EL CONTENEDOR TIENE EL TAMAÑO REAL Y AQUÍ PUEDES PONER BORDES */
+  /* THE CONTAINER HAS THE ACTUAL SIZE, AND YOU CAN ADD BORDERS HERE */
   .crop-wrapper {
     position: relative;
-    overflow: hidden; /* Esto hace de "tijeras" sobre la imagen gigante */
-    border: 1px solid #cbd5e1; /* Ahora el borde funciona a la perfección */
+    overflow: hidden; /* This acts like scissors on the oversized image */
+    border: 1px solid #cbd5e1; /* The border now works perfectly */
     border-radius: 8px;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08); /* La sombra también funciona */
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08); /* The shadow works as well */
   }
 
   .cropped-image {
-    position: absolute !important; /* Esto es vital para que la imagen se pueda mover dentro del contenedor */
-    max-width: none !important; /* Vital para que la imagen pueda crecer más allá del 100% del contenedor */
-    object-fit: fill !important; /* Esto asegura que la imagen se estire para llenar el contenedor */
+    position: absolute !important; /* This is essential so the image can move within the container */
+    max-width: none !important; /* Essential so the image can grow beyond 100% of the container */
+    object-fit: fill !important; /* This ensures the image stretches to fill the container */
 
     /* We make sure to reset the inherited margin, border and box shadow from courses/[slug].astro */
     /* (this is important because if it tries to use a margin or border, it will break the crop) */

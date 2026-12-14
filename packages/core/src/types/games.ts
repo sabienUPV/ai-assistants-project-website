@@ -6,7 +6,7 @@ export interface MatchingGamePair {
   leftText: string;
   rightText: string;
 
-  // Opcional: para pasarle la ruta de las imágenes o iconos en un futuro
+  // Optional: to pass the path to images or icons in the future
   leftImage?: string; 
   rightImage?: string;
 }

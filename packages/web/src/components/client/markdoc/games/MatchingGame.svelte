@@ -23,7 +23,7 @@
     seed?: number
   } = $props();
 
-  // La columna izquierda se queda fija, la derecha se baraja
+  // The left column stays fixed; the right column is shuffled
   // svelte-ignore state_referenced_locally
   let leftColumn = $state([...pairs]);
   
@@ -32,21 +32,21 @@
     pairs.length > 0 ? seededShuffle([...pairs], seed) : []
   );
 
-  // Estado del juego
+  // Game state
   let selectedLeft: MatchPair['id'] | null = $state(null);
   let selectedRight: MatchPair['id'] | null = $state(null);
   let matchedIds: MatchPair['id'][] = $state([]);
   let isError: boolean = $state(false);
 
-  // Condición de victoria
+  // Win condition
   let isSuccess = $derived(
     matchedIds.length === pairs.length && pairs.length > 0
   );
 
-  // Manejadores de clics
+  // Click handlers
   function handleLeftClick(id: MatchPair['id']) {
     if (matchedIds.includes(id) || isError) return;
-    // Si tocas el mismo, se deselecciona
+    // Clicking the same item deselects it
     selectedLeft = selectedLeft === id ? null : id;
     checkMatch();
   }
@@ -60,12 +60,12 @@
   function checkMatch() {
     if (selectedLeft && selectedRight) {
       if (selectedLeft === selectedRight) {
-        // ¡Acierto!
+        // Match!
         matchedIds = [...matchedIds, selectedLeft];
         selectedLeft = null;
         selectedRight = null;
       } else {
-        // Fallo: mostramos error y reseteamos tras un breve delay
+        // No match: show an error and reset after a short delay
         isError = true;
         setTimeout(() => {
           selectedLeft = null;
@@ -89,17 +89,17 @@
 <div class="matching-game">
   {#if isSuccess}
     <div class="success-message">
-      <p class="success-text">🎉 {localizedTexts?.successMessage || '¡Genial! Has emparejado todo correctamente.'}</p>
+      <p class="success-text">🎉 {localizedTexts?.successMessage || 'Great! You matched everything correctly.'}</p>
       
       <button class="restart-btn" onclick={restartGame}>
         {@html restartIcon}
-        {localizedTexts?.playAgainLabel || 'Jugar de nuevo'}
+        {localizedTexts?.playAgainLabel || 'Play Again'}
       </button>
     </div>
   {/if}
 
   <div class="columns-container">
-    <!-- COLUMNA IZQUIERDA (Pasos) -->
+    <!-- LEFT COLUMN (Steps) -->
     <div class="column left-column">
       {#each leftColumn as item (item.id)}
         <button 
@@ -119,13 +119,13 @@
             {/if}
             <span class="text">{item.leftText}</span>
           </div>
-          <!-- Círculo conector -->
+          <!-- Connector circle -->
           <div class="node right-node"></div>
         </button>
       {/each}
     </div>
 
-    <!-- COLUMNA DERECHA (Herramientas) -->
+    <!-- RIGHT COLUMN (Tools) -->
     <div class="column right-column">
       {#each rightColumn as item (item.id)}
         <button 
@@ -137,7 +137,7 @@
           onclick={() => handleRightClick(item.id)}
           aria-label={item.rightText}
         >
-          <!-- Círculo conector -->
+          <!-- Connector circle -->
           <div class="node left-node"></div>
           
           <div class="card-content">
@@ -223,7 +223,7 @@
     flex: 1;
   }
 
-  /* Nodos conectores imitando el diseño visual */
+  /* Connector nodes matching the visual design */
   .node {
     position: absolute;
     top: 50%;
@@ -243,7 +243,7 @@
     left: -12px;
   }
 
-  /* ESTADOS (Seleccionado, Acierto, Error) */
+  /* STATES (Selected, Matched, Error) */
   .match-card.is-selected {
     border-color: #3b82f6;
     background-color: #eff6ff;
@@ -281,7 +281,7 @@
     }
   }
 
-  /* Mensaje de éxito (heredado del OrderGame) */
+  /* Success message (inherited from OrderGame) */
   .success-message {
     display: flex;
     flex-direction: column;

@@ -102,12 +102,12 @@ const sortedCourses = courses.sort(compareCourseUnitOrder);
   .toc-unit-number {
     font-weight: 700;
     color: var(--color-logo-dark-grey);
-    white-space: nowrap; /* Evita que el número de unidad se parta en dos líneas */
+    white-space: nowrap; /* Prevent the unit number from wrapping onto two lines */
   }
 
   .toc-unit-title {
     flex: 1;
-    /* Evita que un título sin espacios o larguísimo estire la barra lateral a la fuerza */
+    /* Prevent a very long or unspaced title from forcibly stretching the sidebar */
     overflow-wrap: break-word;
     word-break: break-word;
   }

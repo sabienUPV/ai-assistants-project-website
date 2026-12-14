@@ -1,8 +1,8 @@
 {/*
-Script bloqueante en el HEAD (o lo más arriba posible) para evitar el parpadeo visual al navegar
-(por eso no está en EasyToReadButton.astro, que se carga después del body)
-Se ejecuta inmediatamente antes de que el navegador pinte la página
-Nota: Usamos documentElement (la etiqueta <html>) porque a veces el <body> aún no existe cuando esto se ejecuta.
+Blocking script in the HEAD (or as high as possible) to prevent visual flicker during navigation
+(that is why it is not in EasyToReadButton.astro, which loads after the body)
+It executes immediately before the browser paints the page
+Note: We use documentElement (the <html> tag) because sometimes <body> does not exist yet when this runs.
 */}
 <script is:inline>
   if (localStorage.getItem('easy-to-read') === 'true') {

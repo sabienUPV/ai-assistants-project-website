@@ -9,20 +9,20 @@
     margin: 1.5rem auto;
 
     display: grid;
-    /* Esto crea automáticamente tantas columnas como metas, y las apila en pantallas pequeñas (móviles) */
+    /* Automatically create as many columns as there are children, stacking them on small screens (mobile) */
     grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
     gap: 2rem;
     align-items: center;
   }
 
-  /* En pantallas medianas/grandes: si hay 2 columnas y una es solo imagen, que no ocupe 50% vacío */
+  /* On medium/large screens: if there are 2 columns and one contains only an image, do not leave 50% empty */
   @media (min-width: 650px) {
-    /* 1. Izquierda con imagen, derecha sin imagen (texto) */
+    /* 1. Image on the left, no image on the right (text) */
     .markdoc-columns:has(> .markdoc-column:nth-child(2):last-child):has(> .markdoc-column:first-child img):not(:has(> .markdoc-column:last-child img)) {
       grid-template-columns: auto minmax(250px, 55ch);
     }
 
-    /* 2. Izquierda sin imagen (texto), derecha con imagen */
+    /* 2. No image on the left (text), image on the right */
     .markdoc-columns:has(> .markdoc-column:nth-child(2):last-child):not(:has(> .markdoc-column:first-child img)):has(> .markdoc-column:last-child img) {
       grid-template-columns: minmax(250px, 55ch) auto;
     }

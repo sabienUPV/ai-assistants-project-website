@@ -14,10 +14,10 @@ import type { MatchingGamePair, OrderGameItem } from '@core-types/games';
 import type { ActivitySchema, DecisionButtonSchema, TextInputSchema } from '@schemas/common';
 import { slugReservedKeywordsRegex, slugReservedKeywordsMessage, courseUnitRegex, courseUnitValidationMessage } from '@schemas/validation';
 
-// 1. CREAMOS EL TIPO MAPEADO
-// Le exigimos a TS que este objeto tenga obligatoriamente todas las keys de tu Post de Zod.
-// Usamos `any` como valor porque no nos importa el tipo interno de Keystatic (fields.text, etc.),
-// solo nos importa que la KEY (title, author, pubDate) exista.
+// 1. CREATE THE MAPPED TYPE
+// We require TS to ensure that this object includes every key from your Zod Post.
+// We use `any` as the value type because the internal Keystatic type (fields.text, etc.) does not matter to us;
+// we only care that the KEY (title, author, pubDate) exists.
 type KeystaticPostSchema = {
   [K in keyof Post]: ComponentSchema; 
 } & {
@@ -29,24 +29,24 @@ type KeystaticCourseSchema = {
   content: ComponentSchema;
 };
 
-// Muy útil para arreglar nombres de archivos con tildes, espacios, mayúsculas, etc. que pueden dar problemas al subirlos a la web
+// Very useful for fixing filenames with accents, spaces, uppercase letters, etc., which can cause issues when uploading to the web
 function cleanFileName(filename: string): string {
-  // Separamos el nombre de la extensión
+  // Separate the name from the extension
   const parts = filename.split('.');
   const ext = parts.pop();
   const name = parts.join('.');
 
-  // Aplicamos un slugify básico usando regex nativo de JS
+  // Apply basic slugification using native JS regexes
   const cleanName = name
     .toLowerCase()
-    .normalize('NFD')                     // Descompone caracteres con tildes
-    .replace(/[\u0300-\u036f]/g, '')      // Elimina los acentos
-    .replace(/[^a-z0-9\s-]/g, '')         // Elimina caracteres raros
+    .normalize('NFD')                     // Decompose accented characters
+    .replace(/[\u0300-\u036f]/g, '')      // Remove diacritics
+    .replace(/[^a-z0-9\s-]/g, '')         // Remove special characters
     .trim()
-    .replace(/\s+/g, '-')                 // Cambia espacios por guiones
-    .replace(/-+/g, '-');                 // Evita guiones dobles
+    .replace(/\s+/g, '-')                 // Replace spaces with hyphens
+    .replace(/-+/g, '-');                 // Prevent double hyphens
 
-  // Devolvemos el nombre limpio con su extensión original
+  // Return the clean name with its original extension
   return `${cleanName}.${ext}`;
 }
 
@@ -117,13 +117,13 @@ const createComponents = (collectionName: string) => ({
       return React.createElement(
         'div',
         { style: { border: '2px solid #e0e0e0', borderRadius: '8px', marginBottom: '16px', backgroundColor: '#fff', overflow: 'hidden' } },
-        // 1. La cabecera con el título (Visible sin tener que editar)
+        // 1. The header with the title (visible without needing to edit it)
         React.createElement(
           'div',
           {
-            contentEditable: false, // Evita que el usuario edite el título directamente en la cabecera
+            contentEditable: false, // Prevent the user from editing the title directly in the header
             style: {
-              userSelect: 'none', // Evita que el usuario seleccione el texto por error
+              userSelect: 'none', // Prevent the user from accidentally selecting the text
               backgroundColor: '#f0f9ff',
               padding: '12px 12px',
               borderBottom: '1px solid #e0e0e0',
@@ -135,23 +135,23 @@ const createComponents = (collectionName: string) => ({
               lineHeight: 1.1, // Adjusted line height manually so that the title and the align metadata align vertically as centered as possible
             } 
           }, 
-          // Primer hijo: El título
+          // First child: The title
           React.createElement('span', {}, title || '[Untitled]'),
-          // Segundo hijo: El align (solo se renderiza si existe)
+          // Second child: Alignment (rendered only when present)
           align && React.createElement(
             'span',
             {
               style: {
-                fontWeight: 'normal', // Anula el bold del padre
-                fontStyle: 'italic',  // Cursiva
-                fontSize: '0.8em',    // Más pequeño
-                color: '#64748b'    // Opcional: un tono un poco más neutro/gris para que parezca un metadato
+                fontWeight: 'normal', // Override the parent's bold weight
+                fontStyle: 'italic',  // Italic
+                fontSize: '0.8em',    // Smaller
+                color: '#64748b'    // Optional: a slightly more neutral gray tone so it looks like metadata
               }
             },
             `(align: ${align})`
           )
         ),
-        // 2. El contenido
+        // 2. The content
         React.createElement('div', { style: { padding: '12px' } }, props.children)
       );
     }
@@ -257,9 +257,9 @@ const createComponents = (collectionName: string) => ({
           ? React.createElement(
             'div',
             {
-              contentEditable: false, // Evita que el usuario edite el título directamente en la cabecera
+              contentEditable: false, // Prevent the user from editing the title directly in the header
               style: {
-                userSelect: 'none', // Evita que el usuario seleccione el texto por error
+                userSelect: 'none', // Prevent the user from accidentally selecting the text
                 marginBottom: '1rem',
                 padding: '0.75rem',
                 backgroundColor: '#fef2f2',
@@ -535,13 +535,13 @@ const createComponents = (collectionName: string) => ({
       return React.createElement(
         'div',
         { style: { border: '2px solid #e0e0e0', borderRadius: '8px', marginBottom: '16px', backgroundColor: '#fff', overflow: 'hidden' } },
-        // 1. La cabecera con el título (Visible sin tener que editar)
+        // 1. The header with the title (visible without needing to edit it)
         React.createElement(
           'div', 
           {
-            contentEditable: false, // Evita que el usuario edite el título directamente en la cabecera
+            contentEditable: false, // Prevent the user from editing the title directly in the header
             style: {
-              userSelect: 'none', // Evita que el usuario seleccione el texto por error
+              userSelect: 'none', // Prevent the user from accidentally selecting the text
               backgroundColor: '#f0fff1',
               padding: '12px 12px',
               borderBottom: '1px solid #e0e0e0',
@@ -556,7 +556,7 @@ const createComponents = (collectionName: string) => ({
           React.createElement('span', {}, '[Go to Slide: ' + (targetSlide || 'NOT SET') + ']'),
           React.createElement('span', { style: { fontWeight: 'normal', fontStyle: 'italic', fontSize: '0.8em', color: '#64748b' } }, '(Place text or any content you want inside this button below)'),
         ),
-        // 2. El contenido
+        // 2. The content
         React.createElement('div', { style: { padding: '12px' } }, props.children)
       );
     }
@@ -664,7 +664,7 @@ const createPostCollection = (locale: Locale) => {
         // Register custom components in Markdoc options
         components: createComponents('posts'),
       }),
-    } satisfies KeystaticPostSchema, // 2. LE DECIMOS A TS QUE ESTE OBJETO DEBE CUMPLIR EL TIPO MAPEADO. SI VES "satisfies" EN ROJO, ES QUE FALTA ALGÚN CAMPO DE TU POST, REVISA EN EL PROYECTO core/src/schemas/posts.ts Y ASEGÚRATE DE QUE TODOS LOS CAMPOS ESTÉN AQUÍ
+    } satisfies KeystaticPostSchema, // 2. We tell TS that this object must satisfy the mapped type. If "satisfies" is highlighted in red, a Post field is missing. Check packages/core/src/schemas/posts.ts and make sure all fields are included here.
   });
 };
 

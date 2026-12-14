@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
 
-  // En Svelte 5, las propiedades (props) se reciben con $props()
+  // In Svelte 5, properties (props) are received with $props()
   interface Props {
     children?: Snippet;
     localizedTexts?: {
@@ -16,53 +16,53 @@
   }
   const { children, localizedTexts } : Props = $props();
 
-  // El estado interno para saber en qué diapositiva estamos (Svelte 5 usa $state)
+  // Internal state for tracking the current slide (Svelte 5 uses $state)
   let currentIndex = $state(0);
   let slidesCount = $state(0);
 
   let isCurrentSlideLocked = $state(false);
   let isNavHidden = $state(false);
 
-  // Referencia al contenedor HTML
+  // Reference to the HTML container
   let container: HTMLElement;
 
-  // Flag para no volver a leer la URL en cada recálculo del $effect
+  // Flag to avoid rereading the URL on every $effect recalculation
   let isUrlInitialized = false; 
 
-  // Función centralizada para cambiar de diapositiva de forma segura
+  // Centralized function for safely changing slides
   function jumpToSlide(index: number, updateUrl: boolean = true) {
     if (slidesCount === 0 || index === currentIndex) return;
     
-    // Clamp entre 0 y slidesCount - 1
+    // Clamp between 0 and slidesCount - 1
     let targetIndex = Math.max(0, Math.min(index, slidesCount - 1));
 
     if (targetIndex > currentIndex) {
       if (isCurrentSlideLocked) {
-        // Si la diapositiva actual está bloqueada, no podemos avanzar, así que nos quedamos en la misma diapositiva.
-        // Podemos hacer early return para evitar recalcular el DOM y actualizar la URL innecesariamente.
+        // If the current slide is locked, we cannot advance, so we stay on the same slide.
+        // We can return early to avoid recalculating the DOM and updating the URL unnecessarily.
         return;
       }
 
-      // Buscamos si hay alguna diapositiva bloqueada entre currentIndex y targetIndex
+      // Check whether there is a locked slide between currentIndex and targetIndex
       const firstLockedIndex = getFirstLockedSlideIndex(currentIndex, targetIndex);
       if (firstLockedIndex !== null) {
-        // Bloquea avanzar más allá de la primera slide bloqueada encontrada
+        // Prevent advancing past the first locked slide found
         targetIndex = firstLockedIndex;
       }
     }
 
     currentIndex = targetIndex;
 
-    // Actualizamos la URL silenciosamente (usamos índice basado en 1 para que la URL sea más humana, ej: ?slide=2)
+    // Silently update the URL (use a 1-based index to make the URL more user-friendly, e.g. ?slide=2)
     if (updateUrl && typeof window !== 'undefined') {
       const url = new URL(window.location.href);
       url.searchParams.set('slide', (currentIndex + 1).toString());
-      // replaceState no llena el historial, así no rompemos el botón de "Atrás" del navegador
+      // replaceState does not add to browser history, so it does not break the browser's "Back" button
       window.history.replaceState(null, '', url);
     }
   }
 
-  // Función que lee el DOM para encontrar la primera diapositiva bloqueada entre dos índices
+  // Read the DOM to find the first locked slide between two indices
   function getFirstLockedSlideIndex(fromIndex: number, toIndex: number): number | null {
     if (!container || toIndex <= fromIndex) return null;
     const slides = container.querySelectorAll('.markdoc-slide');
@@ -76,7 +76,7 @@
     return null;
   }
 
-  // Función que lee el DOM para saber si la diapositiva actual está bloqueada
+  // Read the DOM to check whether the current slide is locked
   function checkSlideState() {
     if (!container || slidesCount === 0) return;
     const slides = container.querySelectorAll('.markdoc-slide');
@@ -89,55 +89,55 @@
     isNavHidden = currentSlide?.dataset.hideNav === 'true';
   }
 
-  // Escuchamos la petición de viajar a una diapositiva concreta
+  // Listen for a request to navigate to a specific slide
   const handleGoToSlide = (e: Event) => {
     const customEvent = e as CustomEvent<{ index: number }>;
-    jumpToSlide(customEvent.detail.index); // El effect de debajo debería activarse al cambiar currentIndex y actualizar la visibilidad de las slides
+    jumpToSlide(customEvent.detail.index); // The effect below should run when currentIndex changes and update slide visibility
   };
 
-  // Manejador para el input numérico manual
+  // Handler for manual numeric input
   const handleManualInput = (e: Event) => {
     const target = e.currentTarget as HTMLInputElement;
     const parsedIndex = parseInt(target.value, 10);
-    const targetIndex = isFinite(parsedIndex) ? parsedIndex - 1 : -1; // Restamos 1 porque el usuario inserta un número [1..n] y currentIndex es [0..n-1]
+    const targetIndex = isFinite(parsedIndex) ? parsedIndex - 1 : -1; // Subtract 1 because users enter [1..n] while currentIndex is [0..n-1]
 
-    // Nota: No tenemos que comprobar si se pasa del límite por arriba aquí, porque jumpToSlide ya hace el clamp.
+    // Note: There is no need to check whether the value exceeds the upper bound here because jumpToSlide already clamps it.
     if (targetIndex >= 0) {
       jumpToSlide(targetIndex);
     }
     
-    // Forzamos que el input se actualice visualmente si el usuario intentó poner un número fuera de los límites,
-    // o si puso un número en formato extraño pero válido (ej. "1.0", "01") para normalizarlo
+    // Force the input to update visually if the user entered a number outside the bounds,
+    // or entered a valid but unusual format (e.g. "1.0", "01") that needs normalization
     const currentIndexTextForInput = (currentIndex + 1).toString();
     if (target.value !== currentIndexTextForInput) {
       target.value = currentIndexTextForInput;
     }
   };
 
-  // Se ejecuta cuando el componente se monta en el navegador
+  // Runs when the component mounts in the browser
   $effect(() => {
     if (!container) return;
     
-    // Buscamos todas las diapositivas estáticas generadas por Astro
+    // Find all static slides generated by Astro
     const slides = container.querySelectorAll('.markdoc-slide');
     slidesCount = slides.length;
 
-    // Leemos la URL solo la primera vez que se monta el componente
+    // Read the URL only the first time the component mounts
     if (!isUrlInitialized) {
       const params = new URLSearchParams(window.location.search);
       const slideParam = params.get('slide');
       if (slideParam) {
         const parsed = parseInt(slideParam, 10);
         if (!isNaN(parsed)) {
-          // Restamos 1 porque el usuario inserta un número [1..n] y currentIndex es [0..n-1]
-          // Pasamos updateUrl=false para no hacer un replaceState redundante en la carga inicial
+          // Subtract 1 because users enter [1..n] while currentIndex is [0..n-1]
+          // Pass updateUrl=false to avoid a redundant replaceState during initial loading
           jumpToSlide(parsed - 1, false);
         }
       }
       isUrlInitialized = true;
     }
 
-    // Lógica de visibilidad puramente DOM
+    // Visibility logic handled entirely through the DOM
     slides.forEach((slide, index) => {
       const el = slide as HTMLElement;
       if (index === currentIndex) {
@@ -150,20 +150,20 @@
       }
     });
 
-    // Añadimos un listener para escuchar los eventos de respuesta del Quiz
-    // y actualizar el estado de bloqueo de la diapositiva actual cuando el usuario responde
+    // Add a listener for Quiz response events
+    // and update the current slide's locked state when the user answers
     container.addEventListener('slidestatechanged', checkSlideState);
 
-    // También escuchamos un evento personalizado para avanzar a la siguiente diapositiva
-    // (nos sirve para que la portada del Quiz (QuizCover) pueda avanzar cuando el usuario pulsa "Play")
+    // Also listen for a custom event to advance to the next slide
+    // (this lets the Quiz cover (QuizCover) advance when the user presses "Play")
     container.addEventListener('requestnextslide', next);
 
-    // Escuchamos un evento personalizado para ir a una diapositiva concreta
-    // (nos sirve para que el QuizResults pueda volver a la portada del Quiz cuando el usuario pulsa "Jugar otra vez")
+    // Listen for a custom event to navigate to a specific slide
+    // (this lets QuizResults return to the Quiz cover when the user presses "Play Again")
     container.addEventListener('gotoslide', handleGoToSlide);
     
-    // Limpieza de los listeners al desmontar el componente
-    // (muy importante para evitar memory leaks)
+    // Clean up listeners when the component unmounts
+    // (very important to avoid memory leaks)
     return () => {
       container.removeEventListener('slidestatechanged', checkSlideState);
       container.removeEventListener('requestnextslide', next);
@@ -174,7 +174,7 @@
   function next() { jumpToSlide(currentIndex + 1); }
   function prev() { jumpToSlide(currentIndex - 1); }
 
-  // Pantalla completa: API nativa con fallback por clase CSS (iOS Safari, iframes restringidos...)
+  // Fullscreen: native API with a CSS class fallback (iOS Safari, restricted iframes...)
   let isFullscreen = $state(false);
   let isCssFullscreen = $state(false);
   let wrapperEl: HTMLElement;
@@ -197,13 +197,13 @@
     isCssFullscreen = false;
     isFullscreen = false;
     if (document.fullscreenElement) {
-      try { await document.exitFullscreen(); } catch { /* ya no estamos en pantalla completa */ }
+      try { await document.exitFullscreen(); } catch { /* we are no longer in fullscreen */ }
     }
   }
 
   $effect(() => {
     const onFullscreenChange = () => {
-      // Si hay fallback CSS activo, mantenemos el estado
+      // If the CSS fallback is active, preserve the state
       isFullscreen = document.fullscreenElement === wrapperEl || isCssFullscreen;
     };
     document.addEventListener('fullscreenchange', onFullscreenChange);
@@ -324,7 +324,7 @@
     };
   });
 
-  // Bloquea el scroll de la página mientras el fallback CSS está activo
+  // Lock page scrolling while the CSS fallback is active
   $effect(() => {
     if (!isCssFullscreen) return;
     const previous = document.body.style.overflow;
@@ -340,7 +340,7 @@
 
   function handleKeydown(e: KeyboardEvent) {
     if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
-    // Solo actuamos en pantalla completa o si el foco está dentro del slideshow
+    // Act only in fullscreen or when focus is inside the slideshow
     if (!isFullscreen && !wrapperEl?.contains(document.activeElement)) return;
     if (isEditableTarget(e.target) || isEditableTarget(document.activeElement)) return;
 
@@ -388,7 +388,7 @@
 {/snippet}
 
 <div class="slideshow-wrapper" class:is-css-fullscreen={isCssFullscreen} bind:this={wrapperEl}>
-  <!-- Contenedor estático: Astro vuelca el HTML aquí -->
+  <!-- Static container: Astro renders the HTML here -->
   <div class="slideshow-content" bind:this={container}>
     {@render children?.()}
   </div>
@@ -435,7 +435,7 @@
 </div>
 
 <style lang="scss">
-  /* Animación de entrada para que la transición entre slides HTML no sea tan seca */
+  /* Entry animation to make transitions between HTML slides less abrupt */
   @keyframes fadeIn {
     from { opacity: 0; transform: translateY(10px); }
     to { opacity: 1; transform: translateY(0); }
@@ -455,7 +455,7 @@
     }
   }
 
-  /* Integrado con tu sistema de diseño y las reglas de accesibilidad */
+  /* Integrated with the design system and accessibility rules */
   .slideshow-wrapper {
     border: 2px solid #e5e7eb;
     border-radius: 12px;
@@ -468,7 +468,7 @@
   }
 
   .slideshow-content {
-    /* Altura mínima para que los botones de navegación no salten al cambiar de slide */
+    /* Minimum height so the navigation buttons do not jump when changing slides */
     min-height: 400px;
     padding: 2rem;
     position: relative;
@@ -500,7 +500,7 @@
     font-weight: 600;
     cursor: pointer;
     transition: background-color 0.2s, opacity 0.2s;
-    /* Botones grandes para facilitar el clic (Accesibilidad) */
+    /* Large buttons for easier clicking (accessibility) */
     min-width: 130px;
     white-space: nowrap;
   }
@@ -527,7 +527,7 @@
     white-space: nowrap;
   }
 
-  /* Estilos para que el input parezca texto normal hasta que interactúas con él */
+  /* Make the input look like regular text until it is interacted with */
   .slide-input {
     font-family: inherit;
     width: 4ch;
@@ -565,7 +565,7 @@
     background-color: white;
   }
 
-  /* Botón accesible incluso cuando la navegación está oculta (portada/cierre) */
+  /* Keep the button accessible even when navigation is hidden (cover/end slide) */
   .fullscreen-btn.floating {
     position: absolute;
     top: 0.75rem;
@@ -579,7 +579,7 @@
     position: relative;
   }
 
-  /* --- PANTALLA COMPLETA --- */
+  /* --- FULLSCREEN --- */
   @mixin fullscreen-layout {
     width: 100vw;
     height: 100dvh;
@@ -621,17 +621,17 @@
 
     .navigation {
       flex-direction: column;
-      gap: 1rem; /* Añade espacio entre los elementos apilados */
+      gap: 1rem; /* Add spacing between stacked items */
       padding: 1.5rem;
     }
 
     .nav-btn {
-      width: 100%; /* Hace que los botones ocupen todo el ancho */
-      min-width: 0; /* Anula el tope de 130px que estaba rompiendo el grid */
+      width: 100%; /* Make the buttons use the full width */
+      min-width: 0; /* Remove the 130px limit that was breaking the grid */
     }
 
-    /* Opcional: Forzamos al contador a irse a la primera posición arriba del todo, 
-       así los dos botones se quedan juntos abajo. */
+    /* Optional: Move the counter to the very top,
+       so the two buttons stay together at the bottom. */
     .counter {
       order: -1; 
       padding-inline: 0;
@@ -724,7 +724,7 @@
         margin-bottom: calc(clamp(0.75rem, 1.8dvh, 1.4rem) * var(--ps));
       }
 
-      /* Evita que el último párrafo añada espacio vacío abajo y dispare scroll innecesario */
+      /* Prevent the last paragraph from adding empty space below and triggering unnecessary scrolling */
       :global(.slide-content :is(p, ul, ol, li):last-child) {
         margin-bottom: 0;
       }
@@ -844,12 +844,12 @@
 
   @media print {
     .navigation, .fullscreen-btn {
-      display: none; /* Oculta la navegación al imprimir */
+      display: none; /* Hide navigation when printing */
     }
 
     .slideshow-wrapper, .slideshow-wrapper.is-css-fullscreen {
-      border: none; /* Quita el borde al imprimir */
-      box-shadow: none; /* Quita la sombra al imprimir */
+      border: none; /* Remove the border when printing */
+      box-shadow: none; /* Remove the shadow when printing */
       position: static;
       width: auto;
       height: auto;
