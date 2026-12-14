@@ -3,36 +3,6 @@
   box-sizing: border-box;
 }
 
-:root {
-  /* Website base colors */
-  --color-background: #F4F4F4;
-  --color-primary: var(--color-logo-medium-blue);
-  --color-secondary: var(--color-dark-blue);
-  --color-tertiary: var(--color-logo-light-blue);
-  --color-text: #555555;
-  --color-text-on-secondary: var(--color-semi-transparent-white);
-  --color-link: #0066cc;
-  --color-link-hover: #26718f; /* A middle ground between the medium blue and the dark blue, for better contrast on hover */
-  --color-toggle-enabled: #309939 /* Green color for toggle buttons when enabled */;
-  
-  /* Logo palette colors */
-  --color-logo-light-blue: #A8D4DC;
-  --color-logo-medium-blue: #3BA6BC;
-  --color-logo-green: #95C11F;
-  --color-logo-dark-grey: #657176;
-
-  /* Additional colors */
-  --color-dark-blue: #15434d;
-  --color-semi-transparent-white: #FFFFFFAA;
-
-  /* Other properties */
-  --default-line-height: 1.8;
-
-  /* Include the SCSS variables from the variables.scss file as CSS variables too so that they can be used by JS as well (since JS can access CSS variables, but not SCSS variables directly since these are meant to be used only in SCSS files) */
-  /* NOTE: We use SCSS interpolation here to make sure that the SCSS variables are evaluated and their values are inserted into the CSS variables, and it doesn't output the literal string "$var" as a value for the CSS variable. (docs: https://sass-lang.com/documentation/interpolation/) */
-  --bp-mobile: #{$bp-mobile};
-  --bp-tablet: #{$bp-tablet};
-}
 html {
   background-color: var(--color-background);
 
