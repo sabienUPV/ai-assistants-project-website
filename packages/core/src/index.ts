@@ -1,4 +1,5 @@
-export * from './site.config.js';
+export { siteConfig } from './site.config.js';
+export * from './types/site.js';
 export * from './languages.js';
 export * from './markdoc-tags.js';
 export * from './utils/ai-integration.js';

@@ -16,9 +16,9 @@ function getPartnerLogo(logoPath: string): ImageMetadata {
 }
 ---
 
-{siteConfig.partners && (
+{Boolean(siteConfig.partners?.length) && (
   <div class="partners-container" {...attributes}>
-    {siteConfig.partners.map((partner) => (
+    {siteConfig.partners?.map((partner) => (
       <Partner
         href={partner.url}
         logo={getPartnerLogo(partner.logo)}

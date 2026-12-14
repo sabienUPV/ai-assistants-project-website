@@ -1,72 +1,7 @@
-export interface SitePartner {
-  name: string;
-  url: string;
-  logo: string;
-  countryKey: string;
-  roleKey?: string;
-  protectedNames: string[];
-}
+import { defineSiteConfig } from './types/site.js';
+import type { SiteLegalEntity, SitePartner } from './types/site.js';
 
-export interface SiteLegalEntity {
-  name: string;
-  address: string;
-  email: string;
-  legalRepresentative: string;
-  phone?: string;
-  vatNumber?: string;
-}
-
-export interface SiteNavItem {
-  /** Locale-relative route path (e.g., '', 'blog', 'courses'). */
-  path?: string;
-  /** Optional anchor hash without '#' (e.g., 'top', 'objectives', 'contact'). */
-  hash?: string;
-  /** Translation key resolved via Astro.locals.t(labelKey). */
-  labelKey?: string;
-  /** Literal fallback label when no translation key is used (e.g., 'Blog'). */
-  label?: string;
-  /** Optional visibility flag; defaults to true when omitted. */
-  enabled?: boolean;
-}
-
-export interface SiteConfig {
-  name: string;
-  nameSegments?: string[];
-  subtitle: string;
-  nameForScreenReaders: string;
-  seoImage: string;
-  themeColor: string;
-  copyrightYears: string;
-  contactEmail: string;
-  socialLinks: Record<string, string>;
-  techProvider: {
-    name: string;
-    urlForLocale: (locale: string) => string;
-  };
-  legal: SiteLegalEntity;
-  euProject?: {
-    grantNumber: string;
-    coordinator: SiteLegalEntity;
-    hostInstitution: SiteLegalEntity;
-    partners: SitePartner[];
-  };
-  aiLlmApiUrl?: string;
-  protectedTerms?: string[];
-  translationDomainGuidelines?: string;
-  keystaticCloudProject?: string;
-  analyticsUrl?: string;
-  brandLogo?: string;
-  partners?: SitePartner[];
-  navigation: SiteNavItem[];
-  features: {
-    easyRead: boolean;
-    arasaac: boolean;
-    courses: boolean;
-    aiSolutions: boolean;
-    glossary: boolean;
-    analytics: boolean;
-  };
-}
+export type { SiteConfig, SiteConfigInput, SiteLegalEntity, SiteNavItem, SitePartner } from './types/site.js';
 
 const ai4pidPartners: SitePartner[] = [
   {
@@ -160,12 +95,11 @@ const hostInstitution: SiteLegalEntity = {
   vatNumber: 'DE 811 358 679',
 };
 
-export const siteConfig: SiteConfig = {
+export const siteConfig = defineSiteConfig({
   name: 'AI-ASSISTANTS 4PID',
   nameSegments: ['AI', '-', 'ASSISTANTS 4PID'],
   subtitle: 'AI-Assisted Solutions for Enhancing the Independent Living of Persons with Intellectual Disabilities',
   nameForScreenReaders: 'A I Assistants For P I D',
-  seoImage: 'social-preview.png',
   themeColor: '#3BA6BC',
   copyrightYears: '2026',
   contactEmail: 'ai4pid@upv.es',
@@ -173,16 +107,11 @@ export const siteConfig: SiteConfig = {
     linkedin: 'https://www.linkedin.com/company/AI-Assistants4pid',
     github: 'https://github.com/sabienUPV/ai-assistants-project-website',
   },
-  techProvider: {
-    name: 'ITACA-SABIEN, UPV',
-    urlForLocale: (locale) => `https://www.sabien.upv.es/${locale.toLowerCase() === 'es' ? '' : 'en/'}`,
-  },
   legal: coordinator,
   euProject: {
     grantNumber: '2025-1-DE02-KA220-ADU-000360510',
     coordinator,
     hostInstitution,
-    partners: ai4pidPartners,
   },
   protectedTerms: [
     'Magic ToDo',
@@ -211,4 +140,4 @@ export const siteConfig: SiteConfig = {
     { path: 'courses', labelKey: 'nav_courses', enabled: features.courses },
     { path: 'ai-solutions', labelKey: 'nav_ai_solutions', enabled: features.aiSolutions },
   ],
-};
+});

@@ -12,6 +12,7 @@ import matter from 'gray-matter';
 import { parse as csvParse } from 'csv-parse/sync';
 import { stringify as csvStringify } from 'csv-stringify/sync';
 import { siteConfig } from '../src/site.config.js';
+import { defineSiteConfig } from '../src/types/site.js';
 import { aiSolutionSchema } from '../src/schemas/ai-solutions.js';
 import { postSchema } from '../src/schemas/posts.js';
 import { commaSeparatedList, getCsvParserOptions, getCsvSchemaMetadata, withMeta } from '../src/schemas/helpers.js';
@@ -34,7 +35,41 @@ const hadProtectedTerms = siteConfig.protectedTerms !== undefined;
 const protectedTerms = (siteConfig.protectedTerms ??= []);
 const partnerNames = siteConfig.partners?.flatMap((partner) => partner.protectedNames) ?? [];
 
+function testSiteConfigDefaults() {
+  const config = defineSiteConfig({
+    name: 'Template',
+    subtitle: 'A template site',
+    nameForScreenReaders: 'Template',
+    themeColor: '#000000',
+    copyrightYears: '2026',
+    contactEmail: 'contact@example.com',
+    socialLinks: {},
+    legal: {
+      name: 'Example Entity',
+      address: 'Example Address',
+      email: 'legal@example.com',
+      legalRepresentative: 'Example Representative',
+    },
+    features: { courses: true },
+  });
+
+  assert.strictEqual(config.seoImage, 'social-preview.png');
+  assert.strictEqual(config.techProvider.name, 'ITACA-SABIEN, UPV');
+  assert.strictEqual(config.techProvider.urlForLocale('es'), 'https://www.sabien.upv.es/');
+  assert.strictEqual(config.techProvider.urlForLocale('fr'), 'https://www.sabien.upv.es/en/');
+  assert.deepStrictEqual(config.features, {
+    easyRead: false,
+    arasaac: false,
+    courses: true,
+    aiSolutions: false,
+    glossary: false,
+    analytics: false,
+  });
+  assert.deepStrictEqual(config.navigation, []);
+}
+
 async function testAll() {
+  testSiteConfigDefaults();
   const testDir = await fs.mkdtemp(path.join(os.tmpdir(), 'llm-translator-test-'));
   const originalFetch = globalThis.fetch;
   const originalEnv = { ...process.env };

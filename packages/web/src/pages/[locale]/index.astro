@@ -26,7 +26,7 @@ const seoTitle = getSeoTitle(t);
 	<section id="objectives">
 		<Objectives />
 	</section>
-	{siteConfig.partners && (
+	{Boolean(siteConfig.partners?.length) && (
 		<section id="partners">
 			<h2>{t('nav_partners')}</h2>
 			<p>{t('partners_subtitle')}</p>
