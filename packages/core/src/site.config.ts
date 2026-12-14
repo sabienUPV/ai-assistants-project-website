@@ -16,6 +16,19 @@ export interface SiteLegalEntity {
   vatNumber?: string;
 }
 
+export interface SiteNavItem {
+  /** Locale-relative route path (e.g., '', 'blog', 'courses'). */
+  path?: string;
+  /** Optional anchor hash without '#' (e.g., 'top', 'objectives', 'contact'). */
+  hash?: string;
+  /** Translation key resolved via Astro.locals.t(labelKey). */
+  labelKey?: string;
+  /** Literal fallback label when no translation key is used (e.g., 'Blog'). */
+  label?: string;
+  /** Optional visibility flag; defaults to true when omitted. */
+  enabled?: boolean;
+}
+
 export interface SiteConfig {
   name: string;
   nameSegments?: string[];
@@ -44,6 +57,7 @@ export interface SiteConfig {
   analyticsUrl?: string;
   brandLogo?: string;
   partners?: SitePartner[];
+  navigation: SiteNavItem[];
   features: {
     easyRead: boolean;
     arasaac: boolean;
@@ -119,6 +133,17 @@ const ai4pidPartners: SitePartner[] = [
   },
 ];
 
+const partners = ai4pidPartners;
+
+const features: SiteConfig['features'] = {
+  easyRead: true,
+  arasaac: true,
+  courses: true,
+  aiSolutions: true,
+  glossary: true,
+  analytics: true,
+};
+
 const coordinator: SiteLegalEntity = {
   name: 'Institut Arbeit und Technik',
   address: 'Munscheidstraße 14, 45886 Gelsenkirchen, Deutschland',
@@ -174,13 +199,16 @@ export const siteConfig: SiteConfig = {
   keystaticCloudProject: 'ai-assistants-4-pid/ai4pid-web',
   analyticsUrl: 'https://community.ai4pid.eu/api-visits.php',
   brandLogo: 'LOGO_AI-ASSISTANTS_NO-TEXT.svg',
-  partners: ai4pidPartners,
-  features: {
-    easyRead: true,
-    arasaac: true,
-    courses: true,
-    aiSolutions: true,
-    glossary: true,
-    analytics: true,
-  },
+  partners,
+  features,
+  navigation: [
+    { path: '', hash: 'top', labelKey: 'nav_home' },
+    { path: '', hash: 'objectives', labelKey: 'nav_objectives' },
+    { path: '', hash: 'partners', labelKey: 'nav_partners', enabled: Boolean(partners?.length) },
+    { path: '', hash: 'contact', labelKey: 'nav_contact' },
+    { path: '', hash: 'resources', labelKey: 'nav_resources' },
+    { path: 'blog', label: 'Blog' }, // "Blog" is a proper noun and is commonly left untranslated in many languages, so we can keep it as "Blog" across all locales for better recognition
+    { path: 'courses', labelKey: 'nav_courses', enabled: features.courses },
+    { path: 'ai-solutions', labelKey: 'nav_ai_solutions', enabled: features.aiSolutions },
+  ],
 };
