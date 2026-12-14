@@ -4,7 +4,7 @@
 
 This repository is an Astro-based, multilingual website and content-management system for the AI-ASSISTANTS 4PID project. Its architecture is designed to remain domain-agnostic so the monorepo can be reused as a template for similar future projects. Keep shared functionality reusable and avoid duplicating schemas, language definitions, or Markdoc contracts across workspaces. Keep project-specific content and configuration separate from reusable implementation.
 
-- `packages/core` is the shared TypeScript package. It owns supported locales, constants, content schemas, Markdoc tag definitions, core types, and the local-LLM translation CLI.
+- `packages/core` is the shared TypeScript package. It owns supported locales, site configuration, content schemas, Markdoc tag definitions, core types, and the local-LLM translation CLI.
 - `packages/web` is the public, statically generated Astro website. It consumes shared core definitions and reads editorial `.mdoc` content and images from `packages/admin`.
 - `packages/admin` is the Astro/Keystatic CMS. It edits localized posts and courses and stores their Markdoc files and images in its own `src/content` and `src/assets` directories.
 - `packages/web` and `packages/admin` both depend on the `@sabien-upv-astro-cms/core` npm workspace. Make shared schema or tag changes in `core`, then update any dependent CMS editor and web renderer.
@@ -33,7 +33,7 @@ The root package also provides `npm run translate:posts` and `npm run translate:
 
 Aliases are declared per workspace in its `tsconfig.json`; preserve those mappings when moving code.
 
-- `core`: `@languages`, `@site-config`, `@site-markdoc-tags`, `@constants`, `@schemas/*`, `@markdoc-tags`, `@core-utils/*`, and `@core-types/*`.
+- `core`: `@languages`, `@site-config`, `@site-markdoc-tags`, `@schemas/*`, `@markdoc-tags`, `@core-utils/*`, and `@core-types/*`.
 - `web`: `@assets/*`, `@components/*`, `@layouts/*`, `@pages/*`, `@scripts/*`, `@styles/*`, `@utils/*`, and shared core aliases including `@site-config` and `@site-markdoc-tags`. Its `@admin-assets/*` points to `packages/admin/src/assets/*`.
 - `admin`: `@admin-assets/*` points to its own `src/assets/*`, and it also defines `@styles/*` and the shared core aliases including `@site-config` and `@site-markdoc-tags`.
 

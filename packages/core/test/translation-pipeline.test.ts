@@ -11,12 +11,7 @@ import { z } from 'astro/zod';
 import matter from 'gray-matter';
 import { parse as csvParse } from 'csv-parse/sync';
 import { stringify as csvStringify } from 'csv-stringify/sync';
-import {
-  PARTNER_NAMES,
-  PROJECT_NAME,
-  PROTECTED_TERMS,
-  TRANSLATION_DOMAIN_GUIDELINES,
-} from '../src/constants.js';
+import { siteConfig } from '../src/site.config.js';
 import { aiSolutionSchema } from '../src/schemas/ai-solutions.js';
 import { postSchema } from '../src/schemas/posts.js';
 import { commaSeparatedList, getCsvParserOptions, getCsvSchemaMetadata, withMeta } from '../src/schemas/helpers.js';
@@ -34,6 +29,9 @@ import { resolveTranslationConfig } from '../src/utils/llm-translator/config.js'
 import { chatCompletion, chatCompletionsUrl, RETRY_DELAYS_MS, retryTransient, TransientRequestError } from '../src/utils/llm-translator/client.js';
 import { strictMessages } from '../src/utils/llm-translator/modes/strict.js';
 import { translateStructuredObject } from '../src/utils/llm-translator/translator.js';
+
+const protectedTerms = siteConfig.protectedTerms ?? [];
+const partnerNames = siteConfig.partners?.flatMap((partner) => partner.protectedNames) ?? [];
 
 async function testAll() {
   const testDir = await fs.mkdtemp(path.join(os.tmpdir(), 'llm-translator-test-'));
@@ -735,7 +733,7 @@ Write your answer.
   assert.strictEqual(prompts.length, 2, 'The activity content and unprotected label are translated');
 
   // Protected terms are ordered longest first without mutating project configuration.
-  const originalTerms = [...PROTECTED_TERMS];
+  const originalTerms = [...protectedTerms];
   const requests: string[] = [];
   globalThis.fetch = async (_url, init) => {
     const body = JSON.parse(String(init?.body)) as { messages: { content: string }[] };
@@ -745,7 +743,7 @@ Write your answer.
   };
   try {
     // Patterns are initialized at import time, so load separate modules for each configuration.
-    PROTECTED_TERMS.splice(0);
+    protectedTerms.splice(0);
     const emptyModulePath = '../src/utils/llm-translator/translator.js?empty-protected-terms';
     const emptyTranslator: typeof import('../src/utils/llm-translator/translator.js') = await import(emptyModulePath);
     assert(!emptyTranslator.PROTECTED_PATTERNS.some(pattern => pattern.source.startsWith('(?<!')));
@@ -753,10 +751,10 @@ Write your answer.
     assert.strictEqual(requests[0], 'Explain xylo-wise and xylo.');
 
     const syntheticTerms = ['xylo', 'xylo-wise', 'C++'];
-    PROTECTED_TERMS.push(...syntheticTerms);
+    protectedTerms.push(...syntheticTerms);
     const customModulePath = '../src/utils/llm-translator/translator.js?custom-protected-terms';
     const customTranslator: typeof import('../src/utils/llm-translator/translator.js') = await import(customModulePath);
-    assert.deepStrictEqual(PROTECTED_TERMS, syntheticTerms, 'Building patterns must not reorder the configured terms');
+    assert.deepStrictEqual(protectedTerms, syntheticTerms, 'Building patterns must not reorder the configured terms');
     const termPatterns = customTranslator.PROTECTED_PATTERNS.filter(pattern => pattern.source.startsWith('(?<!'));
     assert.deepStrictEqual(termPatterns.map(pattern => pattern.source), [
       '(?<![\\p{L}\\p{N}])xylo-wise(?![\\p{L}\\p{N}])',
@@ -776,7 +774,7 @@ Write your answer.
     assert.strictEqual(normalizedRequest, 'Explain <PLACEHOLDER>, <PLACEHOLDER>; axylo xylo2 éxylo xyloñ <PLACEHOLDER> C--.');
     assert.strictEqual(result, `${text} xylo-wise`);
   } finally {
-    PROTECTED_TERMS.splice(0, PROTECTED_TERMS.length, ...originalTerms);
+    protectedTerms.splice(0, protectedTerms.length, ...originalTerms);
     globalThis.fetch = originalFetch;
   }
 
@@ -1241,15 +1239,16 @@ async function testChatPipeline() {
     assert.deepEqual(requests[1].body.messages.map(message => message.role), ['system', 'user']);
     assert.match(requests[1].body.messages[0].content, /CSV field: description/);
     const generalPrompt = requests[1].body.messages[0].content;
-    for (const configuredName of new Set([PROJECT_NAME, ...PARTNER_NAMES, ...PROTECTED_TERMS])) {
+    for (const configuredName of new Set([siteConfig.name, ...partnerNames, ...protectedTerms])) {
       assert(generalPrompt.includes(configuredName), `General mode includes configured term "${configuredName}"`);
     }
     assert.match(generalPrompt, /target-language equivalents from the supplied glossary/);
     assert.match(generalPrompt, /grammatical agreement around acronyms and glossary terms/);
     assert.match(generalPrompt, /articles, grammatical gender, contractions or elisions, case inflections/);
     assert.match(generalPrompt, /native target-language pluralization rather than English "-s" suffixes/);
-    if (TRANSLATION_DOMAIN_GUIDELINES.trim()) {
-      assert(generalPrompt.includes(TRANSLATION_DOMAIN_GUIDELINES));
+    const translationDomainGuidelines = siteConfig.translationDomainGuidelines ?? '';
+    if (translationDomainGuidelines.trim()) {
+      assert(generalPrompt.includes(translationDomainGuidelines));
     } else {
       assert(!generalPrompt.includes('TRANSLATION_DOMAIN_GUIDELINES'));
     }
@@ -1263,7 +1262,7 @@ async function testChatPipeline() {
     assert(!strictFormattingRequest.includes('**') && !strictFormattingRequest.includes('`'));
     assert(!strictFormattingRequest.includes('surrounding context'));
     assert(PLACEHOLDER_REGEX.test(strictFormattingRequest), 'Strict mode protects formatting delimiters');
-    const strictBrand = PROTECTED_TERMS.find(term => /\s\p{Lu}{2,}$/u.test(term)) ?? PROTECTED_TERMS[0];
+    const strictBrand = protectedTerms.find(term => /\s\p{Lu}{2,}$/u.test(term)) ?? protectedTerms[0];
     assert(strictBrand, 'At least one configured protected term is available for the test');
     const strictBrandText = `${strictBrand} supports a feature.`;
     assert.equal(await translateText(strictBrandText, 'en', 'fr', {

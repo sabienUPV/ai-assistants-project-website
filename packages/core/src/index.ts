@@ -1,4 +1,3 @@
-export * from './constants.js';
 export * from './site.config.js';
 export * from './languages.js';
 export * from './markdoc-tags.js';
