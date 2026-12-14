@@ -89,7 +89,7 @@
     align-items: baseline;
     gap: 0.5rem;
     font-size: 3rem;
-    color: var(--color-logo-dark-grey);
+    color: var(--color-text-muted);
   }
 
   .score-number {

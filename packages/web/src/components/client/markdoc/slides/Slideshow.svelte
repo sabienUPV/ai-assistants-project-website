@@ -506,11 +506,11 @@
   }
 
   .nav-btn:hover:not(:disabled) {
-    background-color: var(--color-dark-blue);
+    background-color: var(--color-secondary);
   }
 
   .nav-btn:disabled {
-    background-color: var(--color-logo-dark-grey);
+    background-color: var(--color-text-muted);
     opacity: 0.5;
     cursor: not-allowed;
   }
@@ -522,7 +522,7 @@
     gap: 0.3rem;
     font-size: 1.2rem;
     font-weight: bold;
-    color: var(--color-logo-dark-grey);
+    color: var(--color-text-muted);
     padding-inline: 1rem;
     white-space: nowrap;
   }
@@ -534,7 +534,7 @@
     text-align: right;
     font-size: 1.2rem;
     font-weight: bold;
-    color: var(--color-logo-dark-grey);
+    color: var(--color-text-muted);
     background-color: transparent;
     border: 2px solid #cbd5e1;
     border-radius: 6px;
@@ -554,7 +554,7 @@
     margin-inline-start: 0.5rem;
     padding: 0.4rem;
     background: transparent;
-    color: var(--color-logo-dark-grey);
+    color: var(--color-text-muted);
     border: 2px solid #cbd5e1;
     border-radius: 6px;
     cursor: pointer;

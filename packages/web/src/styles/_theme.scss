@@ -1,24 +1,20 @@
 :root {
   /* Website base colors */
   --color-background: #F4F4F4;
-  --color-primary: var(--color-logo-medium-blue);
-  --color-secondary: var(--color-dark-blue);
-  --color-tertiary: var(--color-logo-light-blue);
+  --color-primary: #3BA6BC;
+  --color-secondary: #15434d;
+  --color-tertiary: #A8D4DC;
+  --color-accent: #95C11F;
   --color-text: #555555;
-  --color-text-on-secondary: var(--color-semi-transparent-white);
+  --color-text-muted: #657176;
+  --color-text-on-secondary: #FFFFFFAA;
   --color-link: #0066cc;
   --color-link-hover: #26718f; /* A middle ground between the medium blue and the dark blue, for better contrast on hover */
   --color-toggle-enabled: #309939 /* Green color for toggle buttons when enabled */;
 
-  /* Logo palette colors */
-  --color-logo-light-blue: #A8D4DC;
-  --color-logo-medium-blue: #3BA6BC;
-  --color-logo-green: #95C11F;
-  --color-logo-dark-grey: #657176;
-
-  /* Additional colors */
-  --color-dark-blue: #15434d;
-  --color-semi-transparent-white: #FFFFFFAA;
+  --color-brand-segment-1: var(--color-tertiary);
+  --color-brand-segment-2: var(--color-text-muted);
+  --color-brand-segment-3: var(--color-primary);
 
   /* Other properties */
   --default-line-height: 1.8;
@@ -27,4 +23,10 @@
   /* NOTE: We use SCSS interpolation here to make sure that the SCSS variables are evaluated and their values are inserted into the CSS variables, and it doesn't output the literal string "$var" as a value for the CSS variable. (docs: https://sass-lang.com/documentation/interpolation/) */
   --bp-mobile: #{$bp-mobile};
   --bp-tablet: #{$bp-tablet};
+}
+
+/* AI4PID-specific header override: segment 2 uses --color-text-muted on light surfaces,
+   which lacks contrast against the dark --color-secondary header background. */
+header {
+  --color-brand-segment-2: var(--color-text-on-secondary);
 }

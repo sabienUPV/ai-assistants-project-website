@@ -157,7 +157,7 @@
     gap: 1rem;
     padding: 1rem;
     background-color: var(--color-background, #ffffff);
-    border: 2px solid var(--color-logo-light-blue, #cce0f5);
+    border: 2px solid var(--color-tertiary, #cce0f5);
     border-radius: 8px;
     cursor: grab;
     user-select: none;
@@ -181,7 +181,7 @@
   }
 
   .drag-handle {
-    color: var(--color-logo-dark-grey, #666);
+    color: var(--color-text-muted, #666);
     display: flex;
     align-items: center;
     justify-content: center;

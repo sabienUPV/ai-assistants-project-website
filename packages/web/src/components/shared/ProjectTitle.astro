@@ -42,14 +42,10 @@ const titleSegments = siteConfig.nameSegments ?? [siteConfig.name];
     />
   )}
   <div class="text">
-    <div class:list={['title', { 'single-segment': titleSegments.length === 1 }]}>
+    <div class="title">
       <span aria-hidden="true">
         {titleSegments.map((segment, index) => (
-          <span class:list={['title-segment', {
-            'title-first': index === 0,
-            'title-second': index === 1,
-            'title-third': index === 2,
-          }]}>{segment}</span>
+          <span class="title-segment" style={`--segment-color: var(--color-brand-segment-${index + 1}, var(--color-primary));`}>{segment}</span>
         ))}
       </span>
       <span class="sr-only">{siteConfig.nameForScreenReaders}</span>
@@ -90,20 +86,8 @@ const titleSegments = siteConfig.nameSegments ?? [siteConfig.name];
     line-height: 1.1;
   }
 
-  .title .title-first {
-    color: var(--color-logo-light-blue);
-  }
-
-  .title .title-second {
-    color: var(--color-subtitle, var(--color-logo-dark-grey));
-  }
-
-  .title .title-third {
-    color: var(--color-logo-medium-blue);
-  }
-
-  .title.single-segment .title-first {
-    color: var(--color-logo-medium-blue);
+  .title-segment {
+    color: var(--segment-color);
   }
 
   .subtitle {
@@ -112,8 +96,8 @@ const titleSegments = siteConfig.nameSegments ?? [siteConfig.name];
     font-size: 0.6em;
     font-weight: normal;
     line-height: 1.1;
-    /* Here we default to --color-logo-dark-grey and NOT --color-text, since --color-logo-dark-grey is the official grey color of the logo palette, while we use --color-text as a darker grey for general text since it has better contrast with the background. */
-    color: var(--color-subtitle, var(--color-logo-dark-grey));
+    /* Here we default to --color-text-muted and NOT --color-text, since --color-text-muted is the official grey color of the logo palette, while we use --color-text as a darker grey for general text since it has better contrast with the background. */
+    color: var(--color-subtitle, var(--color-text-muted));
 
     /* Limit the width of the subtitle so it wraps nicely and it's not a super long line */
     max-width: 30ch;
@@ -136,7 +120,7 @@ const titleSegments = siteConfig.nameSegments ?? [siteConfig.name];
 
     /* Make all the title colored in medium blue for better contrast in print, since the light blue is too light to be seen in print */
     .title * {
-      color: var(--color-logo-medium-blue) !important;
+      color: var(--color-primary) !important;
     }
 
     /* Make the subtitle in the text color for better contrast in print, since the grey is too light to be seen in print */

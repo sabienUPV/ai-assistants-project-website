@@ -203,8 +203,7 @@
   }
   .card-keywords .keyword {
     display: inline-block;
-    background-color: var(--color-logo-light-grey);
-    color: var(--color-logo-dark-grey);
+    color: var(--color-text-muted);
     font-size: 0.75rem;
     font-weight: 500;
     padding: 0.2rem 0.5rem;
@@ -231,7 +230,7 @@
   }
   .card-subtitle {
     font-size: 0.85rem;
-    color: var(--color-logo-dark-grey);
+    color: var(--color-text-muted);
     margin-bottom: 1rem;
   }
   .card-excerpt {
