@@ -1,3 +1,70 @@
+@use 'sass:color';
+@use 'sass:map';
+@use 'sass:math';
+@use 'theme' as *;
+
+$header-bg: map.get($theme-colors, secondary);
+$on-header: map.get($theme-colors, text-on-secondary);
+
+@function srgb-linear($channel) {
+  $normalized: math.div($channel, 255);
+
+  @if $normalized <= 0.04045 {
+    @return math.div($normalized, 12.92);
+  } @else {
+    @return math.pow(math.div($normalized + 0.055, 1.055), 2.4);
+  }
+}
+
+@function luminance($col) {
+  $red: srgb-linear(color.channel($col, 'red', $space: rgb));
+  $green: srgb-linear(color.channel($col, 'green', $space: rgb));
+  $blue: srgb-linear(color.channel($col, 'blue', $space: rgb));
+
+  @return (0.2126 * $red) + (0.7152 * $green) + (0.0722 * $blue);
+}
+
+@function contrast-ratio($bg, $fg) {
+  $composited-fg: color.mix($fg, $bg, color.alpha($fg) * 100%);
+  $bg-luminance: luminance($bg);
+  $fg-luminance: luminance($composited-fg);
+
+  @return math.div(
+    math.max($bg-luminance, $fg-luminance) + 0.05,
+    math.min($bg-luminance, $fg-luminance) + 0.05
+  );
+}
+
+@function ensure-contrast($bg, $preferred, $fallback, $min-ratio: 4.5) {
+  @if contrast-ratio($bg, $preferred) >= $min-ratio {
+    @return $preferred;
+  } @else {
+    @return $fallback;
+  }
+}
+
+:root {
+  @each $name, $value in $theme-colors {
+    --color-#{$name}: #{$value};
+  }
+
+  /* Other properties */
+  --default-line-height: 1.8;
+
+  /* Include the SCSS variables from the variables.scss file as CSS variables too so that they can be used by JS as well (since JS can access CSS variables, but not SCSS variables directly since these are meant to be used only in SCSS files) */
+  /* NOTE: We use SCSS interpolation here to make sure that the SCSS variables are evaluated and their values are inserted into the CSS variables, and it doesn't output the literal string "$var" as a value for the CSS variable. (docs: https://sass-lang.com/documentation/interpolation/) */
+  --bp-mobile: #{$bp-mobile};
+  --bp-tablet: #{$bp-tablet};
+}
+
+/* AI4PID-specific header override: segment 2 uses --color-text-muted on light surfaces,
+   which lacks contrast against the dark --color-secondary header background. */
+/* Also redefine the subtitle color so it doesn't use the default logo subtitle color, which is too dark for the header */
+header {
+  --color-subtitle: #{ensure-contrast($header-bg, map.get($theme-colors, text-muted), $on-header)};
+  --color-brand-segment-2: #{ensure-contrast($header-bg, map.get($theme-colors, brand-segment-2), $on-header)};
+}
+
 /* Apply border-box globally to prevent padding from affecting width */
 *, *::before, *::after {
   box-sizing: border-box;
