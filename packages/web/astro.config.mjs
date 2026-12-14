@@ -1,6 +1,7 @@
 // @ts-check
 import { defineConfig, fontProviders } from 'astro/config';
 import { defaultLocale, localeRegionCodes, locales } from '../core/src/languages';
+import { siteConfig } from '../core/src/site.config';
 
 import icon from 'astro-icon';
 
@@ -8,6 +9,23 @@ import markdoc from '@astrojs/markdoc';
 import svelte from '@astrojs/svelte';
 
 import sitemap from '@astrojs/sitemap';
+
+const remotePatterns = [
+  ...(siteConfig.features.arasaac ? [
+    // We allow loading images from the ARASAAC API, which provides pictograms for our courses
+    {
+      protocol: 'https',
+      hostname: 'api.arasaac.org',
+      port: '',
+      pathname: '/api/pictograms/**',
+    },
+  ] : []),
+  // We allow loading images from YouTube, which provides thumbnails for our YouTube videos
+  {
+    protocol: 'https',
+    hostname: 'i.ytimg.com',
+  },
+];
 
 // https://astro.build/config
 export default defineConfig({
@@ -43,20 +61,7 @@ export default defineConfig({
   },
 
   image: {
-    remotePatterns: [
-      // We allow loading images from the ARASAAC API, which provides pictograms for our courses
-      {
-        protocol: 'https',
-        hostname: 'api.arasaac.org',
-        port: '',
-        pathname: '/api/pictograms/**',
-      },
-      // We allow loading images from YouTube, which provides thumbnails for our YouTube videos
-      {
-        protocol: 'https',
-        hostname: 'i.ytimg.com', 
-      },
-    ],
+    remotePatterns,
   },
 
   integrations: [icon({

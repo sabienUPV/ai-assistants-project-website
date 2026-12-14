@@ -3,6 +3,8 @@ import { block, inline, repeating, wrapper } from '@keystatic/core/content-compo
 import type { Post } from '@schemas/posts';
 import { type Course } from '@schemas/courses';
 import { markdocTagAttributes } from '@markdoc-tags';
+import { siteMarkdocTagAttributes } from '@site-markdoc-tags';
+import { siteConfig } from '@site-config';
 import React from 'react';
 import { locales, type Locale } from '@languages';
 import { slideAlignValues, type SlideSchema } from '@schemas/slide';
@@ -373,40 +375,47 @@ const createComponents = (collectionName: string) => ({
       );
     }
   }),
-  arasaac: block({
-    label: 'ARASAAC Pictogram',
-    description: markdocTagAttributes.arasaac.description,
-    schema: {
-      id: fields.text(
-        {
-          label: 'ID',
-          validation: { isRequired: true },
-          description: markdocTagAttributes.arasaac.attributes.id.description,
-        }),
-      alt: fields.text({ label: 'Alternative Text', validation: { isRequired: true } }),
-      size: fields.number({ label: 'Size (px)', validation: { min: 1, max: 2500 }, defaultValue: markdocTagAttributes.arasaac.attributes.size.default }),
-    },
-    ContentView: (props) => {
-      const { id, alt, size } = props.value || {};
+  ...(siteConfig.features.arasaac
+    ? {
+        arasaac: block({
+          label: 'ARASAAC Pictogram',
+          description: siteMarkdocTagAttributes.arasaac.description,
+          schema: {
+            id: fields.text({
+              label: 'ID',
+              validation: { isRequired: true },
+              description: siteMarkdocTagAttributes.arasaac.attributes.id.description,
+            }),
+            alt: fields.text({ label: 'Alternative Text', validation: { isRequired: true } }),
+            size: fields.number({
+              label: 'Size (px)',
+              validation: { min: 1, max: 2500 },
+              defaultValue: siteMarkdocTagAttributes.arasaac.attributes.size.default,
+            }),
+          },
+          ContentView: (props) => {
+            const { id, alt, size } = props.value || {};
 
-      return React.createElement(
-        'div',
-        { style: { textAlign: 'center', margin: '1rem 0' } },
-        React.createElement('img', {
-          // ARASAAC API endpoint to fetch pictograms: https://api.arasaac.org/api/pictograms/:id
-          // (see API documentation here: https://arasaac.org/developers/api)
-          // (Note: The resolution is 500px by default, but we can request a higher resolution (2500px) by adding the query parameter `?resolution=2500` to the URL. However, we should only do this for sizes greater than 500px to avoid unnecessary bandwidth usage.)
-          src: `https://api.arasaac.org/api/pictograms/${id}${size && size > 500 ? '?resolution=2500' : ''}`,
-          alt: alt || '',
-          style: {
-            width: size ? `${size}px` : '150px',
-            height: 'auto',
-            objectFit: 'contain',
-          }
-        })
-      );
-    }
-  }),
+            return React.createElement(
+              'div',
+              { style: { textAlign: 'center', margin: '1rem 0' } },
+              React.createElement('img', {
+                // ARASAAC API endpoint to fetch pictograms: https://api.arasaac.org/api/pictograms/:id
+                // (see API documentation here: https://arasaac.org/developers/api)
+                // (Note: The resolution is 500px by default, but we can request a higher resolution (2500px) by adding the query parameter `?resolution=2500` to the URL. However, we should only do this for sizes greater than 500px to avoid unnecessary bandwidth usage.)
+                src: `https://api.arasaac.org/api/pictograms/${id}${size && size > 500 ? '?resolution=2500' : ''}`,
+                alt: alt || '',
+                style: {
+                  width: size ? `${size}px` : '150px',
+                  height: 'auto',
+                  objectFit: 'contain',
+                },
+              }),
+            );
+          },
+        }),
+      }
+    : {}),
   youtubeVideo: block({
     label: 'YouTube Video',
     description: markdocTagAttributes.youtubeVideo.description,
@@ -613,6 +622,11 @@ const createComponents = (collectionName: string) => ({
 const isLocal = import.meta.env.KEYSTATIC_STORAGE_LOCAL 
   ? import.meta.env.KEYSTATIC_STORAGE_LOCAL === 'true'
   : import.meta.env.DEV;
+const cloudProject = siteConfig.keystaticCloudProject;
+
+if (!isLocal && !cloudProject) {
+  throw new Error('Production Keystatic requires keystaticCloudProject in site.config.ts.');
+}
 
 // Create a collection for each locale dynamically, using the same post schema definition
 // FACTORY FUNCTION: We wrap the collection creation in a function to preserve strict TypeScript inference for the schema fields
@@ -727,7 +741,7 @@ export default config({
   // This block is only required (and evaluated) if kind is 'cloud'
   ...(!isLocal && {
     cloud: {
-      project: 'ai-assistants-4-pid/ai4pid-web',  
+      project: cloudProject!,
     } satisfies Config['cloud']
   }),
   collections: {
