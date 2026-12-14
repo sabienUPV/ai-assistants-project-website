@@ -22,14 +22,36 @@ const langFields = locales.reduce((acc, locale) => {
   return acc;
 }, {} as Record<Locale, z.ZodString>);
 
+function parseTranslationRows(text: string): Record<string, string>[] {
+  return parseCsv<Record<string, string>>(text, {
+    columns: true,
+    skip_empty_lines: true,
+    trim: true,
+  });
+}
+
+function parseTranslations(text: string): Record<string, string>[] {
+  const rowsById = new Map<string, Record<string, string>>();
+
+  for (const row of parseTranslationRows(text)) {
+    rowsById.set(row.id, row);
+  }
+
+  const siteTranslationsPath = 'src/content/site-translations.csv';
+  if (fs.existsSync(siteTranslationsPath)) {
+    const siteRows = parseTranslationRows(fs.readFileSync(siteTranslationsPath, 'utf8'));
+    for (const row of siteRows) {
+      rowsById.set(row.id, { ...rowsById.get(row.id), ...row });
+    }
+  }
+
+  return [...rowsById.values()];
+}
+
 const i18n = defineCollection({
   // Load the CSV and parse it into rows
   loader: file("src/content/translations.csv", {
-    parser: (text) => parseCsv(text, { 
-      columns: true, // Use the header row for keys
-      skip_empty_lines: true,
-      trim: true,
-    }),
+    parser: parseTranslations,
   }),
   schema: z.object({
     id: z.string(),
