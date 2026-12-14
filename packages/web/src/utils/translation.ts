@@ -3,9 +3,23 @@ import { getCollection } from 'astro:content';
 import { locales, type Locale } from '@languages';
 
 import { injectGlossariesHtml } from '@utils/glossary';
+import { siteConfig } from '@site-config';
 
 export function getStaticPathsFromLocales() {
-		return locales.map(locale => ({ params: { locale } }));
+  return locales.map(locale => ({ params: { locale } }));
+}
+
+export function getStaticPathsForFeature(feature: 'courses' | 'aiSolutions') {
+  if (!siteConfig.features[feature]) return [];
+  return getStaticPathsFromLocales();
+}
+
+export function getCourseStaticPaths() {
+  return getStaticPathsForFeature('courses');
+}
+
+export function getAiSolutionStaticPaths() {
+  return getStaticPathsForFeature('aiSolutions');
 }
 
 // Load data once (Astro optimizes this at build time)
@@ -41,7 +55,9 @@ export function tForLocale(locale: Locale, key: string, htmlWithGlossaries: bool
 
   const formattedText = args.length > 0 ? formatString(text, ...args) : text;
 
-  return htmlWithGlossaries ? injectGlossariesHtml(locale, formattedText) : formattedText;
+  return htmlWithGlossaries && siteConfig.features.glossary
+    ? injectGlossariesHtml(locale, formattedText)
+    : formattedText;
 }
 
 /**

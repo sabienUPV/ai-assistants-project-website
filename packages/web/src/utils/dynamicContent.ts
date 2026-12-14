@@ -4,10 +4,15 @@ import type { Post } from '@schemas/posts';
 import type { Course } from '@schemas/courses';
 import type { AiSolution } from '@schemas/ai-solutions';
 import { getCollection, getEntry, type CollectionEntry } from 'astro:content';
+import { siteConfig } from '@site-config';
 
 const dynamicContentGlobCollectionNames = ['posts', 'courses'] as const;
 const dynamicContentFileCollectionNames = ['ai-solutions'] as const;
 type DynamicContentCollectionName = typeof dynamicContentGlobCollectionNames[number] | typeof dynamicContentFileCollectionNames[number];
+const optionalContentFeatures = {
+  courses: 'courses',
+  'ai-solutions': 'aiSolutions',
+} as const;
 type DynamicContentEntry<Name extends DynamicContentCollectionName, Data extends Record<string, unknown>> = Omit<CollectionEntry<`${Name}_${Locale}`>, 'data'> & { data: Data };
 
 export type PostEntry = DynamicContentEntry<'posts', Post>;
@@ -29,6 +34,10 @@ export async function getCollectionWithFallbacks(collectionName: 'courses', loca
 export async function getCollectionWithFallbacks(collectionName: 'ai-solutions', locale: Locale): Promise<CollectionWithFallbacksResult<AiSolutionEntry, AiSolution>>;
 
 export async function getCollectionWithFallbacks<Data extends Record<string, unknown>>(collectionName: DynamicContentCollectionName, locale: Locale): Promise<CollectionWithFallbacksResult<DynamicContentEntry<DynamicContentCollectionName, Data>, Data>> {
+  if (collectionName !== 'posts' && !siteConfig.features[optionalContentFeatures[collectionName]]) {
+    return { collection: [] };
+  }
+
   // Fetch all entries from the specified collection in the current locale
   const currentLocaleEntries = await getCollection(`${collectionName}_${locale}`) as DynamicContentEntry<DynamicContentCollectionName, Data>[];
 
@@ -72,6 +81,10 @@ export async function getEntryOrFallbackFromSlug(collectionName: 'courses', loca
 export async function getEntryOrFallbackFromSlug(collectionName: 'ai-solutions', locale: Locale, slug: string): Promise<EntryOrFallbackResult<AiSolutionEntry, AiSolution>>;
 
 export async function getEntryOrFallbackFromSlug<Data extends Record<string, unknown>>(collectionName: DynamicContentCollectionName, locale: Locale, slug: string): Promise<EntryOrFallbackResult<DynamicContentEntry<DynamicContentCollectionName, Data>, Data>> {
+  if (collectionName !== 'posts' && !siteConfig.features[optionalContentFeatures[collectionName]]) {
+    return { entry: undefined, isFallback: false };
+  }
+
   // Try to get the entry in the current locale
   const entry = await getEntry(`${collectionName}_${locale}`, getEntryIdFromSlug(locale, collectionName, slug)) as DynamicContentEntry<DynamicContentCollectionName, Data> | undefined;
   if (entry) return { entry, isFallback: false };

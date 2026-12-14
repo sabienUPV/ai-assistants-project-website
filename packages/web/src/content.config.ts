@@ -9,6 +9,7 @@ import { postSchema } from '@schemas/posts';
 import { courseSchema } from '@schemas/courses';
 import { aiSolutionSchema } from '@schemas/ai-solutions';
 import { getCsvParserOptions } from '@schemas/helpers';
+import { siteConfig } from '@site-config';
 
 // 1. Import the supported languages and their types
 // from a single source of truth
@@ -67,13 +68,15 @@ const glossaryFields = locales.reduce((acc, locale) => {
 }, {} as Record<`term_${Locale}` | `def_${Locale}`, z.ZodString>);
 
 const glossary = defineCollection({
-  loader: file("src/content/glossary.csv", {
-    parser: (text) => parseCsv(text, { 
-      columns: true, 
-      skip_empty_lines: true,
-      trim: true,
-    }),
-  }),
+  loader: siteConfig.features.glossary
+    ? file("src/content/glossary.csv", {
+        parser: (text) => parseCsv(text, {
+          columns: true,
+          skip_empty_lines: true,
+          trim: true,
+        }),
+      })
+    : async () => [],
   schema: z.object({
     id: z.string(),
     ...glossaryFields, // Spread the dynamic language fields into the schema
@@ -108,9 +111,9 @@ const courses = locales.reduce((acc, locale) => {
   const relativeDir = `${locale}/courses`, dir = `${contentBaseDir}/${relativeDir}`;
   acc[`courses_${locale}`] = defineCollection({
     // Load all .md and .mdoc files in the locale-specific courses directory
-    loader: hasMarkdownFiles(dir)
+    loader: siteConfig.features.courses && hasMarkdownFiles(dir)
       ? glob({ pattern: `${relativeDir}/*.{md,mdoc}`, base: contentBaseDir })
-      : async () => [], // Return an empty array if no Markdown files are found
+      : async () => [], // Return an empty array when courses are disabled or no Markdown files are found
     // Type-check frontmatter using the shared courseSchema from core
     schema: courseSchema,
   });
@@ -121,11 +124,11 @@ const courses = locales.reduce((acc, locale) => {
 // (Note: Unlike posts and courses, we have localized CSV files for each locale in a single ai-solutions directory (e.g. ai-solutions/ai-solutions_en.csv, ai-solutions/ai-solutions_es.csv, etc.))
 const aiSolutions = locales.reduce((acc, locale) => {
   const csvFilePath = `src/content/ai-solutions/ai-solutions_${locale}.csv`;
-  // Load the CSV file for the current locale if it exists, otherwise return an empty object
-  acc[`ai-solutions_${locale}`] = fs.existsSync(csvFilePath)
-    ? defineCollection({
-      // Load the CSV and parse it into rows
-      loader: file(csvFilePath, {
+  // Load the CSV file for the current locale when the feature is enabled and the file exists
+  acc[`ai-solutions_${locale}`] = defineCollection({
+    // Load the CSV and parse it into rows
+    loader: siteConfig.features.aiSolutions && fs.existsSync(csvFilePath)
+      ? file(csvFilePath, {
         parser: (text) => {
           try {
             return parseCsv<Record<string, string>>(text, {
@@ -143,10 +146,10 @@ const aiSolutions = locales.reduce((acc, locale) => {
             throw error; // Rethrow the error to fail the build if parsing fails
           }
         },
-      }),
-      schema: aiSolutionSchema,
-    })
-    : {};
+      })
+      : async () => [],
+    schema: aiSolutionSchema,
+  });
   return acc;
 }, {} as Record<`ai-solutions_${Locale}`, ReturnType<typeof defineCollection>>); // Type assertion for strict typing
 

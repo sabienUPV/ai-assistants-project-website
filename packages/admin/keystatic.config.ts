@@ -726,10 +726,12 @@ const postCollections = locales.reduce((acc, locale) => {
   return acc;
 }, {} as Record<`posts_${Locale}`, ReturnType<typeof createPostCollection>>);
 
-const courseCollections = locales.reduce((acc, locale) => {
-  acc[`courses_${locale}`] = createCourseCollection(locale);
-  return acc;
-}, {} as Record<`courses_${Locale}`, ReturnType<typeof createCourseCollection>>);
+const courseCollections = siteConfig.features.courses
+  ? locales.reduce((acc, locale) => {
+    acc[`courses_${locale}`] = createCourseCollection(locale);
+    return acc;
+  }, {} as Record<`courses_${Locale}`, ReturnType<typeof createCourseCollection>>)
+  : {};
 
 export default config({
   storage: isLocal ? {
