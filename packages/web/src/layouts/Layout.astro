@@ -17,6 +17,7 @@ import HeadIcons from '@components/layout/head/HeadIcons.astro';
 import HeadMeta from '@components/layout/head/HeadMeta.astro';
 import HeadEasyToReadScript from '@components/layout/head/HeadEasyToReadScript.astro';
 import AnalyticsTracker from '@components/layout/body/AnalyticsTracker.astro';
+import { siteConfig } from '@site-config';
 
 const locale = Astro.currentLocale || defaultLocale;
 
@@ -44,7 +45,7 @@ const hasSidebar = Astro.slots.has('sidebar');
 
 		<HeadMeta title={title} description={description} />
 		<HeadIcons />
-    <HeadEasyToReadScript />
+    {siteConfig.features.easyRead && <HeadEasyToReadScript />}
 	</head>
 	<body id="top">
 		<SkipLink />
@@ -69,7 +70,7 @@ const hasSidebar = Astro.slots.has('sidebar');
 		<Footer />
 		<FloatingMenu />
 
-    <AnalyticsTracker />
+    {siteConfig.features.analytics && <AnalyticsTracker />}
 	</body>
 </html>
 
