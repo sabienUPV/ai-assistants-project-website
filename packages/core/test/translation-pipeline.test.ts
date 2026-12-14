@@ -30,7 +30,8 @@ import { chatCompletion, chatCompletionsUrl, RETRY_DELAYS_MS, retryTransient, Tr
 import { strictMessages } from '../src/utils/llm-translator/modes/strict.js';
 import { translateStructuredObject } from '../src/utils/llm-translator/translator.js';
 
-const protectedTerms = siteConfig.protectedTerms ?? [];
+const hadProtectedTerms = siteConfig.protectedTerms !== undefined;
+const protectedTerms = (siteConfig.protectedTerms ??= []);
 const partnerNames = siteConfig.partners?.flatMap((partner) => partner.protectedNames) ?? [];
 
 async function testAll() {
@@ -775,6 +776,9 @@ Write your answer.
     assert.strictEqual(result, `${text} xylo-wise`);
   } finally {
     protectedTerms.splice(0, protectedTerms.length, ...originalTerms);
+    if (!hadProtectedTerms) {
+      siteConfig.protectedTerms = undefined;
+    }
     globalThis.fetch = originalFetch;
   }
 
