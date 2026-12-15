@@ -3,7 +3,8 @@
   "defaultOwner": "template",
   "templatePaths": [
     "packages/web/src/assets/images/logo_ARASAAC.png",
-    "packages/web/src/components/home/Homepage.example.astro",
+    "packages/web/src/components/site/site.home.example.astro",
+    "packages/web/src/components/site/site.llms.example.ts",
     "packages/web/src/content/site.glossary.example.csv",
     "packages/web/src/content/site.translations.example.csv"
   ],
@@ -13,7 +14,8 @@
   "projectPaths": [
     "package.json",
     "package-lock.json",
-    "packages/core/src/site-markdoc-tags.ts",
+    "packages/core/src/arasaac-markdoc-tags.ts",
+    "AGENTS.md",
     "packages/web/src/components/markdoc/shared/ArasaacPictogram.astro",
     "packages/web/src/styles/_theme.scss",
     "packages/web/scripts/extract-and-convert-eu-logos.js",
@@ -32,7 +34,6 @@
     "packages/web/src/content/",
     "packages/web/src/assets/",
     "packages/web/src/components/site/",
-    "packages/web/src/components/home/",
     "packages/web/src/pages/[locale]/ai-solutions/",
     "packages/web/public/",
     "python/",
@@ -53,6 +54,14 @@
     {
       "source": "packages/core/src/site.markdoc-tags.ts",
       "example": "packages/core/src/site.markdoc-tags.example.ts"
+    },
+    {
+      "source": "packages/web/src/components/site/site.home.astro",
+      "example": "packages/web/src/components/site/site.home.example.astro"
+    },
+    {
+      "source": "packages/web/src/components/site/site.llms.ts",
+      "example": "packages/web/src/components/site/site.llms.example.ts"
     },
     {
       "source": "packages/web/src/styles/_theme.scss",

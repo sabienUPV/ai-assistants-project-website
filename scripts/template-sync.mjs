@@ -186,11 +186,16 @@ function parseArgs(args) {
   const options = {};
   while (args.length) {
     const key = args.shift();
+    if (key === '--publish') {
+      if (options[key]) throw new Error(`Invalid option: ${key}`);
+      options[key] = true;
+      continue;
+    }
     if (!['--url', '--branch', '--worktree'].includes(key) || !args.length || options[key]) throw new Error(`Invalid option: ${key}`);
     options[key] = args.shift();
   }
-  const allowed = { init: ['--url'], pull: ['--branch'], push: ['--branch', '--worktree'] };
-  if (!allowed[command] || Object.keys(options).some(k => !allowed[command].includes(k))) throw new Error('Usage: init [--url URL] | pull --branch NAME | push --branch NAME --worktree PATH');
+  const allowed = { init: ['--url'], pull: ['--branch'], push: ['--branch', '--worktree', '--publish'] };
+  if (!allowed[command] || Object.keys(options).some(k => !allowed[command].includes(k))) throw new Error('Usage: init [--url URL] | pull --branch NAME | push --branch NAME --worktree PATH [--publish]');
   return { command, options };
 }
 
@@ -257,9 +262,14 @@ export function main(argv = process.argv.slice(2), cwd = process.cwd()) {
   const staged = git(worktree, 'diff', '--cached', '--name-only', '-z').toString().split('\0').filter(Boolean);
   if (after.length || staged.some(name => !changes.has(name) || !manifests.every(m => owner(m, name) === 'template'))) throw new Error('Validation modified tracked files or staged unexpected paths; inspect worktree');
   if (!staged.length) throw new Error('No template changes to push');
-  git(worktree, 'commit', '-m', 'Sync template changes', '-m', 'Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>');
-  run('git', ['push', '--force-with-lease=refs/heads/' + branch + ':', 'template', `HEAD:refs/heads/${branch}`], { cwd: worktree });
-  console.log(`Pushed ${branch}; worktree retained at ${worktree} for review.`);
+  git(worktree, 'commit', '-m', 'Sync template changes');
+  const pushCommand = `git -C "${worktree}" push --force-with-lease=refs/heads/${branch}: template HEAD:refs/heads/${branch}`;
+  if (options['--publish']) {
+    run('git', ['push', '--force-with-lease=refs/heads/' + branch + ':', 'template', `HEAD:refs/heads/${branch}`], { cwd: worktree });
+    console.log(`Pushed ${branch}; worktree retained at ${worktree} for review.`);
+  } else {
+    console.log(`Committed ${branch}; worktree retained at ${worktree} for review.\nPublish after review with:\n${pushCommand}`);
+  }
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

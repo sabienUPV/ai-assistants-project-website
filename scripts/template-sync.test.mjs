@@ -82,8 +82,8 @@ function publish(f) {
 test('ownership precedence protects project paths and permits shared assets and examples', () => {
   for (const p of [
     'package.json', 'package-lock.json', 'packages/core/src/site.config.ts',
-    'packages/core/src/site-markdoc-tags.ts', 'packages/web/src/styles/_theme.scss',
-    'packages/web/src/components/home/Contact.astro', 'packages/web/src/components/site/X.astro',
+    'packages/core/src/arasaac-markdoc-tags.ts', 'AGENTS.md', 'packages/web/src/styles/_theme.scss',
+    'packages/web/src/components/site/home/Contact.astro', 'packages/web/src/components/site/X.astro',
     'packages/web/src/pages/[locale]/ai-solutions/index.astro', 'packages/web/src/assets/images/partners/x.png',
     'packages/web/scripts/import-content-from-excel-to-csv.js', 'python/a', 'wordpress/a', 'pptx.Dockerfile',
     '.github/workflows/astro.yml',
@@ -91,7 +91,9 @@ test('ownership precedence protects project paths and permits shared assets and 
   for (const p of [
     'packages/core/src/site.config.example.ts', 'packages/web/src/styles/_theme.example.scss',
     'packages/web/src/assets/images/eu/logo.png', 'packages/web/src/assets/images/logo_ARASAAC.png',
-    'packages/web/src/components/shared/Card.astro',
+    'packages/web/src/components/shared/Card.astro', 'packages/core/src/site.markdoc-tags.example.ts',
+    'packages/web/src/components/site/site.home.example.astro',
+    'packages/web/src/components/site/site.llms.example.ts',
   ]) assert.equal(owner(manifest, p), 'template', p);
   assert.equal(owner(manifest, 'python/site.foo.example.ts'), 'project');
 });
@@ -145,7 +147,7 @@ test('pull detects divergent edits and deletes before creating a branch', () => 
   assert.equal(readFileSync(path.join(f.project, 'shared.txt'), 'utf8'), 'local\n');
 }));
 
-test('push validates and publishes only template-owned additions, edits and deletions', () => withFixture(f => {
+test('push validates and commits template-owned changes for review without publishing by default', () => withFixture(f => {
   put(f.project, 'private/data.txt', 'secret project\n');
   put(f.project, 'site.config.ts', 'secret settings\n');
   put(f.project, 'shared.txt', 'improvement\n');
@@ -155,10 +157,23 @@ test('push validates and publishes only template-owned additions, edits and dele
   const worktree = path.join(f.dir, 'review');
   const result = sync(f.project, 'push', '--branch', 'template-improvement', '--worktree', worktree);
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(git(f.dir, `--git-dir=${f.bare}`, 'show', 'refs/heads/template-improvement:shared.txt').stdout, 'improvement\n');
-  assert.equal(git(f.dir, `--git-dir=${f.bare}`, 'show', 'refs/heads/template-improvement:private/data.txt').stdout, 'template private\n');
-  assert.notEqual(run(f.dir, 'git', [`--git-dir=${f.bare}`, 'cat-file', '-e', 'refs/heads/template-improvement:removed.txt'], false).status, 0);
+  assert.ok(result.stdout.includes(`git -C "${worktree}" push --force-with-lease=refs/heads/template-improvement: template HEAD:refs/heads/template-improvement`));
+  assert.equal(git(worktree, 'show', 'HEAD:shared.txt').stdout, 'improvement\n');
+  assert.equal(git(worktree, 'show', 'HEAD:private/data.txt').stdout, 'template private\n');
+  assert.notEqual(run(worktree, 'git', ['cat-file', '-e', 'HEAD:removed.txt'], false).status, 0);
+  assert.match(git(worktree, 'log', '-1', '--format=%B').stdout, /^Sync template changes\s*$/);
+  assert.equal(run(f.dir, 'git', [`--git-dir=${f.bare}`, 'show', 'refs/heads/template-improvement:shared.txt'], false).status, 128);
   assert.equal(git(f.project, 'branch', '--show-current').stdout.trim(), 'main');
+}));
+
+test('push publishes only when --publish is passed', () => withFixture(f => {
+  put(f.project, 'shared.txt', 'published improvement\n');
+  commit(f.project, 'project work');
+  const worktree = path.join(f.dir, 'published-review');
+  const result = sync(f.project, 'push', '--branch', 'published-improvement', '--worktree', worktree, '--publish');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(git(f.dir, `--git-dir=${f.bare}`, 'show', 'refs/heads/published-improvement:shared.txt').stdout, 'published improvement\n');
+  assert.match(result.stdout, /Pushed published-improvement/);
 }));
 
 test('dirty worktrees, branch collisions and unsanitized examples are rejected', () => withFixture(f => {

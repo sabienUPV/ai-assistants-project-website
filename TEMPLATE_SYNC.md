@@ -1,33 +1,5 @@
 # Template synchronization
 
-**Not ready for production use.** The current manifest and CLI need follow-up before
-syncing this repository:
-
-- `packages/core/src/site.markdoc-tags.example.ts` is missing and its creation was
-  denied. Do not retry creating it without authorization. Push requires this and
-  every other configured example to be tracked and sanitized.
-- The new `packages/web/src/components/site/site.home.example.astro` and
-  `site.llms.example.ts` are currently classified as project-owned, and their
-  corresponding source/example pairs are not bootstrapped. Protect the rest of
-  `components/site/`, but explicitly make these blueprints template-owned and add
-  both pairs to `examples` before using the CLI.
-- Audit and protect remaining project-specific tracked files before pushing:
-  `AGENTS.md` contains project identity, and
-  `packages/core/src/utils/llm-translator/processors/process-markdoc.ts` contains
-  a project URL. Both currently default to template-owned. Classifying paths does
-  not detect other embedded project data.
-- `compose.yaml`, `pptx.Dockerfile` and `python/` are project-owned. The compose
-  configuration refers to the other two, so a template deployment cannot assume
-  the converter profile is usable: migrate all three together or remove that
-  profile on the template side, then validate the resulting deployment.
-- The CLI requires a manifest at both `template/main` and the merge base for pull,
-  and at `template/main` for push. Existing template histories without a manifest
-  must first be migrated manually; the CLI cannot bootstrap that history itself.
-
-The fixture tests do not establish that the real template builds or is safe to
-publish. Do not run `init` here while example creation is denied: it attempts to
-create missing examples.
-
 ## Ownership
 
 `template.manifest.json` uses repository-relative Git paths with `/` separators.
@@ -59,7 +31,7 @@ Run from the repository root with Node.js 24, Git, and npm:
 ```text
 node scripts/template-sync.mjs init [--url URL]
 node scripts/template-sync.mjs pull --branch NAME
-node scripts/template-sync.mjs push --branch NAME --worktree PATH
+node scripts/template-sync.mjs push --branch NAME --worktree PATH [--publish]
 node --test scripts/template-sync.test.mjs
 ```
 
@@ -96,9 +68,11 @@ the empty AI locale module, without staging those project-owned files. It runs
 `npm ci`, `npm run check`, `npm run web:build`, and `npm run admin:build`.
 These execute dependency lifecycle scripts and repository code; use only a
 trusted template. On success the CLI commits the staged template changes and
-pushes the new branch to `template` using a create-only lease. It does not open a
-pull request. Fetch and push URLs must be identical and singular. The worktree
-and branch remain for review; remove the worktree explicitly with
+retains the worktree for review. Without `--publish`, it prints the exact
+`git -C <worktree> push ...` command and does not contact the push URL. Pass
+`--publish` to push the new branch to `template` using a create-only lease. It
+does not open a pull request. Fetch and push URLs must be identical and singular.
+The worktree and branch remain; remove the worktree explicitly with
 `git worktree remove PATH` after you are finished.
 
 The clean-worktree check excludes ignored files. Git's patch application rejects
@@ -111,19 +85,19 @@ deletion of user work is intended. Templates and project histories must be
 trusted: Git hooks, npm lifecycle scripts and build commands execute locally.
 Paths involving symlinks, submodules or unusual file modes cannot be synchronized.
 
-## Optional npm scripts
+## npm scripts
 
-The root `package.json` is project-owned and is not changed by this implementation.
-After reviewing it, add the following under `scripts` if desired:
+The root `package.json` is project-owned and already provides `template:init`,
+`template:pull`, `template:push`, and `template:test`. The commands forward
+arguments after npm's `--` separator:
 
-```json
-{
-  "template:init": "node scripts/template-sync.mjs init",
-  "template:pull": "node scripts/template-sync.mjs pull",
-  "template:push": "node scripts/template-sync.mjs push",
-  "template:test": "node --test scripts/template-sync.test.mjs"
-}
+```text
+npm run template:init -- --url URL
+npm run template:pull -- --branch NAME
+npm run template:push -- --branch NAME --worktree PATH
+npm run template:push -- --branch NAME --worktree PATH --publish
+npm run template:test
 ```
 
-Pass options after npm's separator, for example
-`npm run template:pull -- --branch sync-template`.
+Use the final `template:push` form only after reviewing the committed worktree
+changes.
