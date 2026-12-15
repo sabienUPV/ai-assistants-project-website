@@ -3,9 +3,9 @@ import { defineSiteConfig } from './types/site.js';
 export type { SiteConfig, SiteConfigInput, SiteLegalEntity, SiteNavItem, SitePartner } from './types/site.js';
 
 export const siteConfig = defineSiteConfig({
-  name: 'Example site',
-  subtitle: 'A new site',
-  nameForScreenReaders: 'Example site',
+  name: 'SABIEN Astro Template',
+  subtitle: 'Multilingual Static Website & Markdoc CMS',
+  nameForScreenReaders: 'SABIEN Astro Template',
   themeColor: '#24527a',
   copyrightYears: '2026',
   contactEmail: 'contact@example.org',
@@ -18,6 +18,17 @@ export const siteConfig = defineSiteConfig({
   },
   navigation: [
     { path: '', hash: 'top', labelKey: 'nav_home' },
-    { path: 'blog', label: 'Blog' },
+    { path: 'courses', labelKey: 'nav_courses' },
+    { path: 'blog', labelKey: 'showcase_blog' },
+    { path: 'glossary', labelKey: 'showcase_glossary' },
   ],
+  features: {
+    courses: true,
+    glossary: true,
+    easyRead: true,
+    // Enable these only when the corresponding content and services are configured.
+    arasaac: false,
+    aiSolutions: false,
+    analytics: false,
+  },
 });

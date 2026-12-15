@@ -1,0 +1,45 @@
+---
+import { getCollection } from 'astro:content';
+import Layout from '@layouts/Layout.astro';
+import { siteConfig } from '@site-config';
+import { getStaticPathsFromLocales } from '@utils/translation';
+
+export function getStaticPaths() {
+  return siteConfig.features.glossary ? getStaticPathsFromLocales() : [];
+}
+
+const { locale, t } = Astro.locals;
+const entries = (await getCollection('glossary'))
+  .map(({ data }) => ({ term: data[`term_${locale}`], definition: data[`def_${locale}`] }))
+  .filter(({ term, definition }) => term && definition)
+  .sort((a, b) => a.term.localeCompare(b.term, locale));
+---
+
+<Layout title={t('glossary_title')}>
+  <section class="glossary">
+    <h1>{t('glossary_title')}</h1>
+    <dl>
+      {entries.map(({ term, definition }) => (
+        <div>
+          <dt>{term}</dt>
+          <dd>{definition}</dd>
+        </div>
+      ))}
+    </dl>
+  </section>
+</Layout>
+
+<style>
+  .glossary {
+    max-width: 70rem;
+    margin: 0 auto;
+    padding: 1rem;
+  }
+  dt {
+    font-weight: bold;
+    margin-top: 1.5rem;
+  }
+  dd {
+    margin: 0.5rem 0 0;
+  }
+</style>

@@ -1,17 +1,34 @@
 ---
 import Layout from '@layouts/Layout.astro';
+import Cards from '@components/shared/Cards.astro';
+import Card from '@components/shared/Card.astro';
 import { getSeoTitle } from '@utils/seo';
 import { siteConfig } from '@site-config';
 
-const { t } = Astro.locals;
+const { t, homeLocale } = Astro.locals;
 const seoTitle = getSeoTitle(t);
 ---
 
 <Layout title={seoTitle}>
-	<main class="home">
+	<section class="home">
 		<h1>{siteConfig.name}</h1>
 		{siteConfig.subtitle && <p>{siteConfig.subtitle}</p>}
-	</main>
+		<p set:html={t('showcase_intro', true)} />
+	</section>
+	<Cards columns={3} title={t('showcase_explore')}>
+		<Card title={t('nav_courses')}>
+			<p>{t('showcase_courses_description')}</p>
+			<a href={`${homeLocale()}courses`}>{t('showcase_courses_link')}</a>
+		</Card>
+		<Card title={t('showcase_blog')}>
+			<p>{t('showcase_blog_description')}</p>
+			<a href={`${homeLocale()}blog`}>{t('showcase_blog_link')}</a>
+		</Card>
+		<Card title={t('showcase_glossary')}>
+			<p>{t('showcase_glossary_description')}</p>
+			<a href={`${homeLocale()}glossary`}>{t('showcase_glossary_link')}</a>
+		</Card>
+	</Cards>
 </Layout>
 
 <style>

@@ -28,6 +28,12 @@ is shared; `QuizCover.astro` is a project-owned extension initialized from the
 neutral `QuizCover.example.astro`. Default ownership of all other paths is template: review
 new paths and all template-owned content for project-specific data before sharing.
 
+The English `example-courses` and `example-posts` directories and
+`images/example-showcase` assets are template-owned despite their project-owned
+parent directories. The example collection extension loads only these showcase
+directories; the active AI4PID extension continues to load its own content.
+Other locales fall back to English until matching example files are added.
+
 The current and upstream manifests must both classify a path as template-owned.
 Pull additionally consults the merge-base manifest. Ownership changes are
 conservative: any project classification keeps that path untouched. The manifest

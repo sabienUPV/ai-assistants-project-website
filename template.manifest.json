@@ -13,7 +13,10 @@
     "packages/web/src/content/site.translations.example.csv"
   ],
   "templatePrefixes": [
-    "packages/web/src/assets/images/eu/"
+    "packages/web/src/assets/images/eu/",
+    "packages/admin/src/content/en/example-courses/",
+    "packages/admin/src/content/en/example-posts/",
+    "packages/admin/src/assets/images/example-showcase/"
   ],
   "projectPaths": [
     "package.json",
