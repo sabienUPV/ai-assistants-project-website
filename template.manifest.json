@@ -1,7 +1,11 @@
 {
+  "$schema": "./scripts/schemas/template-manifest.schema.json",
   "version": 1,
   "defaultOwner": "template",
+  "siteConfigPath": "packages/core/src/site.config.ts",
   "templatePaths": [
+    "packages/web/src/components/markdoc/shared/ArasaacPictogram.astro",
+    "packages/web/scripts/sync-arasaac.mjs",
     "packages/web/src/assets/images/logo_ARASAAC.png",
     "packages/web/src/components/site/site.home.example.astro",
     "packages/web/src/components/site/site.llms.example.ts",
@@ -14,31 +18,10 @@
   "projectPaths": [
     "package.json",
     "package-lock.json",
-    "packages/core/src/arasaac-markdoc-tags.ts",
-    "AGENTS.md",
-    "packages/web/src/components/markdoc/shared/ArasaacPictogram.astro",
-    "packages/web/src/styles/_theme.scss",
-    "packages/web/scripts/extract-and-convert-eu-logos.js",
-    "packages/web/scripts/import-content-from-excel-to-csv.js",
-    "packages/web/scripts/sync-arasaac.mjs",
-    "pptx.Dockerfile",
-    ".github/workflows/astro.yml",
-    "compose.yaml",
-    "packages/web/src/pages/[locale]/imprint.astro",
-    "packages/web/src/pages/[locale]/privacy.astro"
+    "project.manifest.json",
+    "packages/web/src/components/markdoc/quiz/QuizCover.astro"
   ],
-  "projectPrefixes": [
-    "packages/admin/src/content/",
-    "packages/admin/src/assets/",
-    "packages/admin/public/",
-    "packages/web/src/content/",
-    "packages/web/src/assets/",
-    "packages/web/src/components/site/",
-    "packages/web/src/pages/[locale]/ai-solutions/",
-    "packages/web/public/",
-    "python/",
-    "wordpress/"
-  ],
+  "projectPrefixes": [],
   "projectBasenamePrefixes": ["site."],
   "bootstrapFiles": [
     {
@@ -46,7 +29,30 @@
       "content": "export const aiTranslatedLocales: readonly string[] = [];\n"
     }
   ],
+  "features": {
+    "arasaac": {
+      "paths": [
+        "packages/core/src/arasaac-markdoc-tags.ts",
+        "packages/web/src/components/markdoc/shared/ArasaacPictogram.astro",
+        "packages/web/src/assets/images/logo_ARASAAC.png",
+        "packages/web/scripts/sync-arasaac.mjs"
+      ]
+    },
+    "courses": {},
+    "aiSolutions": {},
+    "glossary": {},
+    "analytics": {},
+    "easyRead": {}
+  },
   "examples": [
+    {
+      "source": "project.manifest.json",
+      "example": "project.manifest.example.json"
+    },
+    {
+      "source": "packages/web/src/components/markdoc/quiz/QuizCover.astro",
+      "example": "packages/web/src/components/markdoc/quiz/QuizCover.example.astro"
+    },
     {
       "source": "packages/core/src/site.config.ts",
       "example": "packages/core/src/site.config.example.ts"

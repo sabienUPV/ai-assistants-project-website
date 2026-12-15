@@ -5,6 +5,7 @@
 This repository is an Astro-based, multilingual website and content-management system for the AI-ASSISTANTS 4PID project. Its architecture is designed to remain domain-agnostic so the monorepo can be reused as a template for similar future projects. Keep shared functionality reusable and avoid duplicating schemas, language definitions, or Markdoc contracts across workspaces. Keep project-specific content and configuration separate from reusable implementation.
 
 - Put project extensions and configuration in `site.*` files or `components/site/`; keep agnostic `.example` blueprints for bootstrapping. The Sass theme uses `_theme.scss` and `_theme.example.scss`. See `TEMPLATE_SYNC.md` for ownership and sync rules.
+- `template.manifest.json` owns shared sync rules and feature paths; `project.manifest.json` owns project exclusions and extra bootstrap files. Keep `project.manifest.example.json` generic. Their `$schema` references provide editor validation and documentation.
 - `packages/core` is the shared TypeScript package. It owns supported locales, site configuration, content schemas, Markdoc tag definitions, core types, and the local-LLM translation CLI.
 - `packages/web` is the public, statically generated Astro website. It consumes shared core definitions and reads editorial `.mdoc` content and images from `packages/admin`.
 - `packages/admin` is the Astro/Keystatic CMS. It edits localized posts and courses and stores their Markdoc files and images in its own `src/content` and `src/assets` directories.
@@ -47,6 +48,7 @@ Use aliases instead of brittle relative paths where the project already uses the
 - `packages/web/src/middleware.ts` sets `Astro.locals.locale`, `Astro.locals.t`, `Astro.locals.homeLocale`, and glossary helpers for pages and components. Use `Astro.locals.t()` for translated UI text rather than hardcoding interface labels.
 - Add generic interface strings to `packages/web/src/content/translations.csv` and project-specific strings to `site.translations.csv`, with a stable `id` and a value for every supported locale. Add project glossary entries to `site.glossary.csv`. Site rows override generic rows with the same ID. AI-solution data is in one locale-specific CSV per language under `src/content/ai-solutions/`.
 - `siteConfig.features` controls optional courses, AI solutions, glossary, Easy Read, ARASAAC, and analytics functionality. Keep optional content collections registered with stable schemas and empty loaders when disabled; omit their generated routes and navigation links.
+- Feature-exclusive sync paths are declared in `template.manifest.json`: disabled files are omitted on init/pull and ignored on push. Audit static imports before adding paths; shared implementations must remain present when disabled. EU funding uses `euProject`, not an unrelated feature flag.
 - Posts and courses are stored in `packages/admin/src/content/<locale>/posts` and `courses`. The web creates a localized collection for each locale and falls back to English content when an entry is missing in the requested language. Keep corresponding entry slugs consistent across locales so fallback lookups and localized routes work.
 - `hasMarkdownFiles()` in `packages/web/src/content.config.ts` deliberately returns empty collections for missing or empty locale directories. Preserve this guard and the courses feature gate: several supported locales currently have no course files.
 - The AI-solution CSV loader uses schema field order for its columns. Keep localized CSV columns aligned with the shared schema and with each other.
@@ -59,6 +61,7 @@ Use aliases instead of brittle relative paths where the project already uses the
 - Use Astro components for server-rendered structure and thin wrappers around Svelte client islands in `packages/web/src/components/client/`. Svelte components use Svelte 5 runes (`$props()`, `$state()`, `$derived()`, and `$effect()`) rather than legacy component state syntax.
 - Resolve translated strings in the `.astro` wrapper via `Astro.locals.t()` and pass them as `localizedTexts` props to client islands. Do not import translation or other CSV data into a browser island.
 - Preserve the data and event contracts between Markdoc tags, Astro wrappers, and Svelte islands. In particular, slideshow and quiz components coordinate through DOM custom events, and game wrappers supply the IDs used by the interactive games.
+- The quiz is shared, but `QuizCover.astro` is project-owned; keep its sanitized `QuizCover.example.astro` bootstrap usable without project assets.
 
 ### Styles and accessibility
 

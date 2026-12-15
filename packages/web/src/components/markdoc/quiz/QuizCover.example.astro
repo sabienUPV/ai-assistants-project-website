@@ -1,0 +1,33 @@
+---
+import Slide from '@components/markdoc/slides/Slide.astro';
+const { t } = Astro.locals;
+---
+
+<Slide>
+  <div class="quiz-cover">
+    <h1>{t('quiz_question_label')}</h1>
+    <button
+      type="button"
+      onclick="
+        this.dispatchEvent(new CustomEvent('resetquiz', { bubbles: true, composed: true }));
+        this.dispatchEvent(new CustomEvent('requestnextslide', { bubbles: true, composed: true }))"
+    >
+      {t('page_nav_next')}
+    </button>
+  </div>
+</Slide>
+
+<style>
+  .quiz-cover {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 1.5rem;
+    padding: 3rem;
+  }
+  @media print {
+    button {
+      display: none;
+    }
+  }
+</style>

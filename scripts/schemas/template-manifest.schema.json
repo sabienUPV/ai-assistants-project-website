@@ -1,0 +1,42 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Template synchronization manifest",
+  "description": "Template-owned synchronization, bootstrap, and feature rules.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string", "description": "Relative path or URL of the JSON Schema used by editors." },
+    "version": { "const": 1, "description": "Manifest format version." },
+    "defaultOwner": { "const": "template", "description": "Owner of paths not matched by another rule." },
+    "siteConfigPath": { "$ref": "project-manifest.schema.json#/definitions/path", "description": "Path to the child site's TypeScript configuration." },
+    "templatePaths": { "type": "array", "items": { "$ref": "project-manifest.schema.json#/definitions/path" }, "uniqueItems": true, "description": "Exact template-owned paths, overriding project rules." },
+    "templatePrefixes": { "type": "array", "items": { "$ref": "project-manifest.schema.json#/definitions/prefix" }, "uniqueItems": true, "description": "Template-owned directory prefixes ending in a slash, overriding project rules." },
+    "projectPaths": { "type": "array", "items": { "$ref": "project-manifest.schema.json#/definitions/path" }, "uniqueItems": true, "description": "Core exact project-owned paths." },
+    "projectPrefixes": { "type": "array", "items": { "$ref": "project-manifest.schema.json#/definitions/prefix" }, "uniqueItems": true, "description": "Core project-owned directory prefixes ending in a slash." },
+    "projectBasenamePrefixes": { "type": "array", "items": { "type": "string", "minLength": 1, "pattern": "^[^/\\\\]+$" }, "uniqueItems": true, "description": "Project-owned basename prefixes; example files are exempt." },
+    "bootstrapFiles": { "type": "array", "items": { "$ref": "project-manifest.schema.json#/definitions/bootstrap" }, "description": "Core project-owned files created with default content when missing." },
+    "examples": {
+      "type": "array", "description": "Pairs of project extensions and sanitized template examples.",
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "properties": {
+          "source": { "$ref": "project-manifest.schema.json#/definitions/path", "description": "Project-owned extension path." },
+          "example": { "$ref": "project-manifest.schema.json#/definitions/path", "description": "Template-owned sanitized example path." }
+        },
+        "required": ["source", "example"]
+      }
+    },
+    "features": {
+      "type": "object", "description": "Feature names mapped to their exclusive files and directories.",
+      "additionalProperties": {
+        "type": "object", "additionalProperties": false,
+        "description": "Exclusive paths omitted when this feature is disabled.",
+        "properties": {
+          "paths": { "type": "array", "items": { "$ref": "project-manifest.schema.json#/definitions/path" }, "uniqueItems": true, "description": "Exact paths exclusive to this feature." },
+          "prefixes": { "type": "array", "items": { "$ref": "project-manifest.schema.json#/definitions/prefix" }, "uniqueItems": true, "description": "Exclusive directory prefixes ending in a slash." }
+        }
+      }
+    }
+  },
+  "required": ["version", "defaultOwner", "siteConfigPath", "templatePaths", "templatePrefixes", "projectPaths", "projectPrefixes", "projectBasenamePrefixes", "bootstrapFiles", "examples", "features"]
+}

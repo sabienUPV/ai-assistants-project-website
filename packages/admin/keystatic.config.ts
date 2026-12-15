@@ -375,7 +375,7 @@ const createComponents = (collectionName: string) => ({
       );
     }
   }),
-  ...(siteConfig.features.arasaac
+  ...(siteConfig.features.arasaac && siteMarkdocTagAttributes.arasaac
     ? {
         arasaac: block({
           label: 'ARASAAC Pictogram',

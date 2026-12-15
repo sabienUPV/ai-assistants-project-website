@@ -1,0 +1,6 @@
+{
+  "$schema": "./scripts/schemas/project-manifest.schema.json",
+  "projectPaths": [],
+  "projectPrefixes": [],
+  "bootstrapFiles": []
+}

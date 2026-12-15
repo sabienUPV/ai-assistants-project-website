@@ -1,8 +1,14 @@
 ---
-import logo from '@assets/images/logo_ARASAAC.png';
 import type { HTMLAttributes } from 'astro/types';
+import type { ImageMetadata } from 'astro';
 import { Image } from 'astro:assets';
 
+const logos = import.meta.glob<ImageMetadata>('../../../assets/images/logo_ARASAAC.png', {
+  eager: true,
+  import: 'default',
+});
+const logo = Object.values(logos)[0];
+if (!logo) throw new Error('ARASAAC is enabled but its logo is missing; run template:pull.');
 interface Props {
   height?: number;
   includeCopyrightNotice?: boolean;

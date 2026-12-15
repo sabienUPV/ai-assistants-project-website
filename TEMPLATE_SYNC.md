@@ -2,7 +2,15 @@
 
 ## Ownership
 
-`template.manifest.json` uses repository-relative Git paths with `/` separators.
+`template.manifest.json` contains template-owned rules, feature paths and core
+bootstrap defaults. `project.manifest.json` contains this site's additional
+`projectPaths`, `projectPrefixes`, and `bootstrapFiles`; it is never synchronized
+to the template. The sanitized `project.manifest.example.json` is template-owned
+and initializes a missing project manifest. Both manifests use repository-relative
+Git paths with `/` separators. Their `$schema` properties point to the documented
+JSON Schemas in `scripts/schemas/`, providing editor completion and validation.
+Keep schema definitions and runtime validation aligned when changing the format.
+
 Precedence is: explicit `templatePaths` and `templatePrefixes`; then
 `projectPrefixes`; then listed example paths; then `projectPaths`; then basenames
 starting with a `projectBasenamePrefixes` value (unless they contain `.example.`);
@@ -15,14 +23,45 @@ therefore not synchronized automatically. Manually reconcile root package script
 dependencies and lockfile, then run `npm ci`; workspace package manifests remain
 template-owned. The manifest also protects project content, assets, public files,
 legal pages, home components, Python, WordPress, deployment configuration and the
-theme. EU logos and the ARASAAC logo are explicitly template-owned because shared
-components import them. Default ownership of all other paths is template: review
+theme. EU logos and the ARASAAC logo are explicitly template-owned. The quiz itself
+is shared; `QuizCover.astro` is a project-owned extension initialized from the
+neutral `QuizCover.example.astro`. Default ownership of all other paths is template: review
 new paths and all template-owned content for project-specific data before sharing.
 
 The current and upstream manifests must both classify a path as template-owned.
 Pull additionally consults the merge-base manifest. Ownership changes are
 conservative: any project classification keeps that path untouched. The manifest
-itself is template-owned.
+itself is template-owned. Feature paths are an exception to the merge-base
+ownership check during migration: both current manifests must classify them as
+template-owned, and normal content conflict checks still apply.
+
+## Optional features
+
+The template manifest's `features` map names exclusive paths and directory prefixes
+for boolean flags in `siteConfig.features`; empty entries indicate that the
+feature's implementation is shared and cannot safely be omitted. Site settings
+are loaded from `siteConfigPath` with Node 24's TypeScript support. If that file
+is absent, as in minimal fixtures, filtering is not applied; invalid configuration
+or import errors stop the operation.
+
+On `init`, disabled feature paths are excluded from example and default-file
+bootstrapping. On `pull`, disabled template-owned files are not added; previously
+tracked files are removed only if unchanged from the merge base. Local changes
+conflict rather than being discarded. When enabled, missing feature files are
+restored from the template even if upstream has not changed since the merge base.
+On `push`, disabled feature paths are ignored entirely, including deletions;
+enabled paths follow the normal synchronization rules. Feature rules never
+override current project ownership.
+
+ARASAAC's optional renderer, logo and sync script can be omitted. Its Markdoc
+tag definition remains shared because the project extension is loaded by Astro's
+Markdoc configuration outside Vite's glob transform. EU funding is modeled by
+the optional `euProject` configuration, not a boolean feature: EU logos and
+their project-specific extraction script are not tied to another feature.
+When adding feature paths, audit imports, content, and bootstrap dependencies
+in both workspaces and verify builds with the feature disabled. Remove or migrate
+project content that uses disabled Markdoc tags: for example, this site's courses
+contain ARASAAC tags and cannot be built with ARASAAC disabled.
 
 ## Commands
 
@@ -42,7 +81,8 @@ replacing an existing file. If both are missing it stops. When a project source
 is copied to an example, sanitize and review that example before committing or
 sharing it. It also creates a missing project-owned
 `packages/web/src/content/ai-solutions/ai-translated-locales.ts` with an empty
-locale list, so shared imports do not require project CSV data. Review this default.
+locale list, so shared imports do not require project CSV data. The project manifest
+can add further defaults. Review these defaults.
 
 `pull` requires a clean worktree, including untracked files, an attached branch,
 and no merge/rebase/cherry-pick/revert in progress. It fetches `template/main`

@@ -3,13 +3,17 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { owner } from './template-sync.mjs';
+import { mergeProjectManifest, owner, parseManifest } from './template-sync.mjs';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const cli = path.join(root, 'scripts', 'template-sync.mjs');
-const manifest = JSON.parse(readFileSync(path.join(root, 'template.manifest.json'), 'utf8'));
+const manifest = mergeProjectManifest(
+  parseManifest(readFileSync(path.join(root, 'template.manifest.json'), 'utf8')),
+  readFileSync(path.join(root, 'project.manifest.json'), 'utf8'),
+);
 
 function run(cwd, command, args, success = true) {
   const result = spawnSync(command, args, { cwd, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1' } });
@@ -82,13 +86,16 @@ function publish(f) {
 test('ownership precedence protects project paths and permits shared assets and examples', () => {
   for (const p of [
     'package.json', 'package-lock.json', 'packages/core/src/site.config.ts',
-    'packages/core/src/arasaac-markdoc-tags.ts', 'AGENTS.md', 'packages/web/src/styles/_theme.scss',
+    'project.manifest.json', 'AGENTS.md', 'packages/web/src/styles/_theme.scss',
+    'packages/web/src/components/markdoc/quiz/QuizCover.astro',
     'packages/web/src/components/site/home/Contact.astro', 'packages/web/src/components/site/X.astro',
     'packages/web/src/pages/[locale]/ai-solutions/index.astro', 'packages/web/src/assets/images/partners/x.png',
     'packages/web/scripts/import-content-from-excel-to-csv.js', 'python/a', 'wordpress/a', 'pptx.Dockerfile',
     '.github/workflows/astro.yml',
   ]) assert.equal(owner(manifest, p), 'project', p);
   for (const p of [
+    'packages/core/src/arasaac-markdoc-tags.ts', 'project.manifest.example.json',
+    'packages/web/src/components/markdoc/quiz/QuizCover.example.astro',
     'packages/core/src/site.config.example.ts', 'packages/web/src/styles/_theme.example.scss',
     'packages/web/src/assets/images/eu/logo.png', 'packages/web/src/assets/images/logo_ARASAAC.png',
     'packages/web/src/components/shared/Card.astro', 'packages/core/src/site.markdoc-tags.example.ts',
@@ -97,6 +104,179 @@ test('ownership precedence protects project paths and permits shared assets and 
   ]) assert.equal(owner(manifest, p), 'template', p);
   assert.equal(owner(manifest, 'python/site.foo.example.ts'), 'project');
 });
+
+test('manifest schemas validate both manifests and reject malformed rules', () => {
+  const require = createRequire(import.meta.url);
+  const yamlRequire = createRequire(require.resolve('yaml-language-server/package.json'));
+  const Ajv = yamlRequire('ajv');
+  const ajv = new Ajv({ allErrors: true });
+  const projectSchema = JSON.parse(readFileSync(path.join(root, 'scripts', 'schemas', 'project-manifest.schema.json')));
+  const templateSchema = JSON.parse(readFileSync(path.join(root, 'scripts', 'schemas', 'template-manifest.schema.json')));
+  ajv.addSchema(projectSchema, 'project-manifest.schema.json');
+  const validateTemplate = ajv.compile(templateSchema);
+  const validateProject = ajv.compile(projectSchema);
+  const template = JSON.parse(readFileSync(path.join(root, 'template.manifest.json')));
+  for (const filename of ['project.manifest.json', 'project.manifest.example.json']) {
+    assert.equal(validateProject(JSON.parse(readFileSync(path.join(root, filename)))), true, JSON.stringify(validateProject.errors));
+  }
+  assert.equal(validateTemplate(template), true, JSON.stringify(validateTemplate.errors));
+  assert.equal(validateProject({ projectPaths: [], projectPrefixes: ['bad'], bootstrapFiles: [] }), false);
+  assert.equal(validateTemplate({ ...template, unexpected: true }), false);
+  assert.throws(() => parseManifest(JSON.stringify({ ...template, $schema: 3 })), /invalid/i);
+  assert.throws(() => mergeProjectManifest(template, JSON.stringify({ projectPaths: [], projectPrefixes: ['bad'], bootstrapFiles: [] })), /invalid/i);
+});
+
+function configureFeature(f, enabled = false) {
+  const m = JSON.parse(readFileSync(path.join(f.upstream, 'template.manifest.json')));
+  m.siteConfigPath = 'config.ts';
+  m.projectPaths.push('config.ts', 'project.manifest.json');
+  m.features = { optional: { paths: ['feature.txt', 'private/feature-default.ts'], prefixes: ['feature/'] } };
+  m.examples.push({ source: 'project.manifest.json', example: 'project.manifest.example.json' });
+  put(f.upstream, 'template.manifest.json', JSON.stringify(m));
+  put(f.upstream, 'project.manifest.example.json', JSON.stringify({
+    $schema: './scripts/schemas/project-manifest.schema.json',
+    projectPaths: [], projectPrefixes: [], bootstrapFiles: [],
+  }));
+  put(f.upstream, 'config-helper.ts', 'export const flag = ' + enabled + ';\n');
+  put(f.upstream, 'config.ts', "import { flag } from './config-helper.js';\nexport const siteConfig = { features: { optional: flag } };\n");
+  put(f.upstream, 'feature.txt', 'feature base\n');
+  put(f.upstream, 'feature/nested.txt', 'nested\n');
+  commit(f.upstream, 'add optional feature');
+  publish(f);
+  git(f.project, 'pull', '--ff-only', 'template', 'main');
+}
+
+test('init bootstraps the project manifest and skips disabled feature defaults', () => withFixture(f => {
+  configureFeature(f);
+  put(f.project, 'project.manifest.json', JSON.stringify({
+    projectPaths: ['custom.txt'], projectPrefixes: ['custom/'],
+    bootstrapFiles: [{ path: 'private/feature-default.ts', content: 'optional\n' }, { path: 'custom/default.txt', content: 'custom\n' }],
+  }));
+  const result = sync(f.project, 'init');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(existsSync(path.join(f.project, 'private', 'feature-default.ts')), false);
+  assert.equal(readFileSync(path.join(f.project, 'custom', 'default.txt'), 'utf8'), 'custom\n');
+  rmSync(path.join(f.project, 'project.manifest.json'));
+  assert.equal(sync(f.project, 'init').status, 0);
+  assert.equal(readFileSync(path.join(f.project, 'project.manifest.json'), 'utf8'),
+    readFileSync(path.join(f.project, 'project.manifest.example.json'), 'utf8'));
+}));
+
+test('pull removes disabled unchanged files and restores them when enabled without upstream changes', () => withFixture(f => {
+  configureFeature(f);
+  let result = sync(f.project, 'pull', '--branch', 'disabled');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(existsSync(path.join(f.project, 'feature.txt')), false);
+  assert.equal(existsSync(path.join(f.project, 'feature', 'nested.txt')), false);
+  commit(f.project, 'disable feature');
+  put(f.project, 'config-helper.ts', 'export const flag = true;\n');
+  commit(f.project, 'enable feature');
+  result = sync(f.project, 'pull', '--branch', 'enabled');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(path.join(f.project, 'feature.txt'), 'utf8'), 'feature base\n');
+  assert.equal(readFileSync(path.join(f.project, 'feature', 'nested.txt'), 'utf8'), 'nested\n');
+}));
+
+test('pull rejects removal of locally modified disabled files', () => withFixture(f => {
+  configureFeature(f);
+  put(f.project, 'feature.txt', 'local edit\n');
+  commit(f.project, 'edit optional file');
+  const result = sync(f.project, 'pull', '--branch', 'disabled-conflict');
+  assert.match(result.stderr, /conflicts[\s\S]*feature\.txt/i);
+  assert.equal(git(f.project, 'branch', '--show-current').stdout.trim(), 'main');
+}));
+
+test('pull skips upstream additions and updates for a disabled feature', () => withFixture(f => {
+  configureFeature(f);
+  put(f.upstream, 'feature.txt', 'updated upstream\n');
+  put(f.upstream, 'feature/new.txt', 'new upstream\n');
+  commit(f.upstream, 'update optional feature');
+  publish(f);
+  const result = sync(f.project, 'pull', '--branch', 'disabled-upstream');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(existsSync(path.join(f.project, 'feature.txt')), false);
+  assert.equal(existsSync(path.join(f.project, 'feature', 'new.txt')), false);
+}));
+
+test('push never deletes disabled feature files or copies project manifest rules', () => withFixture(f => {
+  configureFeature(f);
+  const upstreamProject = JSON.stringify({ projectPaths: ['upstream-only.txt'], projectPrefixes: [], bootstrapFiles: [] });
+  put(f.upstream, 'project.manifest.json', upstreamProject);
+  commit(f.upstream, 'add upstream project manifest');
+  publish(f);
+  git(f.project, 'pull', '--ff-only', 'template', 'main');
+  rmSync(path.join(f.project, 'feature.txt'));
+  rmSync(path.join(f.project, 'feature', 'nested.txt'));
+  put(f.project, 'project.manifest.json', JSON.stringify({ projectPaths: ['protected.txt'], projectPrefixes: [], bootstrapFiles: [] }));
+  put(f.project, 'shared.txt', 'improvement\n');
+  commit(f.project, 'project changes');
+  const worktree = path.join(f.dir, 'review');
+  const result = sync(f.project, 'push', '--branch', 'feature-push', '--worktree', worktree);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(git(worktree, 'show', 'HEAD:feature.txt').stdout, 'feature base\n');
+  assert.equal(git(worktree, 'show', 'HEAD:feature/nested.txt').stdout, 'nested\n');
+  assert.equal(git(worktree, 'show', 'HEAD:project.manifest.json').stdout, upstreamProject);
+}));
+
+test('push does not require missing examples belonging to a disabled feature', () => withFixture(f => {
+  configureFeature(f);
+  const m = JSON.parse(readFileSync(path.join(f.upstream, 'template.manifest.json')));
+  m.examples.push({ source: 'private/feature-source.ts', example: 'feature/example.ts' });
+  put(f.upstream, 'template.manifest.json', JSON.stringify(m));
+  put(f.upstream, 'feature/example.ts', 'optional example\n');
+  commit(f.upstream, 'add feature example');
+  publish(f);
+  git(f.project, 'pull', '--ff-only', 'template', 'main');
+  rmSync(path.join(f.project, 'feature', 'example.ts'));
+  put(f.project, 'shared.txt', 'improvement\n');
+  commit(f.project, 'omit disabled example');
+  const worktree = path.join(f.dir, 'review');
+  const result = sync(f.project, 'push', '--branch', 'disabled-example', '--worktree', worktree);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(git(worktree, 'show', 'HEAD:feature/example.ts').stdout, 'optional example\n');
+}));
+
+test('push rejects a project manifest example containing identical project rules', () => withFixture(f => {
+  configureFeature(f);
+  const rules = JSON.stringify({ projectPaths: ['private-project.txt'], projectPrefixes: [], bootstrapFiles: [] });
+  put(f.project, 'project.manifest.json', rules);
+  put(f.project, 'project.manifest.example.json', rules);
+  put(f.project, 'shared.txt', 'improvement\n');
+  commit(f.project, 'unsanitized project example');
+  const result = sync(f.project, 'push', '--branch', 'bad-project-example', '--worktree', path.join(f.dir, 'review'));
+  assert.match(result.stderr, /sanitize/);
+}));
+
+test('push propagates edits and deletions when a feature is enabled', () => withFixture(f => {
+  configureFeature(f, true);
+  put(f.project, 'feature.txt', 'improved feature\n');
+  rmSync(path.join(f.project, 'feature', 'nested.txt'));
+  commit(f.project, 'improve optional feature');
+  const worktree = path.join(f.dir, 'review');
+  const result = sync(f.project, 'push', '--branch', 'enabled-push', '--worktree', worktree);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(git(worktree, 'show', 'HEAD:feature.txt').stdout, 'improved feature\n');
+  assert.notEqual(run(worktree, 'git', ['cat-file', '-e', 'HEAD:feature/nested.txt'], false).status, 0);
+}));
+
+test('pull preserves project manifest ownership and project-specific exclusions', () => withFixture(f => {
+  put(f.upstream, 'project.manifest.json', JSON.stringify({ projectPaths: ['other.txt'], projectPrefixes: [], bootstrapFiles: [] }));
+  put(f.upstream, 'protected.txt', 'upstream base\n');
+  commit(f.upstream, 'add project manifest');
+  publish(f);
+  git(f.project, 'pull', '--ff-only', 'template', 'main');
+  put(f.project, 'project.manifest.json', JSON.stringify({ projectPaths: ['protected.txt'], projectPrefixes: [], bootstrapFiles: [] }));
+  put(f.project, 'protected.txt', 'project content\n');
+  commit(f.project, 'customize ownership');
+  put(f.upstream, 'project.manifest.json', JSON.stringify({ projectPaths: ['different.txt'], projectPrefixes: [], bootstrapFiles: [] }));
+  put(f.upstream, 'protected.txt', 'upstream content\n');
+  commit(f.upstream, 'change upstream project');
+  publish(f);
+  const result = sync(f.project, 'pull', '--branch', 'ownership');
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(readFileSync(path.join(f.project, 'project.manifest.json'), 'utf8'), /protected\.txt/);
+  assert.equal(readFileSync(path.join(f.project, 'protected.txt'), 'utf8'), 'project content\n');
+}));
 
 test('init uses explicit remote and bootstraps only missing examples', () => withFixture(f => {
   git(f.project, 'remote', 'remove', 'template');

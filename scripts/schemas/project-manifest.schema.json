@@ -1,0 +1,36 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Project synchronization manifest",
+  "description": "Project-owned additions to template synchronization ownership and bootstrap rules.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string", "description": "Relative path or URL of the JSON Schema used by editors." },
+    "projectPaths": {
+      "description": "Exact repository-relative paths owned by this project.",
+      "type": "array", "items": { "$ref": "#/definitions/path" }, "uniqueItems": true
+    },
+    "projectPrefixes": {
+      "description": "Repository-relative project-owned directory prefixes ending in a slash.",
+      "type": "array", "items": { "$ref": "#/definitions/prefix" }, "uniqueItems": true
+    },
+    "bootstrapFiles": {
+      "description": "Project-owned files created with default content when missing.",
+      "type": "array", "items": { "$ref": "#/definitions/bootstrap" }
+    }
+  },
+  "required": ["projectPaths", "projectPrefixes", "bootstrapFiles"],
+  "definitions": {
+    "path": { "type": "string", "minLength": 1, "pattern": "^(?!/)(?!.*\\\\)(?!.*(?:^|/)\\.\\.?(/|$)).+$", "description": "A repository-relative Git path using forward slashes." },
+    "prefix": { "allOf": [{ "$ref": "#/definitions/path" }, { "type": "string", "pattern": "/$" }], "description": "A repository-relative directory prefix ending in a slash." },
+    "bootstrap": {
+      "type": "object", "additionalProperties": false,
+      "description": "A project-owned file and its initial text content.",
+      "properties": {
+        "path": { "$ref": "#/definitions/path", "description": "Path of the file to create." },
+        "content": { "type": "string", "description": "Initial UTF-8 content." }
+      },
+      "required": ["path", "content"]
+    }
+  }
+}

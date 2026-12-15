@@ -1,7 +1,15 @@
 ---
-import ArasaacPictogram from '@components/markdoc/shared/ArasaacPictogram.astro';
 import Slide from '@components/markdoc/slides/Slide.astro';
+import { siteConfig } from '@site-config';
 
+const pictograms = import.meta.glob<{ default: import('astro/runtime/server/index.js').AstroComponentFactory }>(
+  '../shared/ArasaacPictogram.astro',
+  { eager: true }
+);
+const ArasaacPictogram = Object.values(pictograms)[0]?.default;
+if (siteConfig.features.arasaac && !ArasaacPictogram) {
+  throw new Error('ARASAAC is enabled but its pictogram renderer is missing; run template:pull.');
+}
 interface Props {
   title?: string;
   description?: string;
@@ -37,10 +45,10 @@ const {
         </button>
       </div>
 
-      <div class="image-column">
+      {ArasaacPictogram && <div class="image-column">
         {/* ID 39705 = AI pictogram from ARASAAC */}
         <ArasaacPictogram id="39705" alt="AI pictogram from ARASAAC" size={300} />
-      </div>
+      </div>}
     </div>
   </Slide>
 </div>
@@ -106,7 +114,7 @@ const {
     display: flex;
     align-items: center;
     gap: 0.75rem;
-    background-color: #65a30d; /* Verde vibrante */
+    background-color: #65a30d;
     color: white;
     font-size: 1.5rem;
     font-weight: bold;
