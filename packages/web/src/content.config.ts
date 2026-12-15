@@ -1,15 +1,14 @@
 import { defineCollection } from 'astro:content';
 import { z } from 'astro/zod';
-import { file, glob } from 'astro/loaders';
-import { parse as parseCsv } from 'csv-parse/sync';
+import { glob } from 'astro/loaders';
 
 import fs from 'node:fs';
 
 import { postSchema } from '@schemas/posts';
 import { courseSchema } from '@schemas/courses';
-import { aiSolutionSchema } from '@schemas/ai-solutions';
-import { getCsvParserOptions } from '@schemas/helpers';
 import { siteConfig } from '@site-config';
+import { siteCollections } from './site.collections';
+import { mergedCsvLoader } from './utils/mergedCsvLoader';
 
 // 1. Import the supported languages and their types
 // from a single source of truth
@@ -23,37 +22,8 @@ const langFields = locales.reduce((acc, locale) => {
   return acc;
 }, {} as Record<Locale, z.ZodString>);
 
-function parseTranslationRows(text: string): Record<string, string>[] {
-  return parseCsv<Record<string, string>>(text, {
-    columns: true,
-    skip_empty_lines: true,
-    trim: true,
-  });
-}
-
-function parseTranslations(text: string): Record<string, string>[] {
-  const rowsById = new Map<string, Record<string, string>>();
-
-  for (const row of parseTranslationRows(text)) {
-    rowsById.set(row.id, row);
-  }
-
-  const siteTranslationsPath = 'src/content/site-translations.csv';
-  if (fs.existsSync(siteTranslationsPath)) {
-    const siteRows = parseTranslationRows(fs.readFileSync(siteTranslationsPath, 'utf8'));
-    for (const row of siteRows) {
-      rowsById.set(row.id, { ...rowsById.get(row.id), ...row });
-    }
-  }
-
-  return [...rowsById.values()];
-}
-
 const i18n = defineCollection({
-  // Load the CSV and parse it into rows
-  loader: file("src/content/translations.csv", {
-    parser: parseTranslations,
-  }),
+  loader: mergedCsvLoader('src/content/translations.csv', 'src/content/site.translations.csv'),
   schema: z.object({
     id: z.string(),
     ...langFields, // Spread the dynamic language fields into the schema
@@ -69,13 +39,7 @@ const glossaryFields = locales.reduce((acc, locale) => {
 
 const glossary = defineCollection({
   loader: siteConfig.features.glossary
-    ? file("src/content/glossary.csv", {
-        parser: (text) => parseCsv(text, {
-          columns: true,
-          skip_empty_lines: true,
-          trim: true,
-        }),
-      })
+    ? mergedCsvLoader('src/content/glossary.csv', 'src/content/site.glossary.csv')
     : async () => [],
   schema: z.object({
     id: z.string(),
@@ -120,38 +84,5 @@ const courses = locales.reduce((acc, locale) => {
   return acc;
 }, {} as Record<`courses_${Locale}`, ReturnType<typeof defineCollection>>); // Type assertion for strict typing
 
-// Create one ai-solutions_<locale> collection for each supported locale
-// (Note: Unlike posts and courses, we have localized CSV files for each locale in a single ai-solutions directory (e.g. ai-solutions/ai-solutions_en.csv, ai-solutions/ai-solutions_es.csv, etc.))
-const aiSolutions = locales.reduce((acc, locale) => {
-  const csvFilePath = `src/content/ai-solutions/ai-solutions_${locale}.csv`;
-  // Load the CSV file for the current locale when the feature is enabled and the file exists
-  acc[`ai-solutions_${locale}`] = defineCollection({
-    // Load the CSV and parse it into rows
-    loader: siteConfig.features.aiSolutions && fs.existsSync(csvFilePath)
-      ? file(csvFilePath, {
-        parser: (text) => {
-          try {
-            return parseCsv<Record<string, string>>(text, {
-              // Get the keys of the schema as an array of strings, so that the first column matches the first header, and so on
-              // This way, we do not need to have the header names in the CSV match the schema keys exactly, and we can have a more user-friendly header in the CSV.
-              // The only caveat: We need to ensure that the order of the columns in the CSV matches the order of the keys in the schema, otherwise the data will be misaligned. This is a trade-off for having more user-friendly headers in the CSV.
-              skip_empty_lines: true,
-              trim: true,
-              // Skip the first 2 rows (header name and description) and start parsing from the actual data
-              // Row 1: header name, Row 2: header description, Row 3: actual data
-              ...getCsvParserOptions(aiSolutionSchema),
-            });
-          } catch (error) {
-            console.error(`\nError parsing ai-solutions CSV for locale ${locale}:\n`, error);
-            throw error; // Rethrow the error to fail the build if parsing fails
-          }
-        },
-      })
-      : async () => [],
-    schema: aiSolutionSchema,
-  });
-  return acc;
-}, {} as Record<`ai-solutions_${Locale}`, ReturnType<typeof defineCollection>>); // Type assertion for strict typing
-
 // Export the created collections for use in the Astro project
-export const collections = { i18n, glossary, ...posts, ...courses, ...aiSolutions };
+export const collections = { i18n, glossary, ...posts, ...courses, ...siteCollections };

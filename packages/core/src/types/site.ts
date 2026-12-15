@@ -86,9 +86,8 @@ export function defineSiteConfig(input: SiteConfigInput): SiteConfig {
     ...input,
     seoImage: input.seoImage ?? 'social-preview.png',
     techProvider: input.techProvider ?? {
-      name: 'ITACA-SABIEN, UPV',
-      urlForLocale: (locale: string) =>
-        `https://www.sabien.upv.es/${locale.toLowerCase() === 'es' ? '' : 'en/'}`,
+      name: 'Example provider',
+      urlForLocale: () => 'https://example.org/',
     },
     features: {
       ...defaultFeatures,

@@ -54,9 +54,9 @@ function testSiteConfigDefaults() {
   });
 
   assert.strictEqual(config.seoImage, 'social-preview.png');
-  assert.strictEqual(config.techProvider.name, 'ITACA-SABIEN, UPV');
-  assert.strictEqual(config.techProvider.urlForLocale('es'), 'https://www.sabien.upv.es/');
-  assert.strictEqual(config.techProvider.urlForLocale('fr'), 'https://www.sabien.upv.es/en/');
+  assert.strictEqual(config.techProvider.name, 'Example provider');
+  assert.strictEqual(config.techProvider.urlForLocale('es'), 'https://example.org/');
+  assert.strictEqual(config.techProvider.urlForLocale('fr'), 'https://example.org/');
   assert.deepStrictEqual(config.features, {
     easyRead: false,
     arasaac: false,

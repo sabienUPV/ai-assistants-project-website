@@ -1,0 +1,21 @@
+---
+import Layout from '@layouts/Layout.astro';
+import { getSeoTitle } from '@utils/seo';
+import { siteConfig } from '@site-config';
+
+const { t } = Astro.locals;
+const seoTitle = getSeoTitle(t);
+---
+
+<Layout title={seoTitle}>
+	<main class="home">
+		<h1>{siteConfig.name}</h1>
+		{siteConfig.subtitle && <p>{siteConfig.subtitle}</p>}
+	</main>
+</Layout>
+
+<style>
+	.home {
+		text-align: center;
+	}
+</style>

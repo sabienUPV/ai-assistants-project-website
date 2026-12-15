@@ -101,6 +101,11 @@ export const siteConfig = defineSiteConfig({
   themeColor: '#3BA6BC',
   copyrightYears: '2026',
   contactEmail: 'ai4pid@upv.es',
+  techProvider: {
+    name: 'ITACA-SABIEN, UPV',
+    urlForLocale: (locale: string) =>
+      `https://www.sabien.upv.es/${locale.toLowerCase() === 'es' ? '' : 'en/'}`,
+  },
   socialLinks: {
     linkedin: 'https://www.linkedin.com/company/AI-Assistants4pid',
     github: 'https://github.com/sabienUPV/ai-assistants-project-website',
