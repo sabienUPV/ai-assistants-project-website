@@ -1,5 +1,5 @@
 {
-  "name": "@sabien-upv-astro-cms/web",
+  "name": "@sabien-astro-template/web",
   "type": "module",
   "version": "0.0.1",
   "scripts": {
@@ -19,7 +19,7 @@
     "@astrojs/svelte": "^8.1.2",
     "@iconify-json/circle-flags": "^1.2.10",
     "@markdoc/markdoc": "^0.5.7",
-    "@sabien-upv-astro-cms/core": "0.0.0",
+    "@sabien-astro-template/core": "0.0.0",
     "astro": "^6.0.4",
     "astro-icon": "^1.1.5",
     "csv-parse": "^6.1.0",

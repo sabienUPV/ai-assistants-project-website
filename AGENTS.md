@@ -4,10 +4,11 @@
 
 This repository is an Astro-based, multilingual website and content-management system for the AI-ASSISTANTS 4PID project. Its architecture is designed to remain domain-agnostic so the monorepo can be reused as a template for similar future projects. Keep shared functionality reusable and avoid duplicating schemas, language definitions, or Markdoc contracts across workspaces. Keep project-specific content and configuration separate from reusable implementation.
 
+- Put project extensions and configuration in `site.*` files or `components/site/`; keep agnostic `.example` blueprints for bootstrapping. The Sass theme uses `_theme.scss` and `_theme.example.scss`. See `TEMPLATE_SYNC.md` for ownership and sync rules.
 - `packages/core` is the shared TypeScript package. It owns supported locales, site configuration, content schemas, Markdoc tag definitions, core types, and the local-LLM translation CLI.
 - `packages/web` is the public, statically generated Astro website. It consumes shared core definitions and reads editorial `.mdoc` content and images from `packages/admin`.
 - `packages/admin` is the Astro/Keystatic CMS. It edits localized posts and courses and stores their Markdoc files and images in its own `src/content` and `src/assets` directories.
-- `packages/web` and `packages/admin` both depend on the `@sabien-upv-astro-cms/core` npm workspace. Make shared schema or tag changes in `core`, then update any dependent CMS editor and web renderer.
+- `packages/web` and `packages/admin` both depend on the `@sabien-astro-template/core` npm workspace. Make shared schema or tag changes in `core`, then update any dependent CMS editor and web renderer.
 - `python` contains a PowerPoint-to-Markdoc course content helper. `ollama` contains local LLM setup helpers. Root Dockerfiles and `compose.yaml` build and run the web and admin workspaces.
 
 ## Commands and Verification
@@ -21,7 +22,7 @@ Use Node.js 24 and npm, matching the GitHub Actions workflow. Run `npm ci` from 
 | Start the CMS | `npm run admin:dev` |
 | Build the public website | `npm run web:build` |
 | Build the CMS | `npm run admin:build` |
-| Run core translation tests | `npm run -w @sabien-upv-astro-cms/core test` |
+| Run core translation tests | `npm run -w @sabien-astro-template/core test` |
 
 Use `npm run check` for routine verification: it runs each workspace's `check` script when present, which means `astro check` in `web` and `admin`. `core` has no check script. Prefer this fast check over full builds for routine code changes; build the affected workspace when a change depends on build-time behavior.
 
@@ -44,7 +45,7 @@ Use aliases instead of brittle relative paths where the project already uses the
 - `packages/core/src/languages.ts` is the single source of truth for locale codes and the default locale. Update it when adding a language, then keep content, translations, and CMS collections in sync.
 - Public routes are under `packages/web/src/pages/[locale]/`; the root page detects the browser language and redirects to a localized homepage. Static locale routes use `getStaticPathsFromLocales()` or an equivalent locale-aware `getStaticPaths()`.
 - `packages/web/src/middleware.ts` sets `Astro.locals.locale`, `Astro.locals.t`, `Astro.locals.homeLocale`, and glossary helpers for pages and components. Use `Astro.locals.t()` for translated UI text rather than hardcoding interface labels.
-- Add interface strings to `packages/web/src/content/translations.csv` with a stable `id` and a value for every supported locale. Add glossary entries to `glossary.csv` with each locale's term and definition. AI-solution data is in one locale-specific CSV per language under `src/content/ai-solutions/`.
+- Add generic interface strings to `packages/web/src/content/translations.csv` and project-specific strings to `site.translations.csv`, with a stable `id` and a value for every supported locale. Add project glossary entries to `site.glossary.csv`. Site rows override generic rows with the same ID. AI-solution data is in one locale-specific CSV per language under `src/content/ai-solutions/`.
 - `siteConfig.features` controls optional courses, AI solutions, glossary, Easy Read, ARASAAC, and analytics functionality. Keep optional content collections registered with stable schemas and empty loaders when disabled; omit their generated routes and navigation links.
 - Posts and courses are stored in `packages/admin/src/content/<locale>/posts` and `courses`. The web creates a localized collection for each locale and falls back to English content when an entry is missing in the requested language. Keep corresponding entry slugs consistent across locales so fallback lookups and localized routes work.
 - `hasMarkdownFiles()` in `packages/web/src/content.config.ts` deliberately returns empty collections for missing or empty locale directories. Preserve this guard and the courses feature gate: several supported locales currently have no course files.
@@ -52,7 +53,7 @@ Use aliases instead of brittle relative paths where the project already uses the
 
 ### Markdoc and interactive content
 
-- The 16 generic tag attributes and Astro render mappings live in `packages/core/src/markdoc-tags.ts`; both `packages/web/markdoc.config.mjs` and `packages/admin/markdoc.config.mjs` use `getMarkdocTags()`. Site-specific tags belong in `packages/core/src/site-markdoc-tags.ts` and are composed only when their feature is enabled. When adding or changing a generic tag, update its shared types/schema and attributes, its Keystatic editor component in `packages/admin/keystatic.config.ts`, and its web Astro renderer as needed.
+- The 16 generic tag attributes and Astro render mappings live in `packages/core/src/markdoc-tags.ts`; both `packages/web/markdoc.config.mjs` and `packages/admin/markdoc.config.mjs` use `getMarkdocTags()`. Site-specific tags belong in `packages/core/src/site.markdoc-tags.ts` and are composed only when their feature is enabled. When adding or changing a generic tag, update its shared types/schema and attributes, its Keystatic editor component in `packages/admin/keystatic.config.ts`, and its web Astro renderer as needed.
 - Markdoc renderer paths are relative to the consuming workspace. Preserve the `getMarkdocTags('web' | 'admin')` distinction when changing tag wiring.
 - `imageContainer` supports one image only; extra content is ignored. Keep its CMS validation and web renderer behavior aligned.
 - Use Astro components for server-rendered structure and thin wrappers around Svelte client islands in `packages/web/src/components/client/`. Svelte components use Svelte 5 runes (`$props()`, `$state()`, `$derived()`, and `$effect()`) rather than legacy component state syntax.

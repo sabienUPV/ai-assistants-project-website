@@ -1,5 +1,5 @@
 {
-  "name": "@sabien-upv-astro-cms/admin",
+  "name": "@sabien-astro-template/admin",
   "version": "0.0.0",
   "dependencies": {
     "@astrojs/markdoc": "^1.0.3",
@@ -9,7 +9,7 @@
     "@keystatic/astro": "^5.1.0",
     "@keystatic/core": "^0.5.50",
     "@markdoc/markdoc": "^0.5.7",
-    "@sabien-upv-astro-cms/core": "0.0.0",
+    "@sabien-astro-template/core": "0.0.0",
     "@types/react": "^19.0.8",
     "@types/react-dom": "^19.0.3",
     "astro": "^6.1.8",

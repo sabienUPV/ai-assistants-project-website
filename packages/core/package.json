@@ -1,5 +1,5 @@
 {
-  "name": "@sabien-upv-astro-cms/core",
+  "name": "@sabien-astro-template/core",
   "version": "0.0.0",
   "type": "module",
   "main": "./src/index.ts",

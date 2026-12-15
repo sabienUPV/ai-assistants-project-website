@@ -6,7 +6,7 @@
       "request": "launch",
       "name": "🚀 Dev Web (Astro + Chrome)",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "dev", "-w", "@sabien-upv-astro-cms/web"],
+      "runtimeArgs": ["run", "dev", "-w", "@sabien-astro-template/web"],
       "console": "integratedTerminal",
       "restart": true,
       "serverReadyAction": {
@@ -20,7 +20,7 @@
       "request": "launch",
       "name": "🚀 Dev Admin (Astro + Chrome)",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "dev", "-w", "@sabien-upv-astro-cms/admin", "--", "--port", "4322"],
+      "runtimeArgs": ["run", "dev", "-w", "@sabien-astro-template/admin", "--", "--port", "4322"],
       "console": "integratedTerminal",
       "restart": true,
       "serverReadyAction": {
