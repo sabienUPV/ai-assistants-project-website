@@ -1,8 +1,10 @@
 import { defineCollection } from 'astro:content';
-import { glob } from 'astro/loaders';
+import { file, glob } from 'astro/loaders';
+import { parse as parseCsv } from 'csv-parse/sync';
 import fs from 'node:fs';
 import { locales, type Locale } from '@languages';
 import { aiSolutionSchema } from '@schemas/ai-solutions';
+import { getCsvParserOptions } from '@schemas/helpers';
 import { courseSchema } from '@schemas/courses';
 import { postSchema } from '@schemas/posts';
 import { siteConfig } from '@site-config';
@@ -14,6 +16,7 @@ const hasMarkdownFiles = (dir: string) =>
 export const siteCollections = locales.reduce((collections, locale) => {
   const postsDir = `${locale}/example-posts`;
   const coursesDir = `${locale}/example-courses`;
+  const solutionsPath = `src/content/example-ai-solutions/ai-solutions_${locale}.csv`;
   collections[`posts_${locale}`] = defineCollection({
     loader: hasMarkdownFiles(`${contentBaseDir}/${postsDir}`)
       ? glob({
@@ -35,7 +38,15 @@ export const siteCollections = locales.reduce((collections, locale) => {
     schema: courseSchema,
   });
   collections[`ai-solutions_${locale}`] = defineCollection({
-    loader: async () => [],
+    loader: siteConfig.features.aiSolutions && fs.existsSync(solutionsPath)
+      ? file(solutionsPath, {
+          parser: (text) => parseCsv<Record<string, string>>(text, {
+            skip_empty_lines: true,
+            trim: true,
+            ...getCsvParserOptions(aiSolutionSchema),
+          }),
+        })
+      : async () => [],
     schema: aiSolutionSchema,
   });
   return collections;

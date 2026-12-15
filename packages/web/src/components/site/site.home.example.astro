@@ -16,18 +16,22 @@ const seoTitle = getSeoTitle(t);
 		<p set:html={t('showcase_intro', true)} />
 	</section>
 	<Cards columns={3} title={t('showcase_explore')}>
-		<Card title={t('nav_courses')}>
+		{siteConfig.features.courses && <Card title={t('nav_courses')}>
 			<p>{t('showcase_courses_description')}</p>
 			<a href={`${homeLocale()}courses`}>{t('showcase_courses_link')}</a>
-		</Card>
+		</Card>}
 		<Card title={t('showcase_blog')}>
 			<p>{t('showcase_blog_description')}</p>
 			<a href={`${homeLocale()}blog`}>{t('showcase_blog_link')}</a>
 		</Card>
-		<Card title={t('showcase_glossary')}>
+		{siteConfig.features.glossary && <Card title={t('showcase_glossary')}>
 			<p>{t('showcase_glossary_description')}</p>
 			<a href={`${homeLocale()}glossary`}>{t('showcase_glossary_link')}</a>
-		</Card>
+		</Card>}
+		{siteConfig.features.aiSolutions && <Card title={t('nav_ai_solutions')}>
+			<p>{t('showcase_directory_description')}</p>
+			<a href={`${homeLocale()}ai-solutions`}>{t('showcase_directory_link')}</a>
+		</Card>}
 	</Cards>
 </Layout>
 

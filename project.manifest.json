@@ -7,9 +7,7 @@
     "packages/web/scripts/import-content-from-excel-to-csv.js",
     "pptx.Dockerfile",
     ".github/workflows/astro.yml",
-    "compose.yaml",
-    "packages/web/src/pages/[locale]/imprint.astro",
-    "packages/web/src/pages/[locale]/privacy.astro"
+    "compose.yaml"
   ],
   "projectPrefixes": [
     "packages/admin/src/content/",
@@ -18,7 +16,6 @@
     "packages/web/src/content/",
     "packages/web/src/assets/",
     "packages/web/src/components/site/",
-    "packages/web/src/pages/[locale]/ai-solutions/",
     "packages/web/public/",
     "python/",
     "wordpress/"

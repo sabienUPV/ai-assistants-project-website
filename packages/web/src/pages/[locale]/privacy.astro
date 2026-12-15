@@ -4,6 +4,7 @@ import { getStaticPathsFromLocales as getStaticPaths } from '@utils/translation'
 export { getStaticPaths };
 
 import Layout from "@layouts/Layout.astro";
+import { siteConfig } from '@site-config';
 
 const { t, homeLocale } = Astro.locals;
 const imprintUrl = `${homeLocale()}imprint`;
@@ -26,13 +27,15 @@ const imprintUrl = `${homeLocale()}imprint`;
       <p set:html={t('privacy_intro_text', true)}></p>
     </section>
 
-    <section class="privacy-section">
-      <h2>{t('privacy_analytics_title')}</h2>
-      <p set:html={t('privacy_analytics_text1', true)} />
-      <p set:html={t('privacy_analytics_text2', true)} />
-      <p set:html={t('privacy_analytics_text3', true)} />
-      <p>{t('privacy_analytics_text4')}</p>
-    </section>
+    {siteConfig.features.analytics && (
+      <section class="privacy-section">
+        <h2>{t('privacy_analytics_title')}</h2>
+        <p set:html={t('privacy_analytics_text1', true)} />
+        <p set:html={t('privacy_analytics_text2', true)} />
+        <p set:html={t('privacy_analytics_text3', true)} />
+        <p>{t('privacy_analytics_text4')}</p>
+      </section>
+    )}
 
     <section class="privacy-section">
       <h2>{t('privacy_hosting_title')}</h2>

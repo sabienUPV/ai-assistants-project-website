@@ -21,14 +21,15 @@ export const siteConfig = defineSiteConfig({
     { path: 'courses', labelKey: 'nav_courses' },
     { path: 'blog', labelKey: 'showcase_blog' },
     { path: 'glossary', labelKey: 'showcase_glossary' },
+    { path: 'ai-solutions', labelKey: 'nav_ai_solutions' },
   ],
   features: {
     courses: true,
     glossary: true,
     easyRead: true,
+    aiSolutions: true,
     // Enable these only when the corresponding content and services are configured.
     arasaac: false,
-    aiSolutions: false,
     analytics: false,
   },
 });

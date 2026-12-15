@@ -6,6 +6,7 @@ This repository is an Astro-based, multilingual website and content-management s
 
 - Put project extensions and configuration in `site.*` files or `components/site/`; keep agnostic `.example` blueprints for bootstrapping. The Sass theme uses `_theme.scss` and `_theme.example.scss`. See `TEMPLATE_SYNC.md` for ownership and sync rules.
 - `template.manifest.json` owns shared sync rules and feature paths; `project.manifest.json` owns project exclusions and extra bootstrap files. Keep `project.manifest.example.json` generic. Their `$schema` references provide editor validation and documentation.
+- Imprint and privacy pages are template-owned; keep project legal disclosures in configuration and localized translations. The feature-gated AI-solutions directory is also template-owned.
 - `packages/core` is the shared TypeScript package. It owns supported locales, site configuration, content schemas, Markdoc tag definitions, core types, and the local-LLM translation CLI.
 - `packages/web` is the public, statically generated Astro website. It consumes shared core definitions and reads editorial `.mdoc` content and images from `packages/admin`.
 - `packages/admin` is the Astro/Keystatic CMS. It edits localized posts and courses and stores their Markdoc files and images in its own `src/content` and `src/assets` directories.
@@ -26,6 +27,13 @@ Use Node.js 24 and npm, matching the GitHub Actions workflow. Run `npm ci` from 
 | Run core translation tests | `npm run -w @sabien-astro-template/core test` |
 
 Use `npm run check` for routine verification: it runs each workspace's `check` script when present, which means `astro check` in `web` and `admin`. `core` has no check script. Prefer this fast check over full builds for routine code changes; build the affected workspace when a change depends on build-time behavior.
+
+Use `npm run template:init -- --features all|none|courses,glossary` to select
+features at initialization and `--no-examples` to remove showcase content while
+retaining project extension files. Initialization removes disabled template-owned
+feature files and may reset the project glossary; review existing content first.
+The example showcase includes a filterable AI-solutions directory with English
+sample data and locale fallback.
 
 The root package also provides `npm run translate:posts` and `npm run translate:ai-solutions`. These use the core LLM CLI and local Ollama configuration; review generated translations before treating them as final.
 

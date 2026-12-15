@@ -22,14 +22,17 @@ contain the project name. Dependency and script changes from the template are
 therefore not synchronized automatically. Manually reconcile root package scripts,
 dependencies and lockfile, then run `npm ci`; workspace package manifests remain
 template-owned. The manifest also protects project content, assets, public files,
-legal pages, home components, Python, WordPress, deployment configuration and the
-theme. EU logos and the ARASAAC logo are explicitly template-owned. The quiz itself
+home components, Python, WordPress, deployment configuration and the
+theme. The imprint and privacy pages are template-owned and obtain their disclosures
+from site configuration and translations; review those translations for each project.
+The filterable AI-solutions directory is template-owned. EU logos and the ARASAAC logo
+are explicitly template-owned. The quiz itself
 is shared; `QuizCover.astro` is a project-owned extension initialized from the
 neutral `QuizCover.example.astro`. Default ownership of all other paths is template: review
 new paths and all template-owned content for project-specific data before sharing.
 
 The English `example-courses` and `example-posts` directories and
-`images/example-showcase` assets are template-owned despite their project-owned
+`images/example-showcase` assets and `example-ai-solutions` data are template-owned despite their project-owned
 parent directories. The example collection extension loads only these showcase
 directories; the active AI4PID extension continues to load its own content.
 Other locales fall back to English until matching example files are added.
@@ -51,7 +54,9 @@ is absent, as in minimal fixtures, filtering is not applied; invalid configurati
 or import errors stop the operation.
 
 On `init`, disabled feature paths are excluded from example and default-file
-bootstrapping. On `pull`, disabled template-owned files are not added; previously
+bootstrapping and existing template-owned feature files are removed. A disabled
+glossary also resets the project glossary CSV to its header. Project-owned files
+inside feature directories are preserved. On `pull`, disabled template-owned files are not added; previously
 tracked files are removed only if unchanged from the merge base. Local changes
 conflict rather than being discarded. When enabled, missing feature files are
 restored from the template even if upstream has not changed since the merge base.
@@ -74,7 +79,7 @@ contain ARASAAC tags and cannot be built with ARASAAC disabled.
 Run from the repository root with Node.js 24, Git, and npm:
 
 ```text
-node scripts/template-sync.mjs init [--url URL]
+node scripts/template-sync.mjs init [--url URL] [--features all|none|KEYS] [--no-examples]
 node scripts/template-sync.mjs pull --branch NAME
 node scripts/template-sync.mjs push --branch NAME --worktree PATH [--publish]
 node --test scripts/template-sync.test.mjs
@@ -82,6 +87,16 @@ node --test scripts/template-sync.test.mjs
 
 `init` uses the existing `template` remote, or creates it from `--url` or
 `TEMPLATE_REMOTE_URL`; it never guesses a URL or overwrites a different remote.
+Pass `--features all`, `--features none`, or a comma-separated list such as
+`--features courses,glossary` to set every feature explicitly. The config must
+contain a literal `features` object with boolean literal properties. Without
+this option the existing settings are retained. Pass `--no-examples` to remove
+the template-owned example courses, posts, showcase images and AI-solutions
+dataset, and reset the project glossary to its header. Project extension files
+remain in place. These removals and the glossary reset also affect existing content
+in those paths, so review the working tree before running initialization.
+`all` also enables services such as analytics: configure their required
+project settings before building or publishing.
 For each configured pair it copies the existing file to the missing one, never
 replacing an existing file. If both are missing it stops. When a project source
 is copied to an example, sanitize and review that example before committing or
@@ -139,6 +154,7 @@ arguments after npm's `--` separator:
 
 ```text
 npm run template:init -- --url URL
+npm run template:init -- --features courses,glossary --no-examples
 npm run template:pull -- --branch NAME
 npm run template:push -- --branch NAME --worktree PATH
 npm run template:push -- --branch NAME --worktree PATH --publish

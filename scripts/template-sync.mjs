@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { registerHooks } from 'node:module';
 import path from 'node:path';
@@ -120,7 +120,9 @@ async function loadFeatures(cwd, manifest) {
     },
   });
   try {
-    const { siteConfig } = await import(pathToFileURL(config).href);
+    const url = pathToFileURL(config);
+    url.searchParams.set('load', randomUUID());
+    const { siteConfig } = await import(url.href);
     if (!siteConfig?.features || typeof siteConfig.features !== 'object' || Array.isArray(siteConfig.features) ||
         Object.values(siteConfig.features).some(value => typeof value !== 'boolean')) {
       throw new Error(`Invalid siteConfig.features in ${manifest.siteConfigPath}`);
@@ -270,21 +272,122 @@ function bootstrap(cwd, manifest, projectOnly = false, features) {
   }
 }
 
+function selectFeatures(cwd, manifest, features, spec) {
+  if (!features || !manifest.siteConfigPath) throw new Error('--features requires siteConfig.features');
+  const known = Object.keys(features);
+  const requested = spec === 'all' ? known : spec === 'none' ? [] : spec.split(',');
+  if (requested.some(name => !name || !known.includes(name) || !Object.hasOwn(manifest.features ?? {}, name))) {
+    throw new Error(`Unknown feature in --features: ${requested.filter(name => !name || !known.includes(name) || !Object.hasOwn(manifest.features ?? {}, name)).join(', ')}`);
+  }
+  if (known.some(name => !Object.hasOwn(manifest.features ?? {}, name))) {
+    throw new Error('siteConfig.features and template manifest features do not match');
+  }
+  const target = safePath(cwd, manifest.siteConfigPath);
+  const text = readFileSync(target, 'utf8');
+  const matches = [...text.matchAll(/\bfeatures\s*:\s*\{([^{}]*)\}/g)];
+  if (matches.length !== 1) throw new Error('Expected one literal features object in site config');
+  const match = matches[0];
+  const body = match[1];
+  const start = match.index + match[0].indexOf('{') + 1;
+  const trivia = /(?:\s|\/\/[^\r\n]*|\/\*[\s\S]*?\*\/)*/y;
+  const property = /([A-Za-z_$][\w$]*)\s*:\s*(true|false)\b/y;
+  const changes = [];
+  const seen = new Set();
+  let pos = 0, lastValueEnd = 0, lastComma = true;
+  while (pos < body.length) {
+    trivia.lastIndex = pos;
+    trivia.exec(body);
+    pos = trivia.lastIndex;
+    if (pos === body.length) break;
+    property.lastIndex = pos;
+    const item = property.exec(body);
+    if (!item || !known.includes(item[1]) || seen.has(item[1])) {
+      throw new Error('Feature selection requires unique boolean literal properties in siteConfig.features');
+    }
+    seen.add(item[1]);
+    lastValueEnd = property.lastIndex;
+    const valueStart = lastValueEnd - item[2].length;
+    changes.push({ start: start + valueStart, end: start + lastValueEnd, value: String(requested.includes(item[1])) });
+    trivia.lastIndex = lastValueEnd;
+    trivia.exec(body);
+    pos = trivia.lastIndex;
+    lastComma = body[pos] === ',';
+    if (lastComma) pos++;
+    else if (pos !== body.length) throw new Error('Invalid features object in site config');
+  }
+  const missing = known.filter(name => !seen.has(name));
+  if (missing.length) {
+    const needsComma = seen.size && !lastComma;
+    if (needsComma && lastValueEnd !== body.length) {
+      changes.push({ start: start + lastValueEnd, end: start + lastValueEnd, value: ',' });
+    }
+    const closingIndent = /(?:^|\n)([ \t]*)$/.exec(text.slice(0, start + body.length))?.[1] ?? '';
+    changes.push({ start: start + body.length, end: start + body.length,
+      value: `${needsComma && lastValueEnd === body.length ? ',' : ''}\n${missing.map(name => `${closingIndent}  ${name}: ${requested.includes(name)},`).join('\n')}\n${closingIndent}` });
+  }
+  let updated = text;
+  for (const change of changes.sort((a, b) => b.start - a.start)) {
+    updated = updated.slice(0, change.start) + change.value + updated.slice(change.end);
+  }
+  writeFileSync(target, updated);
+}
+
+const showcaseDirectories = [
+  'packages/admin/src/content/en/example-courses/',
+  'packages/admin/src/content/en/example-posts/',
+  'packages/admin/src/assets/images/example-showcase/',
+  'packages/web/src/content/example-ai-solutions/',
+];
+
+function removeTemplateContent(cwd, manifest, name) {
+  const normalized = name.replace(/\/$/, '');
+  const target = safePath(cwd, normalized);
+  if (!existsSync(target)) return;
+  const stat = lstatSync(target);
+  if (stat.isDirectory()) {
+    for (const entry of readdirSync(target)) removeTemplateContent(cwd, manifest, `${normalized}/${entry}`);
+    if (!readdirSync(target).length) rmdirSync(target);
+  } else if (stat.isFile() && owner(manifest, normalized) === 'template') {
+    unlinkSync(target);
+    console.log(`Removed ${normalized}.`);
+  } else if (!stat.isFile()) {
+    throw new Error(`Unsupported file in feature path: ${normalized}`);
+  }
+}
+
+function pruneInitContent(cwd, manifest, features, noExamples) {
+  for (const [feature, rules] of Object.entries(manifest.features ?? {})) {
+    if (features?.[feature] !== false) continue;
+    for (const name of [...(rules.paths ?? []), ...(rules.prefixes ?? [])]) removeTemplateContent(cwd, manifest, name);
+  }
+  if (noExamples) for (const name of showcaseDirectories) removeTemplateContent(cwd, manifest, name);
+  if (noExamples || features?.glossary === false) {
+    const name = 'packages/web/src/content/site.glossary.csv';
+    const target = safePath(cwd, name);
+    if (existsSync(target)) {
+      const content = readFileSync(target, 'utf8');
+      const header = content.split(/\r?\n/, 1)[0];
+      writeFileSync(target, `${header}\n`);
+      console.log(`Reset ${name} to its header.`);
+    }
+  }
+}
+
 function parseArgs(args) {
   const command = args.shift();
   const options = {};
   while (args.length) {
     const key = args.shift();
-    if (key === '--publish') {
+    if (key === '--publish' || key === '--no-examples') {
       if (options[key]) throw new Error(`Invalid option: ${key}`);
       options[key] = true;
       continue;
     }
-    if (!['--url', '--branch', '--worktree'].includes(key) || !args.length || options[key]) throw new Error(`Invalid option: ${key}`);
+    if (!['--url', '--branch', '--worktree', '--features'].includes(key) || !args.length || args[0].startsWith('--') || options[key]) throw new Error(`Invalid option: ${key}`);
     options[key] = args.shift();
   }
-  const allowed = { init: ['--url'], pull: ['--branch'], push: ['--branch', '--worktree', '--publish'] };
-  if (!allowed[command] || Object.keys(options).some(k => !allowed[command].includes(k))) throw new Error('Usage: init [--url URL] | pull --branch NAME | push --branch NAME --worktree PATH [--publish]');
+  const allowed = { init: ['--url', '--features', '--no-examples'], pull: ['--branch'], push: ['--branch', '--worktree', '--publish'] };
+  if (!allowed[command] || Object.keys(options).some(k => !allowed[command].includes(k))) throw new Error('Usage: init [--url URL] [--features all|none|KEYS] [--no-examples] | pull --branch NAME | push --branch NAME --worktree PATH [--publish]');
   return { command, options };
 }
 
@@ -314,10 +417,15 @@ export async function main(argv = process.argv.slice(2), cwd = process.cwd()) {
     if (configExample && !existsSync(safePath(root, configExample.source))) {
       bootstrap(root, { ...manifest, examples: [configExample], bootstrapFiles: [] });
     }
-    const features = await loadFeatures(root, manifest);
+    let features = await loadFeatures(root, manifest);
+    if (options['--features'] !== undefined) {
+      selectFeatures(root, manifest, features, options['--features']);
+      features = await loadFeatures(root, manifest);
+    }
     bootstrap(root, manifest, false, features);
     manifest = manifestInWorktree(root);
     bootstrap(root, { ...manifest, examples: [] }, false, features);
+    pruneInitContent(root, manifest, features, options['--no-examples']);
     return;
   }
   trackedClean(root);

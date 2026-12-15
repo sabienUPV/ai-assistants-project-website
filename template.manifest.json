@@ -16,12 +16,14 @@
     "packages/web/src/assets/images/eu/",
     "packages/admin/src/content/en/example-courses/",
     "packages/admin/src/content/en/example-posts/",
-    "packages/admin/src/assets/images/example-showcase/"
+    "packages/admin/src/assets/images/example-showcase/",
+    "packages/web/src/content/example-ai-solutions/"
   ],
   "projectPaths": [
     "package.json",
     "package-lock.json",
     "project.manifest.json",
+    "packages/web/src/content/ai-solutions/ai-translated-locales.ts",
     "packages/web/src/components/markdoc/quiz/QuizCover.astro"
   ],
   "projectPrefixes": [],
@@ -35,15 +37,23 @@
   "features": {
     "arasaac": {
       "paths": [
-        "packages/core/src/arasaac-markdoc-tags.ts",
         "packages/web/src/components/markdoc/shared/ArasaacPictogram.astro",
         "packages/web/src/assets/images/logo_ARASAAC.png",
         "packages/web/scripts/sync-arasaac.mjs"
       ]
     },
-    "courses": {},
-    "aiSolutions": {},
-    "glossary": {},
+    "courses": {
+      "prefixes": ["packages/admin/src/content/en/example-courses/"]
+    },
+    "aiSolutions": {
+      "prefixes": [
+        "packages/web/src/pages/[locale]/ai-solutions/",
+        "packages/web/src/content/example-ai-solutions/"
+      ]
+    },
+    "glossary": {
+      "paths": ["packages/web/src/pages/[locale]/glossary.astro"]
+    },
     "analytics": {},
     "easyRead": {}
   },

@@ -12,8 +12,14 @@ interface Props {
 
 const { class: className, ...attributes } = Astro.props;
 
+const featurePaths = {
+  courses: siteConfig.features.courses,
+  glossary: siteConfig.features.glossary,
+  'ai-solutions': siteConfig.features.aiSolutions,
+} as Record<string, boolean>;
+
 const menuItems = (siteConfig.navigation ?? [])
-  .filter(item => item.enabled ?? true)
+  .filter(item => (item.enabled ?? true) && (!item.path || featurePaths[item.path] !== false))
   .map(item => ({
     href: `${home(item.path)}${item.hash ? `#${item.hash}` : ''}`,
     label: item.labelKey ? t(item.labelKey) : (item.label ?? ''),

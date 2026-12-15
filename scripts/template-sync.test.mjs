@@ -89,7 +89,7 @@ test('ownership precedence protects project paths and permits shared assets and 
     'project.manifest.json', 'AGENTS.md', 'packages/web/src/styles/_theme.scss',
     'packages/web/src/components/markdoc/quiz/QuizCover.astro',
     'packages/web/src/components/site/home/Contact.astro', 'packages/web/src/components/site/X.astro',
-    'packages/web/src/pages/[locale]/ai-solutions/index.astro', 'packages/web/src/assets/images/partners/x.png',
+    'packages/web/src/assets/images/partners/x.png',
     'packages/web/scripts/import-content-from-excel-to-csv.js', 'python/a', 'wordpress/a', 'pptx.Dockerfile',
     '.github/workflows/astro.yml',
   ]) assert.equal(owner(manifest, p), 'project', p);
@@ -101,8 +101,13 @@ test('ownership precedence protects project paths and permits shared assets and 
     'packages/web/src/components/shared/Card.astro', 'packages/core/src/site.markdoc-tags.example.ts',
     'packages/web/src/components/site/site.home.example.astro',
     'packages/web/src/components/site/site.llms.example.ts',
+    'packages/web/src/pages/[locale]/imprint.astro', 'packages/web/src/pages/[locale]/privacy.astro',
+    'packages/web/src/pages/[locale]/ai-solutions/index.astro',
+    'packages/web/src/content/example-ai-solutions/ai-solutions_en.csv',
   ]) assert.equal(owner(manifest, p), 'template', p);
   assert.equal(owner(manifest, 'python/site.foo.example.ts'), 'project');
+  const templateOnly = parseManifest(readFileSync(path.join(root, 'template.manifest.json'), 'utf8'));
+  assert.equal(owner(templateOnly, 'packages/web/src/content/ai-solutions/ai-translated-locales.ts'), 'project');
 });
 
 test('manifest schemas validate both manifests and reject malformed rules', () => {
@@ -160,6 +165,113 @@ test('init bootstraps the project manifest and skips disabled feature defaults',
   assert.equal(sync(f.project, 'init').status, 0);
   assert.equal(readFileSync(path.join(f.project, 'project.manifest.json'), 'utf8'),
     readFileSync(path.join(f.project, 'project.manifest.example.json'), 'utf8'));
+}));
+
+function setupShowcase(f) {
+  const m = JSON.parse(readFileSync(path.join(root, 'template.manifest.json')));
+  put(f.project, 'template.manifest.json', JSON.stringify(m));
+  put(f.project, 'project.manifest.json', readFileSync(path.join(root, 'project.manifest.json')));
+  for (const { source, example } of m.examples) {
+    if (source !== 'project.manifest.json') put(f.project, source, 'project content\n');
+    put(f.project, example, 'example content\n');
+  }
+  const config = `export const siteConfig = {
+  features: {
+    courses: true, // Keep this comment.
+    glossary: true,
+    aiSolutions: true,
+    easyRead: true,
+    arasaac: false,
+    analytics: false,
+  },
+};
+`;
+  put(f.project, m.siteConfigPath, config);
+  put(f.project, 'packages/core/src/site.config.example.ts', config);
+  put(f.project, 'packages/web/src/content/site.glossary.csv', 'id,term_en\nexample,Example\n');
+  const samples = [
+    'packages/admin/src/content/en/example-courses/example.mdoc',
+    'packages/admin/src/content/en/example-posts/example.mdoc',
+    'packages/admin/src/assets/images/example-showcase/example.png',
+    'packages/web/src/content/example-ai-solutions/ai-solutions_en.csv',
+    'packages/web/src/pages/[locale]/ai-solutions/index.astro',
+    'packages/web/src/pages/[locale]/glossary.astro',
+  ];
+  for (const sample of samples) put(f.project, sample, 'sample\n');
+  return samples;
+}
+
+for (const [spec, enabled] of [
+  ['none', []],
+  ['all', ['courses', 'glossary', 'aiSolutions', 'easyRead', 'arasaac', 'analytics']],
+  ['courses,glossary', ['courses', 'glossary']],
+]) {
+  test(`init selects features: ${spec}`, () => withFixture(f => {
+    setupShowcase(f);
+    rmSync(path.join(f.project, 'packages/core/src/site.config.ts'));
+    const result = sync(f.project, 'init', '--features', spec);
+    assert.equal(result.status, 0, result.stderr);
+    const config = readFileSync(path.join(f.project, 'packages/core/src/site.config.ts'), 'utf8');
+    assert.match(config, /\/\/ Keep this comment\./);
+    for (const name of ['courses', 'glossary', 'aiSolutions', 'easyRead', 'arasaac', 'analytics']) {
+      assert.match(config, new RegExp(`\\b${name}: ${enabled.includes(name)}\\b`));
+    }
+    for (const [feature, name] of [
+      ['courses', 'packages/admin/src/content/en/example-courses/example.mdoc'],
+      ['glossary', 'packages/web/src/pages/[locale]/glossary.astro'],
+      ['aiSolutions', 'packages/web/src/pages/[locale]/ai-solutions/index.astro'],
+      ['aiSolutions', 'packages/web/src/content/example-ai-solutions/ai-solutions_en.csv'],
+    ]) assert.equal(existsSync(path.join(f.project, name)), enabled.includes(feature), name);
+    assert.equal(readFileSync(path.join(f.project, 'packages/web/src/content/site.glossary.csv'), 'utf8'),
+      enabled.includes('glossary') ? 'id,term_en\nexample,Example\n' : 'id,term_en\n');
+  }));
+}
+
+test('init rejects unknown features without modifying the configuration', () => withFixture(f => {
+  setupShowcase(f);
+  const name = path.join(f.project, 'packages/core/src/site.config.ts');
+  const before = readFileSync(name, 'utf8');
+  const result = sync(f.project, 'init', '--features', 'courses,unknown');
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /unknown feature.*unknown/i);
+  assert.equal(readFileSync(name, 'utf8'), before);
+}));
+
+test('init writes missing defaulted features into an inline features object', () => withFixture(f => {
+  setupShowcase(f);
+  put(f.project, 'packages/core/src/config-helper.ts',
+    'export const define = input => ({ features: { courses: false, glossary: false, aiSolutions: false, easyRead: false, arasaac: false, analytics: false, ...input.features } });\n');
+  put(f.project, 'packages/core/src/site.config.ts',
+    "import { define } from './config-helper.js';\nexport const siteConfig = define({features: {courses: true}});\n");
+  const result = sync(f.project, 'init', '--features', 'glossary');
+  assert.equal(result.status, 0, result.stderr);
+  const config = readFileSync(path.join(f.project, 'packages/core/src/site.config.ts'), 'utf8');
+  assert.match(config, /courses: false,/);
+  assert.match(config, /glossary: true,/);
+}));
+
+test('init preserves project-owned files within disabled feature directories', () => withFixture(f => {
+  setupShowcase(f);
+  const projectFile = 'packages/web/src/pages/[locale]/ai-solutions/custom.astro';
+  const project = JSON.parse(readFileSync(path.join(f.project, 'project.manifest.json'), 'utf8'));
+  project.projectPaths.push(projectFile);
+  put(f.project, 'project.manifest.json', JSON.stringify(project));
+  put(f.project, projectFile, 'project content\n');
+  const result = sync(f.project, 'init', '--features', 'none');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(path.join(f.project, projectFile), 'utf8'), 'project content\n');
+}));
+
+test('init without examples keeps project extensions and removes only showcase content', () => withFixture(f => {
+  const samples = setupShowcase(f);
+  const result = sync(f.project, 'init', '--no-examples');
+  assert.equal(result.status, 0, result.stderr);
+  for (const name of samples.slice(0, 4)) assert.equal(existsSync(path.join(f.project, name)), false, name);
+  for (const name of samples.slice(4)) assert.equal(existsSync(path.join(f.project, name)), true, name);
+  for (const { source } of JSON.parse(readFileSync(path.join(root, 'template.manifest.json'))).examples) {
+    assert.equal(existsSync(path.join(f.project, source)), true, source);
+  }
+  assert.equal(readFileSync(path.join(f.project, 'packages/web/src/content/site.glossary.csv'), 'utf8'), 'id,term_en\n');
 }));
 
 test('pull removes disabled unchanged files and restores them when enabled without upstream changes', () => withFixture(f => {
