@@ -179,6 +179,39 @@ export function compareCourseUnitOrder(a: CourseEntry, b: CourseEntry): number {
   return a.data.title.localeCompare(b.data.title);
 }
 
+function getOrderedCourseUnits(courses: readonly CourseEntry[]): CourseEntry[] {
+  const units = new Map<string, CourseEntry>();
+  for (const course of courses) {
+    if (!units.has(course.data.unit)) {
+      units.set(course.data.unit, course);
+    }
+  }
+  return [...units.values()].sort(compareCourseUnitOrder);
+}
+
+export function buildCourseTocItems(courses: readonly CourseEntry[], currentUnit: string) {
+  return getOrderedCourseUnits(courses).map(course => ({
+    unit: course.data.unit,
+    title: course.data.title,
+    slug: getSlugFromEntryId(course.id),
+    isCurrent: course.data.unit === currentUnit,
+  }));
+}
+
+export function getAdjacentCourseUnits(courses: readonly CourseEntry[], currentUnit: string) {
+  const sortedCourses = getOrderedCourseUnits(courses);
+  const currentIndex = sortedCourses.findIndex(course => course.data.unit === currentUnit);
+  const toLink = (course: CourseEntry) => ({
+    slug: getSlugFromEntryId(course.id),
+    title: `${course.data.unit} - ${course.data.title}`,
+  });
+
+  return {
+    prev: currentIndex > 0 ? toLink(sortedCourses[currentIndex - 1]) : null,
+    next: currentIndex >= 0 && currentIndex < sortedCourses.length - 1 ? toLink(sortedCourses[currentIndex + 1]) : null,
+  };
+}
+
 // Helper function ONLY for courses
 // (Note: we need to have it in a separate file because getStaticPaths cannot get functions defined on top of it in the same component, because apparently Astro runs getStaticPaths in a different context than the rest of the component, so it cannot access functions defined on top of it, which is why we need to have this function in a separate file)
 export async function getFirstLevelCourses(locale: Locale): Promise<CollectionWithFallbacksResult<CourseEntry, Course>> {

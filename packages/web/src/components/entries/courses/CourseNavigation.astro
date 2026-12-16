@@ -1,6 +1,6 @@
 ---
 import EntryNavigation from '@components/entries/navigation/EntryNavigation.astro';
-import type { CourseEntry } from '@utils/dynamicContent';
+import { getAdjacentCourseUnits, type CourseEntry } from '@utils/dynamicContent';
 
 interface Props {
   courses: CourseEntry[];
@@ -9,36 +9,9 @@ interface Props {
 
 const { courses, currentUnit } = Astro.props;
 
-// Sort courses by unit and then by title for consistent ordering (sorting properly subunits, e.g., 1.10 comes after 1.2)
-const sortedCourses = courses.sort((a, b) => {
-  const partsA = a.data.unit.split('.').map(Number);
-  const partsB = b.data.unit.split('.').map(Number);
-  const maxLength = Math.max(partsA.length, partsB.length);
-
-  for (let i = 0; i < maxLength; i++) {
-    const valA = partsA[i] || 0; // If there are no more levels, assume 0
-    const valB = partsB[i] || 0;
-    
-    if (valA !== valB) {
-      return valA - valB;
-    }
-  }
-  return a.data.title.localeCompare(b.data.title);
-});
-
-// 3. Find the index of the current course based on the provided currentUnit
-const currentIndex = sortedCourses.findIndex(course => course.data.unit === currentUnit);
-
-// 4. Calculate previous and next courses (handling array boundaries)
-const prevCourse = currentIndex > 0 ? sortedCourses[currentIndex - 1] : null;
-const nextCourse = currentIndex !== -1 && currentIndex < sortedCourses.length - 1 ? sortedCourses[currentIndex + 1] : null;
-
-const buildCourseTitle = (course: CourseEntry) => {
-  return `${course.data.unit} - ${course.data.title}`;
-};
-
-const previousEntry = prevCourse ? { id: prevCourse.id, title: buildCourseTitle(prevCourse) } : undefined;
-const nextEntry = nextCourse ? { id: nextCourse.id, title: buildCourseTitle(nextCourse) } : undefined;
+const { prev, next } = getAdjacentCourseUnits(courses, currentUnit);
+const previousEntry = prev ? { id: prev.slug, title: prev.title } : undefined;
+const nextEntry = next ? { id: next.slug, title: next.title } : undefined;
 ---
 
 <EntryNavigation previousEntry={previousEntry} nextEntry={nextEntry} />
