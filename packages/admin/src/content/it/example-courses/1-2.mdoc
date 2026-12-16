@@ -1,0 +1,67 @@
+---
+unit: '1.2'
+title: Componenti interattivi di Markdoc
+description: Esempi di tag generici e dei loro attributi.
+---
+
+## Layout e contenuti multimediali
+
+{% columns %}
+{% column %}
+Markdoc supporta componenti interattivi riutilizzabili.
+
+{% flag country="eu" /%} Una bandiera può accompagnare il testo.
+
+{% notranslate %}SABIEN Astro Template{% /notranslate %}
+{% /column %}
+{% column %}
+{% imageContainer title="Una semplice illustrazione di un documento" width=400 height=240 %}
+![Un documento con un titolo e tre righe](@admin-assets/images/example-showcase/document.png)
+{% /imageContainer %}
+{% /column %}
+{% /columns %}
+
+## Presentazione e quiz
+
+{% slideshow %}
+{% slide title="Benvenuto" align="center" %}
+Usa i controlli per esplorare le diapositive.
+
+{% decisionButton targetSlide=2 %}Vai alla diapositiva successiva{% /decisionButton %}
+{% /slide %}
+{% slide title="Scegli una scheda" align="left" %}
+Per un'attività di gruppo, stampa e ritaglia queste schede.
+
+{% columns %}
+{% column %}
+{% flashcard icon="A" color="#24527a" %}Scrivi{% /flashcard %}
+{% /column %}
+{% column %}
+{% flashcard icon="B" color="#587d35" %}Rivedi{% /flashcard %}
+{% /column %}
+{% /columns %}
+{% /slide %}
+{% quiz cover=false %}
+{% question prompt="Che cosa verifica i metadati del corso?" answers=[{text: "Lo schema condiviso", isCorrect: true, explanation: "La raccolta usa lo schema condiviso del corso."}, {text: "Il lettore video", isCorrect: false}] /%}
+{% /quiz %}
+{% /slideshow %}
+
+## Giochi
+
+Metti in ordine le fasi di pubblicazione:
+
+{% orderGame items=[{text: "Scrivere il contenuto"}, {text: "Rivedere il contenuto"}, {text: "Pubblicare il sito"}] /%}
+
+Associa ogni concetto alla sua funzione:
+
+{% matchingGame pairs=[{leftText: "Markdoc", rightText: "Formato di scrittura"}, {leftText: "Astro", rightText: "Generatore di siti"}] /%}
+
+## Riflessione
+
+{% activity contextForAI="Offri un riscontro costruttivo sul miglioramento dell'accessibilità proposto." %}
+Come potresti rendere accessibile un'immagine?
+
+{% textInput label="Il tuo miglioramento dell'accessibilità" maxCharacters=300 /%}
+{% /activity %}
+
+Il riscontro dell'IA richiede un servizio configurato; il campo può essere usato anche per preparare una risposta.

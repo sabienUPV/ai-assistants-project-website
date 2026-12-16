@@ -1,0 +1,67 @@
+---
+unit: '1.2'
+title: Componentes interactivos de Markdoc
+description: Ejemplos de etiquetas genéricas y sus atributos.
+---
+
+## Diseño y contenido multimedia
+
+{% columns %}
+{% column %}
+Markdoc permite usar componentes interactivos reutilizables.
+
+{% flag country="eu" /%} Una bandera puede acompañar el texto.
+
+{% notranslate %}SABIEN Astro Template{% /notranslate %}
+{% /column %}
+{% column %}
+{% imageContainer title="Una ilustración sencilla de un documento" width=400 height=240 %}
+![Un documento con un encabezado y tres líneas](@admin-assets/images/example-showcase/document.png)
+{% /imageContainer %}
+{% /column %}
+{% /columns %}
+
+## Presentación y cuestionario
+
+{% slideshow %}
+{% slide title="Bienvenida" align="center" %}
+Usa los controles para explorar las diapositivas.
+
+{% decisionButton targetSlide=2 %}Ir a la siguiente diapositiva{% /decisionButton %}
+{% /slide %}
+{% slide title="Elige una tarjeta" align="left" %}
+Para una actividad en clase, imprime y recorta estas tarjetas.
+
+{% columns %}
+{% column %}
+{% flashcard icon="A" color="#24527a" %}Redactar{% /flashcard %}
+{% /column %}
+{% column %}
+{% flashcard icon="B" color="#587d35" %}Revisar{% /flashcard %}
+{% /column %}
+{% /columns %}
+{% /slide %}
+{% quiz cover=false %}
+{% question prompt="¿Qué valida los metadatos del curso?" answers=[{text: "El esquema compartido", isCorrect: true, explanation: "La colección utiliza el esquema compartido del curso."}, {text: "El reproductor de vídeo", isCorrect: false}] /%}
+{% /quiz %}
+{% /slideshow %}
+
+## Juegos
+
+Ordena los pasos de publicación:
+
+{% orderGame items=[{text: "Redactar el contenido"}, {text: "Revisar el contenido"}, {text: "Publicar el sitio"}] /%}
+
+Relaciona cada concepto con su función:
+
+{% matchingGame pairs=[{leftText: "Markdoc", rightText: "Formato de edición"}, {leftText: "Astro", rightText: "Generador de sitios"}] /%}
+
+## Reflexión
+
+{% activity contextForAI="Ofrece comentarios constructivos sobre la mejora de accesibilidad propuesta." %}
+¿Cómo harías accesible una imagen?
+
+{% textInput label="Tu mejora de accesibilidad" maxCharacters=300 /%}
+{% /activity %}
+
+Los comentarios de IA requieren un servicio configurado; también puedes usar el campo para redactar una respuesta.
