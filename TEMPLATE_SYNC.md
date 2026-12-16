@@ -175,7 +175,7 @@ Commit your changes on the project's `main` branch first, then run:
 ```powershell
 & {
   $ErrorActionPreference = "Stop"
-  $PSNativeCommandUseErrorActionPreference =$true
+  $PSNativeCommandUseErrorActionPreference = $true
 
   $projectDir = (Get-Location).Path
   $templateDir = Resolve-Path (Join-Path $projectDir "..\sabien-astro-template")
@@ -205,7 +205,7 @@ Commit your changes on the project's `main` branch first, then run:
 ```powershell
 & {
   $ErrorActionPreference = "Stop"
-  $PSNativeCommandUseErrorActionPreference =$true
+  $PSNativeCommandUseErrorActionPreference = $true
 
   npm run template:pull
   git diff --cached --stat
@@ -219,7 +219,7 @@ commit, merge into `main`, and remove the temporary branch:
 ```powershell
 & {
   $ErrorActionPreference = "Stop"
-  $PSNativeCommandUseErrorActionPreference =$true
+  $PSNativeCommandUseErrorActionPreference = $true
 
   $pullBranch = (git branch --show-current).Trim()
   if ($pullBranch -notlike "template-pull-*") { throw "Expected a template-pull-* branch, got '$pullBranch'" }
@@ -229,6 +229,33 @@ commit, merge into `main`, and remove the temporary branch:
   git merge --no-ff $pullBranch -m "Merge $pullBranch"
   git branch -d $pullBranch
   git push
+}
+```
+
+#### Clean up orphaned push worktrees and branches
+
+If `template:push` fails after creating its temporary worktree (for example during
+validation, `npm ci`, typechecking, or build), or if you used `--keep-worktree`,
+remove the orphaned `tpl-push-*` worktree before deleting its local branch:
+
+```powershell
+& {
+  $ErrorActionPreference = "Stop"
+  $PSNativeCommandUseErrorActionPreference = $true
+
+  # 1. Remove orphaned tpl-push-* worktree directories (\\?\ bypasses Windows MAX_PATH in node_modules)
+  git worktree list --porcelain | ForEach-Object {
+    if ($_ -match '^worktree (.+)$') {
+      $wtPath = $Matches[1] -replace '/', '\'
+      if ((Split-Path $wtPath -Leaf) -like 'tpl-push-*' -and (Test-Path $wtPath)) {
+        cmd /c "rmdir /s /q `"\\?\$wtPath`""
+      }
+    }
+  }
+
+  # 2. Prune stale worktree metadata and delete local template-push-* branches
+  git worktree prune
+  git branch --format="%(refname:short)" --list "template-push-*" | Where-Object { $_ } | ForEach-Object { git branch -D $_ }
 }
 ```
 
@@ -353,13 +380,49 @@ retained worktree explicitly with `git worktree remove PATH` after review.
 
 The clean-worktree check excludes ignored files. Git's patch application rejects
 file collisions, but ignored build outputs and concurrent filesystem changes
-should still be reviewed. A failed operation may leave a newly created branch,
-worktree or staged changes; inspect `git status` and `git worktree list` before
-manual cleanup. Fetch updates `refs/remotes/template/main`. No automatic reset,
-overwrite of an existing branch, force-update of an existing remote branch, or
-deletion of user work is intended. Templates and project histories must be
-trusted: Git hooks, npm lifecycle scripts and build commands execute locally.
-Paths involving symlinks, submodules or unusual file modes cannot be synchronized.
+should still be reviewed.
+
+A failed `template:push` (or one run with `--keep-worktree`) leaves behind its
+temporary worktree directory and local `template-push-*` branch for inspection.
+Git refuses to delete a branch (`cannot delete branch ... used by worktree`) while
+its worktree is still registered, so clean them up in this order:
+
+1. Inspect active worktrees and local push branches:
+
+   ```sh
+   git worktree list
+   git branch --list "template-push-*"
+   ```
+
+2. Remove the worktree directory and prune Git's worktree metadata. On macOS/Linux
+   (or before `npm ci` runs), `git worktree remove` suffices:
+
+   ```sh
+   git worktree remove --force /path/to/tpl-push-<id>
+   git worktree prune
+   ```
+
+   On Windows, if `npm ci` has already populated `node_modules` inside the worktree,
+   `git worktree remove` can fail with `Filename too long` due to `MAX_PATH` limits;
+   remove the directory via `\\?\` first:
+
+   ```powershell
+   cmd /c "rmdir /s /q `"\\?\C:\Users\<user>\AppData\Local\Temp\tpl-push-<id>`""
+   git worktree prune
+   ```
+
+3. Delete the local push branch (use `-D` because its history is rooted at
+   `template/main` rather than the project branch):
+
+   ```sh
+   git branch -D template-push-YYYY-MM-DD
+   ```
+
+Fetch updates `refs/remotes/template/main`. No automatic reset, overwrite of an
+existing branch, force-update of an existing remote branch, or deletion of user
+work is intended. Templates and project histories must be trusted: Git hooks, npm
+lifecycle scripts and build commands execute locally. Paths involving symlinks,
+submodules or unusual file modes cannot be synchronized.
 
 ## npm scripts
 
