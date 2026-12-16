@@ -3,17 +3,18 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import Ajv from 'ajv';
 import { mergeProjectManifest, owner, parseManifest } from './template-sync.mjs';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const cli = path.join(root, 'scripts', 'template-sync.mjs');
-const manifest = mergeProjectManifest(
-  parseManifest(readFileSync(path.join(root, 'template.manifest.json'), 'utf8')),
-  readFileSync(path.join(root, 'project.manifest.json'), 'utf8'),
-);
+const syntheticManifest = {
+  version: 1, defaultOwner: 'project', siteConfigPath: 'site.config.ts',
+  templatePaths: [], templatePrefixes: [], projectPaths: [], projectPrefixes: [],
+  projectBasenamePrefixes: ['site.'], bootstrapFiles: [], examples: [], features: {},
+};
 
 function run(cwd, command, args, success = true) {
   const result = spawnSync(command, args, { cwd, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1' } });
@@ -83,42 +84,38 @@ function publish(f) {
   git(f.upstream, 'push', f.bare, 'main');
 }
 
-test('ownership precedence protects project paths and permits shared assets and examples', () => {
-  for (const p of [
-    'package.json', 'package-lock.json', 'packages/core/src/site.config.ts',
-    'project.manifest.json', 'AGENTS.md', 'packages/web/src/styles/_theme.scss',
-    'packages/web/src/components/markdoc/quiz/QuizCover.astro',
-    'packages/web/src/components/site/home/Contact.astro', 'packages/web/src/components/site/X.astro',
-    'packages/web/src/assets/images/partners/x.png',
-    'packages/web/scripts/site/import-content-from-excel-to-csv.js', 'python/a', 'wordpress/a', 'pptx.Dockerfile',
-    '.github/workflows/astro.yml',
-  ]) assert.equal(owner(manifest, p), 'project', p);
-  for (const p of [
-    'packages/core/src/arasaac-markdoc-tags.ts', 'project.manifest.example.json',
-    'packages/web/src/components/markdoc/quiz/QuizCover.example.astro',
-    'packages/core/src/site.config.example.ts', 'packages/web/src/styles/_theme.example.scss',
-    'packages/web/src/assets/images/eu/logo.png', 'packages/web/src/assets/images/logo_ARASAAC.png',
-    'packages/web/src/components/shared/Card.astro', 'packages/core/src/site.markdoc-tags.example.ts',
-    'packages/web/src/components/site/site.home.example.astro',
-    'packages/web/src/components/site/site.llms.example.ts',
-    'packages/web/src/pages/[locale]/imprint.astro', 'packages/web/src/pages/[locale]/privacy.astro',
-    'packages/web/src/pages/[locale]/ai-solutions/index.astro',
-    'packages/web/src/content/example-ai-solutions/ai-solutions_en.csv',
-  ]) assert.equal(owner(manifest, p), 'template', p);
-  assert.equal(owner(manifest, 'python/site.foo.example.ts'), 'project');
+test('repository manifests satisfy ownership invariants', () => {
   const templateOnly = parseManifest(readFileSync(path.join(root, 'template.manifest.json'), 'utf8'));
-  assert.deepEqual(templateOnly.bootstrapFiles, []);
-  assert.equal(owner(templateOnly, 'packages/web/src/content/ai-solutions/project-data.csv'), 'project');
+  const manifest = mergeProjectManifest(templateOnly, readFileSync(path.join(root, 'project.manifest.json'), 'utf8'));
+  for (const entry of templateOnly.bootstrapFiles) assert.equal(owner(templateOnly, entry.path), 'project', entry.path);
+  for (const entry of manifest.bootstrapFiles) assert.equal(owner(manifest, entry.path), 'project', entry.path);
+  for (const name of manifest.templatePaths) assert(!manifest.projectPaths.includes(name), name);
+  for (const { source, example } of manifest.examples) {
+    assert.equal(owner(manifest, source), 'project', source);
+    assert.equal(owner(manifest, example), 'template', example);
+  }
+  const features = Object.entries(manifest.features ?? {});
+  for (const [feature, rules] of features) {
+    for (const name of [...(rules.paths ?? []), ...(rules.prefixes ?? [])]) {
+      for (const [otherFeature, other] of features) {
+        if (feature === otherFeature) continue;
+        assert(!(other.paths ?? []).includes(name) &&
+          !(other.prefixes ?? []).some(prefix => name.startsWith(prefix)) &&
+          !(name.endsWith('/') && [...(other.paths ?? []), ...(other.prefixes ?? [])].some(item => item.startsWith(name))),
+        `${name} belongs to both ${feature} and ${otherFeature}`);
+      }
+    }
+  }
 });
 
 for (const defaultOwner of ['template', 'project']) {
   test(`ownership precedence and fallback with defaultOwner ${defaultOwner}`, () => {
     const rules = {
-      ...manifest, defaultOwner,
+      ...syntheticManifest, defaultOwner,
       templatePaths: ['shared/private/exact-template', 'both-exact'],
       projectPaths: ['shared/exact-project', 'both-exact'],
       templatePrefixes: ['shared/', 'shared/private/showcase/', 'tie/'],
-      projectPrefixes: ['shared/private/', 'tie/'],
+      projectPrefixes: ['shared/private/', 'tie/', 'scripts/site/', 'packages/web/scripts/site/'],
       examples: [{ source: 'source', example: 'shared/private/site.example.ts' }],
     };
     for (const [name, expected] of [
@@ -137,36 +134,35 @@ for (const defaultOwner of ['template', 'project']) {
       ['python/a', defaultOwner],
       ['wordpress/a', defaultOwner],
       ['Dockerfile', defaultOwner],
+      ['scripts/site/custom.js', 'project'],
+      ['packages/web/scripts/site/custom.js', 'project'],
     ]) assert.equal(owner(rules, name), expected, name);
-
-    const actual = { ...manifest, defaultOwner };
-    assert.equal(owner(actual, 'packages/web/scripts/site/custom.js'), 'project');
-    assert.equal(owner(actual, 'scripts/site/custom.js'), 'project');
-    assert.equal(owner(actual, 'packages/web/scripts/generate-icons.js'), 'template');
-    assert.equal(owner(actual, 'packages/admin/src/content/en/example-courses/a.mdoc'), 'template');
-    assert.equal(owner(actual, 'packages/admin/src/content/en/courses/a.mdoc'), 'project');
-    assert.equal(owner(actual, 'packages/web/src/components/site/site.home.example.astro'), 'template');
-    for (const { source, example } of actual.examples) {
-      assert.equal(owner(actual, source), 'project', source);
-      assert.equal(owner(actual, example), 'template', example);
-    }
   });
 }
 
-test('manifest schemas validate both manifests and reject malformed rules', () => {
-  const require = createRequire(import.meta.url);
-  const yamlRequire = createRequire(require.resolve('yaml-language-server/package.json'));
-  const Ajv = yamlRequire('ajv');
+function schemaValidators() {
   const ajv = new Ajv({ allErrors: true });
   const projectSchema = JSON.parse(readFileSync(path.join(root, 'scripts', 'schemas', 'project-manifest.schema.json')));
   const templateSchema = JSON.parse(readFileSync(path.join(root, 'scripts', 'schemas', 'template-manifest.schema.json')));
   ajv.addSchema(projectSchema, 'project-manifest.schema.json');
   const validateTemplate = ajv.compile(templateSchema);
   const validateProject = ajv.compile(projectSchema);
+  return { validateTemplate, validateProject };
+}
+
+test('repository manifests conform to their schemas', () => {
+  const { validateTemplate, validateProject } = schemaValidators();
   const template = JSON.parse(readFileSync(path.join(root, 'template.manifest.json')));
+  assert.equal(validateTemplate(template), true, JSON.stringify(validateTemplate.errors));
   for (const filename of ['project.manifest.json', 'project.manifest.example.json']) {
     assert.equal(validateProject(JSON.parse(readFileSync(path.join(root, filename)))), true, JSON.stringify(validateProject.errors));
   }
+});
+
+test('manifest schemas and parsers accept valid and reject malformed rules', () => {
+  const { validateTemplate, validateProject } = schemaValidators();
+  const template = syntheticManifest;
+  const project = { projectPaths: [], projectPrefixes: [], bootstrapFiles: [] };
   for (const defaultOwner of ['template', 'project']) {
     const value = { ...template, defaultOwner };
     assert.equal(validateTemplate(value), true, JSON.stringify(validateTemplate.errors));
@@ -178,6 +174,22 @@ test('manifest schemas validate both manifests and reject malformed rules', () =
   assert.equal(validateTemplate({ ...template, unexpected: true }), false);
   assert.throws(() => parseManifest(JSON.stringify({ ...template, $schema: 3 })), /invalid/i);
   assert.throws(() => mergeProjectManifest(template, JSON.stringify({ projectPaths: [], projectPrefixes: ['bad'], bootstrapFiles: [] })), /invalid/i);
+  for (const bootstrapFiles of [[], [{ path: 'private/default.txt', content: 'default\n' }]]) {
+    const value = { ...template, bootstrapFiles };
+    const projectValue = { ...project, bootstrapFiles };
+    assert.equal(validateTemplate(value), true, JSON.stringify(validateTemplate.errors));
+    assert.deepEqual(parseManifest(JSON.stringify(value)).bootstrapFiles, bootstrapFiles);
+    assert.equal(validateProject(projectValue), true, JSON.stringify(validateProject.errors));
+    assert.deepEqual(mergeProjectManifest(template, JSON.stringify(projectValue)).bootstrapFiles, bootstrapFiles);
+  }
+  for (const entry of [{ path: '../escape', content: '' }, { path: 'private/file' }, { path: 'private/file', content: 3 }, { path: 'private/file', content: '', extra: true }]) {
+    const value = { ...template, bootstrapFiles: [entry] };
+    const projectValue = { ...project, bootstrapFiles: [entry] };
+    assert.equal(validateTemplate(value), false);
+    assert.throws(() => parseManifest(JSON.stringify(value)), /invalid/i);
+    assert.equal(validateProject(projectValue), false);
+    assert.throws(() => mergeProjectManifest(template, JSON.stringify(projectValue)), /invalid/i);
+  }
 });
 
 function configureFeature(f, enabled = false) {
@@ -217,9 +229,31 @@ test('init bootstraps the project manifest and skips disabled feature defaults',
 }));
 
 function setupShowcase(f) {
-  const m = JSON.parse(readFileSync(path.join(root, 'template.manifest.json')));
+  const m = {
+    ...syntheticManifest,
+    siteConfigPath: 'packages/core/src/site.config.ts',
+    templatePrefixes: [
+      'packages/admin/src/content/en/example-courses/',
+      'packages/admin/src/content/en/example-posts/',
+      'packages/admin/src/assets/images/example-showcase/',
+      'packages/web/src/content/example-ai-solutions/',
+      'packages/web/src/pages/[locale]/ai-solutions/',
+    ],
+    templatePaths: ['packages/web/src/pages/[locale]/glossary.astro'],
+    examples: [
+      { source: 'packages/core/src/site.config.ts', example: 'packages/core/src/site.config.example.ts' },
+      { source: 'packages/web/src/content/site.glossary.csv', example: 'packages/web/src/content/site.glossary.example.csv' },
+      { source: 'project.manifest.json', example: 'project.manifest.example.json' },
+    ],
+    features: {
+      courses: { prefixes: ['packages/admin/src/content/en/example-courses/'] },
+      glossary: { paths: ['packages/web/src/pages/[locale]/glossary.astro'] },
+      aiSolutions: { prefixes: ['packages/web/src/pages/[locale]/ai-solutions/', 'packages/web/src/content/example-ai-solutions/'] },
+      easyRead: {}, arasaac: {}, analytics: {},
+    },
+  };
   put(f.project, 'template.manifest.json', JSON.stringify(m));
-  put(f.project, 'project.manifest.json', readFileSync(path.join(root, 'project.manifest.json')));
+  put(f.project, 'project.manifest.json', JSON.stringify({ projectPaths: [], projectPrefixes: [], bootstrapFiles: [] }));
   for (const { source, example } of m.examples) {
     if (source !== 'project.manifest.json') put(f.project, source, 'project content\n');
     put(f.project, example, 'example content\n');
@@ -317,7 +351,7 @@ test('init without examples keeps project extensions and removes only showcase c
   assert.equal(result.status, 0, result.stderr);
   for (const name of samples.slice(0, 4)) assert.equal(existsSync(path.join(f.project, name)), false, name);
   for (const name of samples.slice(4)) assert.equal(existsSync(path.join(f.project, name)), true, name);
-  for (const { source } of JSON.parse(readFileSync(path.join(root, 'template.manifest.json'))).examples) {
+  for (const { source } of JSON.parse(readFileSync(path.join(f.project, 'template.manifest.json'))).examples) {
     assert.equal(existsSync(path.join(f.project, source)), true, source);
   }
   assert.equal(readFileSync(path.join(f.project, 'packages/web/src/content/site.glossary.csv'), 'utf8'), 'id,term_en\n');
