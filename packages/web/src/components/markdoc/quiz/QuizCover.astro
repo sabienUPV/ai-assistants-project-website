@@ -1,145 +1,33 @@
 ---
 import Slide from '@components/markdoc/slides/Slide.astro';
-import { siteConfig } from '@site-config';
-
-const pictograms = import.meta.glob<{ default: import('astro/runtime/server/index.js').AstroComponentFactory }>(
-  '../shared/ArasaacPictogram.astro',
-  { eager: true }
-);
-const ArasaacPictogram = Object.values(pictograms)[0]?.default;
-if (siteConfig.features.arasaac && !ArasaacPictogram) {
-  throw new Error('ARASAAC is enabled but its pictogram renderer is missing; run template:pull.');
-}
-interface Props {
-  title?: string;
-  description?: string;
-  buttonText?: string;
-}
-
-const { 
-  title = "HOW MUCH DO YOU KNOW ABOUT AI?", 
-  description = "Play this game to learn about Artificial Intelligence.",
-  buttonText = "Play"
-} = Astro.props;
+const { t } = Astro.locals;
 ---
 
-<div class="cover-slide">
-  <Slide>
-    <div class="cover-layout">
-      <div class="text-column">
-        <h1 class="cover-title">{title}</h1>
-        <p class="cover-subtitle">{description}</p>
-        
-        {/* The button dispatches a native event that bubbles up to the Slideshow */}
-        <button 
-          class="play-btn" 
-          onclick="
-            this.dispatchEvent(new CustomEvent('resetquiz', { bubbles: true, composed: true }));
-            this.dispatchEvent(new CustomEvent('requestnextslide', { bubbles: true, composed: true }))"
-        >
-          {/* Play icon in SVG */}
-          <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <polygon points="5 3 19 12 5 21 5 3"></polygon>
-          </svg>
-          {buttonText}
-        </button>
-      </div>
-
-      {ArasaacPictogram && <div class="image-column">
-        {/* ID 39705 = AI pictogram from ARASAAC */}
-        <ArasaacPictogram id="39705" alt="AI pictogram from ARASAAC" size={300} />
-      </div>}
-    </div>
-  </Slide>
-</div>
+<Slide>
+  <div class="quiz-cover">
+    <h1>{t('quiz_question_label')}</h1>
+    <button
+      type="button"
+      onclick="
+        this.dispatchEvent(new CustomEvent('resetquiz', { bubbles: true, composed: true }));
+        this.dispatchEvent(new CustomEvent('requestnextslide', { bubbles: true, composed: true }))"
+    >
+      {t('page_nav_next')}
+    </button>
+  </div>
+</Slide>
 
 <style>
-  /* Override the default slide behavior so it fills the space and has a blue background */
-  .cover-slide :global(.slide-container) {
-    width: 100%;
-    height: 100%;
-    background-color: #1e60d0; /* AMICA blue */
-    border-radius: 8px; /* So it fits neatly inside the slideshow wrapper */
-    overflow: hidden;
-  }
-
-  .cover-layout {
-    display: flex;
-    flex-direction: column-reverse; /* On mobile, place the image above the text */
-    align-items: center;
-    justify-content: center;
-    padding: 3rem 2rem;
-    height: 100%;
-    gap: 2rem;
-  }
-
-  .cover-title {
-    color: white;
-  }
-
-  /* Two-column desktop layout */
-  @media (min-width: 768px) {
-    .cover-layout {
-      flex-direction: row;
-      justify-content: space-between;
-      padding: 4rem;
-    }
-  }
-
-  .text-column {
-    flex: 1;
+  .quiz-cover {
     display: flex;
     flex-direction: column;
-    align-items: flex-start;
+    align-items: center;
     gap: 1.5rem;
-    color: white;
+    padding: 3rem;
   }
-
-  .cover-title {
-    font-size: clamp(2.5rem, 5vw, 4rem);
-    font-weight: 800;
-    line-height: 1.1;
-    margin: 0;
-    text-transform: uppercase;
-  }
-
-  .cover-subtitle {
-    font-size: clamp(1.2rem, 2vw, 1.5rem);
-    line-height: 1.4;
-    margin: 0;
-    margin-bottom: 1rem;
-  }
-
-  .play-btn {
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-    background-color: #65a30d;
-    color: white;
-    font-size: 1.5rem;
-    font-weight: bold;
-    padding: 1rem 3rem;
-    border: none;
-    border-radius: 50px;
-    cursor: pointer;
-    transition: transform 0.2s, background-color 0.2s;
-  }
-
-  .play-btn:hover {
-    background-color: #4d7c0f;
-    transform: scale(1.05);
-  }
-
-  .image-column {
-    flex: 1;
-    display: flex;
-    justify-content: center;
-    align-items: center;
-  }
-
   @media print {
-    .play-btn {
-      display: none; /* Hide the play button on print */
+    button {
+      display: none;
     }
   }
 </style>

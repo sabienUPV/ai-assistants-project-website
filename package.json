@@ -1,5 +1,5 @@
 {
-  "name": "ai4pid",
+  "name": "sabien-astro-template",
   "private": true,
   "workspaces": [
     "packages/*"

@@ -1,56 +1,42 @@
 ---
 import Layout from '@layouts/Layout.astro';
-
-import Description from '@components/site/home/Description.astro';
-import Objectives from '@components/site/home/Objectives.astro';
-import Partners from '@components/site/home/Partners.astro';
-import Documents from '@components/site/home/Documents.astro';
-import Contact from '@components/site/home/Contact.astro';
-
+import Cards from '@components/shared/Cards.astro';
+import Card from '@components/shared/Card.astro';
 import { getSeoTitle } from '@utils/seo';
 import { siteConfig } from '@site-config';
 
-const { t } = Astro.locals;
+const { t, homeLocale } = Astro.locals;
 const seoTitle = getSeoTitle(t);
 ---
 
 <Layout title={seoTitle}>
-	<section id="description">
-		<Description />
+	<section class="home">
+		<h1>{siteConfig.name}</h1>
+		{siteConfig.subtitle && <p>{siteConfig.subtitle}</p>}
+		<p set:html={t('showcase_intro', true)} />
 	</section>
-	<section id="objectives">
-		<Objectives />
-	</section>
-	{Boolean(siteConfig.partners?.length) && (
-		<section id="partners">
-			<h2>{t('nav_partners')}</h2>
-			<p>{t('partners_subtitle')}</p>
-			<Partners />
-		</section>
-	)}
-	<section id="contact">
-		<Contact />
-	</section>
-	<section id="resources">
-		<h2>{t('nav_resources')}</h2>
-		<p>{t('resources_subtitle')}</p>
-		<Documents />
-	</section>
+	<Cards columns={3} title={t('showcase_explore')}>
+		{siteConfig.features.courses && <Card title={t('nav_courses')}>
+			<p>{t('showcase_courses_description')}</p>
+			<a href={`${homeLocale()}courses`}>{t('showcase_courses_link')}</a>
+		</Card>}
+		<Card title={t('showcase_blog')}>
+			<p>{t('showcase_blog_description')}</p>
+			<a href={`${homeLocale()}blog`}>{t('showcase_blog_link')}</a>
+		</Card>
+		{siteConfig.features.glossary && <Card title={t('showcase_glossary')}>
+			<p>{t('showcase_glossary_description')}</p>
+			<a href={`${homeLocale()}glossary`}>{t('showcase_glossary_link')}</a>
+		</Card>}
+		{siteConfig.features.aiSolutions && <Card title={t('nav_ai_solutions')}>
+			<p>{t('showcase_directory_description')}</p>
+			<a href={`${homeLocale()}ai-solutions`}>{t('showcase_directory_link')}</a>
+		</Card>}
+	</Cards>
 </Layout>
 
 <style>
-	/* Only for subtitles in sections that have one as a direct child */
-	section > p {
-		font-size: 1.2rem;
-		color: var(--color-text);
-		margin-bottom: 1.5rem;
+	.home {
 		text-align: center;
-	}
-
-	/* Add some spacing between sections on larger screens */
-	@media (min-width: 768px) {
-		section + section {
-			margin-top: 2rem;
-		}
 	}
 </style>

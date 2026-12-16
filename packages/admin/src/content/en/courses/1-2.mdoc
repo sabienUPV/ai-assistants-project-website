@@ -1,0 +1,67 @@
+---
+unit: '1.2'
+title: Interactive Markdoc Components
+description: Examples of generic tags and their attributes.
+---
+
+## Layout and media
+
+{% columns %}
+{% column %}
+Markdoc supports reusable interactive components.
+
+{% flag country="eu" /%} A flag can accompany text.
+
+{% notranslate %}SABIEN Astro Template{% /notranslate %}
+{% /column %}
+{% column %}
+{% imageContainer title="A simple illustration of a document" width=400 height=240 %}
+![A document with a heading and three lines](@admin-assets/images/example-showcase/document.png)
+{% /imageContainer %}
+{% /column %}
+{% /columns %}
+
+## Slideshow and quiz
+
+{% slideshow %}
+{% slide title="Welcome" align="center" %}
+Use the navigation controls to explore the slides.
+
+{% decisionButton targetSlide=2 %}Go to the next slide{% /decisionButton %}
+{% /slide %}
+{% slide title="Choose a card" align="left" %}
+For a classroom activity, print and cut out these cards.
+
+{% columns %}
+{% column %}
+{% flashcard icon="A" color="#24527a" %}Draft{% /flashcard %}
+{% /column %}
+{% column %}
+{% flashcard icon="B" color="#587d35" %}Review{% /flashcard %}
+{% /column %}
+{% /columns %}
+{% /slide %}
+{% quiz cover=false %}
+{% question prompt="What validates course frontmatter?" answers=[{text: "The shared schema", isCorrect: true, explanation: "The collection uses the shared course schema."}, {text: "The video player", isCorrect: false}] /%}
+{% /quiz %}
+{% /slideshow %}
+
+## Games
+
+Put these publishing steps in order:
+
+{% orderGame items=[{text: "Draft the content"}, {text: "Review the content"}, {text: "Publish the site"}] /%}
+
+Match each concept to its role:
+
+{% matchingGame pairs=[{leftText: "Markdoc", rightText: "Authoring format"}, {leftText: "Astro", rightText: "Site generator"}] /%}
+
+## Reflection
+
+{% activity contextForAI="Give supportive feedback on the learner's proposed accessibility improvement." %}
+How could you make an image accessible?
+
+{% textInput label="Your accessibility improvement" maxCharacters=300 /%}
+{% /activity %}
+
+AI feedback requires a configured service; the text input can still be used to draft a response.
