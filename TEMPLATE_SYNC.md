@@ -186,9 +186,10 @@ Commit your changes on the project's `main` branch first, then run:
   git push origin main
   git push origin --delete $pushedBranch
 
-  # 3. Return to the project repository and refresh the template remote
+  # 3. Return to the project repository, refresh template/main, and remove local push branches
   Set-Location $projectDir
   git fetch template --prune
+  git branch --format="%(refname:short)" --list "template-push-*" | Where-Object { $_ } | ForEach-Object { git branch -D $_ }
 }
 ```
 
