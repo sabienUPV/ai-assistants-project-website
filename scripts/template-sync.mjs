@@ -104,9 +104,10 @@ export function parseManifest(data) {
       !manifest.templatePaths.every(validPath) || !manifest.templatePrefixes.every(validPrefix) ||
       !manifest.projectPaths.every(validPath) || !manifest.projectPrefixes.every(validPrefix) ||
       !manifest.projectBasenamePrefixes.every(prefix => typeof prefix === 'string' && prefix.length > 0 && !prefix.includes('/') && !prefix.includes('\\')) ||
-      !manifest.examples.every(entry => entry && Object.keys(entry).every(key => ['source', 'example', 'feature'].includes(key)) &&
+      !manifest.examples.every(entry => entry && Object.keys(entry).every(key => ['source', 'example', 'feature', 'allowIdentical'].includes(key)) &&
         validPath(entry.source) && validPath(entry.example) && entry.source !== entry.example &&
-        (entry.feature === undefined || typeof entry.feature === 'string' && entry.feature.length > 0)) ||
+        (entry.feature === undefined || typeof entry.feature === 'string' && entry.feature.length > 0) &&
+        (entry.allowIdentical === undefined || typeof entry.allowIdentical === 'boolean')) ||
       !manifest.bootstrapFiles.every(validBootstrap) ||
       (manifest.features !== undefined && (!manifest.features || typeof manifest.features !== 'object' || Array.isArray(manifest.features) ||
         !Object.values(manifest.features).every(featureRules => featureRules && typeof featureRules === 'object' && !Array.isArray(featureRules) &&
@@ -407,7 +408,7 @@ function selectFeatures(cwd, manifest, features, spec, without) {
   const excluded = without ? without.split(',') : [];
   const invalid = [...(requested ?? []), ...excluded].filter(name => !name || !known.includes(name));
   if (invalid.length) {
-    throw new Error(`Unknown feature in --features/--without: ${invalid.join(', ')}`);
+    throw new Error(`Unknown feature in --features/--without-features: ${invalid.join(', ')}`);
   }
   if (features && Object.keys(features).some(name => !Object.hasOwn(definitions, name))) {
     throw new Error('siteConfig.features and template manifest features do not match');
@@ -424,7 +425,7 @@ function selectFeatures(cwd, manifest, features, spec, without) {
   if (!requested && excluded.every(name => definitions[name].inSiteConfig === false)) return selected;
   if (!features || !manifest.siteConfigPath || !existsSync(safePath(cwd, manifest.siteConfigPath))) {
     if (requested?.some(name => siteFeatures.includes(name)) || excluded.some(name => siteFeatures.includes(name))) {
-      throw new Error('--features/--without requires siteConfig.features');
+      throw new Error('--features/--without-features requires siteConfig.features');
     }
     return selected;
   }
@@ -564,7 +565,7 @@ function pruneInitContent(cwd, manifest, features, noExamples) {
  * Parse the supported command options and provide a guided alternative using
  * only Node's built-in readline API. Wizard defaults mirror non-interactive use.
  */
-const usage = 'Usage: init [--url URL] [--features all|none|KEYS] [--without KEYS] [--no-examples] | pull [--branch NAME] | push [--branch NAME] [--worktree PATH] [--publish] [--keep-worktree]';
+const usage = 'Usage: init [--url URL] [--features all|none|KEYS] [--without-features KEYS] [--no-examples] | pull [--branch NAME] | push [--branch NAME] [--worktree PATH] [--publish] [--keep-worktree]';
 
 function parseArgs(args) {
   const command = args.shift();
@@ -576,10 +577,10 @@ function parseArgs(args) {
       options[key] = true;
       continue;
     }
-    if (!['--url', '--branch', '--worktree', '--features', '--without'].includes(key) || !args.length || args[0].startsWith('--') || options[key]) throw new Error(`Invalid option: ${key}`);
+    if (!['--url', '--branch', '--worktree', '--features', '--without-features'].includes(key) || !args.length || args[0].startsWith('--') || options[key]) throw new Error(`Invalid option: ${key}`);
     options[key] = args.shift();
   }
-  const allowed = { init: ['--url', '--features', '--without', '--no-examples'], pull: ['--branch'], push: ['--branch', '--worktree', '--publish', '--keep-worktree'] };
+  const allowed = { init: ['--url', '--features', '--without-features', '--no-examples'], pull: ['--branch'], push: ['--branch', '--worktree', '--publish', '--keep-worktree'] };
   if (!allowed[command] || Object.keys(options).some(option => !allowed[command].includes(option))) throw new Error(usage);
   return { command, options };
 }
@@ -591,11 +592,11 @@ function checkExamples(cwd, sourceTree, manifest, manifests, features) {
   const projectHashes = new Set([...sourceTree]
     .filter(([name]) => !(name === projectManifestName && emptyProject) && owner(manifest, name) === 'project')
     .map(([, entry]) => entry.hash));
-  for (const { source, example } of manifest.examples) {
+  for (const { source, example, allowIdentical } of manifest.examples) {
     if (featureDisabled(manifests, features, source) || featureDisabled(manifests, features, example)) continue;
     const entry = sourceTree.get(example);
     if (!entry) throw new Error(`Missing tracked example ${example}; run init, sanitize and commit it`);
-    if (projectHashes.has(entry.hash)) throw new Error(`Example ${example} matches project-owned content; sanitize before pushing`);
+    if (allowIdentical !== true && projectHashes.has(entry.hash)) throw new Error(`Example ${example} matches project-owned content; sanitize before pushing`);
   }
 }
 
@@ -645,7 +646,7 @@ export async function runInteractive(cwd = process.cwd(), input = process.stdin,
         argumentsList.push('--features', featureSpec.split(',').map(key => key.trim()).join(','));
       }
       const withoutSpec = await promptWithDefault(readline, 'Features to disable (comma-separated keys; Enter keeps defaults)', '');
-      if (withoutSpec) argumentsList.push('--without', withoutSpec.split(',').map(key => key.trim()).join(','));
+      if (withoutSpec) argumentsList.push('--without-features', withoutSpec.split(',').map(key => key.trim()).join(','));
       if (await promptYesNo(readline, 'Remove showcase examples?', true)) argumentsList.push('--no-examples');
     } else {
       const defaultBranch = resolveDefaultBranch(cwd, command);
@@ -695,8 +696,8 @@ export async function main(argv = process.argv.slice(2), cwd = process.cwd()) {
       bootstrap(root, { ...manifest, examples: [configExample], bootstrapFiles: [] });
     }
     let features = await loadFeatures(root, manifest);
-    if (options['--features'] !== undefined || options['--without'] !== undefined) {
-      features = selectFeatures(root, manifest, features, options['--features'], options['--without']);
+    if (options['--features'] !== undefined || options['--without-features'] !== undefined) {
+      features = selectFeatures(root, manifest, features, options['--features'], options['--without-features']);
     }
     bootstrap(root, manifest, false, features);
     manifest = manifestInWorktree(root);

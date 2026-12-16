@@ -82,7 +82,7 @@
     },
     "githubPages": {
       "inSiteConfig": false,
-      "default": true
+      "default": false
     },
     "analytics": {},
     "easyRead": {}
@@ -128,7 +128,8 @@
     {
       "source": ".github/workflows/astro.yml",
       "example": ".github/workflow-templates/astro.yml",
-      "feature": "githubPages"
+      "feature": "githubPages",
+      "allowIdentical": true
     },
     {
       "source": "packages/web/src/content/site.translations.csv",

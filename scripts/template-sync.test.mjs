@@ -88,6 +88,7 @@ function publish(f) {
 
 test('repository manifests satisfy ownership invariants', () => {
   const templateOnly = parseManifest(readFileSync(path.join(root, 'template.manifest.json'), 'utf8'));
+  assert.deepEqual(templateOnly.features.githubPages, { inSiteConfig: false, default: false });
   const manifest = mergeProjectManifest(templateOnly, readFileSync(path.join(root, 'project.manifest.json'), 'utf8'));
   for (const entry of templateOnly.bootstrapFiles) assert.equal(owner(templateOnly, entry.path), 'project', entry.path);
   for (const entry of manifest.bootstrapFiles) assert.equal(owner(manifest, entry.path), 'project', entry.path);
@@ -176,6 +177,13 @@ test('manifest schemas and parsers accept valid and reject malformed rules', () 
     features: { optional: { inSiteConfig: false, default: false } },
   }), true);
   assert.equal(validateTemplate({ ...template, examples: [{ source: 'source.txt', example: 'source.example.txt', feature: '' }] }), false);
+  for (const allowIdentical of [true, false, 'true', null, 0]) {
+    const value = { ...template, examples: [{ source: 'source.txt', example: 'source.example.txt', allowIdentical }] };
+    const valid = typeof allowIdentical === 'boolean';
+    assert.equal(validateTemplate(value), valid);
+    if (valid) assert.equal(parseManifest(JSON.stringify(value)).examples[0].allowIdentical, allowIdentical);
+    else assert.throws(() => parseManifest(JSON.stringify(value)), /invalid/i);
+  }
   assert.equal(validateTemplate({ ...template, features: { optional: { inSiteConfig: 'false' } } }), false);
   assert.equal(validateTemplate({ ...template, features: { optional: { default: 'true' } } }), false);
   assert.equal(validateTemplate({ ...template, defaultOwner: 'other' }), false);
@@ -380,7 +388,7 @@ test('init materializes enabled infrastructure examples without editing site con
   assert.equal(existsSync(path.join(f.project, 'packages/web/src/content/example-ai-solutions/github-pages.example.csv')), true);
 }));
 
-test('init prunes disabled infrastructure examples selected by --features, --without, and defaults', () => withFixture(f => {
+test('init prunes disabled infrastructure examples selected by --features, --without-features, and defaults', () => withFixture(f => {
   addInfrastructureExample(f);
   put(f.project, '.github/workflows/astro.yml', 'existing workflow\n');
   let result = sync(f.project, 'init', '--features', 'none');
@@ -389,7 +397,7 @@ test('init prunes disabled infrastructure examples selected by --features, --wit
   assert.equal(existsSync(path.join(f.project, '.github/workflow-templates/astro.yml')), true);
 
   put(f.project, '.github/workflows/astro.yml', 'existing workflow\n');
-  result = sync(f.project, 'init', '--without', 'githubPages');
+  result = sync(f.project, 'init', '--without-features', 'githubPages');
   assert.equal(result.status, 0, result.stderr);
   assert.equal(existsSync(path.join(f.project, '.github/workflows/astro.yml')), false);
 
@@ -401,6 +409,13 @@ test('init prunes disabled infrastructure examples selected by --features, --wit
   result = sync(f.project, 'init');
   assert.equal(result.status, 0, result.stderr);
   assert.equal(existsSync(path.join(f.project, '.github/workflows/astro.yml')), false);
+}));
+
+test('init explicitly enables an infrastructure feature disabled by default', () => withFixture(f => {
+  addInfrastructureExample(f, false);
+  const result = sync(f.project, 'init', '--features', 'githubPages');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(path.join(f.project, '.github/workflows/astro.yml'), 'utf8'), 'generic workflow\n');
 }));
 
 for (const [spec, enabled] of [
@@ -440,6 +455,10 @@ test('init rejects unknown features without modifying the configuration', () => 
   const result = sync(f.project, 'init', '--features', 'courses,unknown');
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /unknown feature.*unknown/i);
+  const excluded = sync(f.project, 'init', '--without-features', 'unknown');
+  assert.notEqual(excluded.status, 0);
+  assert.match(excluded.stderr, /unknown feature in --features\/--without-features: unknown/i);
+  assert.match(sync(f.project, 'init', '--without', 'courses').stderr, /Invalid option: --without/);
   assert.equal(readFileSync(name, 'utf8'), before);
 }));
 
@@ -891,6 +910,26 @@ test('dirty worktrees, branch collisions and unsanitized examples are rejected',
   assert.match(result.stderr, /sanitize/);
   assert.equal(existsSync(path.join(f.dir, 'review')), false);
 }));
+
+for (const allowIdentical of [undefined, false, true]) {
+  test(`push ${allowIdentical === true ? 'allows' : 'rejects'} identical example with allowIdentical ${allowIdentical}`, () => withFixture(f => {
+    const manifest = JSON.parse(readFileSync(path.join(f.project, 'template.manifest.json'), 'utf8'));
+    if (allowIdentical !== undefined) manifest.examples[0].allowIdentical = allowIdentical;
+    put(f.project, 'template.manifest.json', JSON.stringify(manifest));
+    put(f.project, 'site.config.example.ts', readFileSync(path.join(f.project, 'site.config.ts')));
+    commit(f.project, 'identical example');
+    const worktree = path.join(f.dir, 'review');
+    const result = sync(f.project, 'push', '--branch', 'identical-example', '--worktree', worktree);
+    if (allowIdentical) {
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(git(worktree, 'show', 'HEAD:site.config.example.ts').stdout, 'template project settings\n');
+    } else {
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /Example site\.config\.example\.ts matches project-owned content; sanitize before pushing/);
+      assert.equal(existsSync(worktree), false);
+    }
+  }));
+}
 
 test('pull chooses a date-based branch by default and increments local collisions', () => withFixture(f => {
   const base = `template-pull-${new Date().toISOString().slice(0, 10)}`;

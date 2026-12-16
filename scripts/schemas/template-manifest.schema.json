@@ -23,7 +23,8 @@
         "properties": {
           "source": { "$ref": "project-manifest.schema.json#/definitions/path", "description": "Project-owned extension path." },
           "example": { "$ref": "project-manifest.schema.json#/definitions/path", "description": "Template-owned sanitized example path." },
-          "feature": { "type": "string", "minLength": 1, "description": "Optional feature that controls this example pair." }
+          "feature": { "type": "string", "minLength": 1, "description": "Optional feature that controls this example pair." },
+          "allowIdentical": { "type": "boolean", "default": false, "description": "Allow this example to match project-owned content during push." }
         },
         "required": ["source", "example"]
       }

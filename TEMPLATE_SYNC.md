@@ -30,6 +30,9 @@ inside template directories with exact paths or more specific project prefixes.
 An `examples[]` entry may set `feature` to a key in `features`; initialization
 then creates its source only while that feature is enabled, and disabled-feature
 pulls skip both paths in the pair.
+Set `examples[].allowIdentical` to `true` for ready-to-use examples allowed to
+match project-owned content. It defaults to `false`, so push otherwise rejects
+such matches as potentially unsanitized.
 `defaultOwner` accepts `project` (fail-closed: unlisted paths are protected) or
 `template` (unlisted paths are shared). This repository uses `project`; review
 and explicitly list new shared root files and directories in the template manifest.
@@ -254,10 +257,12 @@ On `push`, disabled feature paths are ignored entirely, including deletions;
 enabled paths follow the normal synchronization rules. Feature rules never
 override current project ownership.
 
-`githubPages` is an infrastructure feature (`inSiteConfig: false`) enabled by
-default. Its sanitized workflow example at `.github/workflow-templates/astro.yml`
-initializes `.github/workflows/astro.yml`; disable it with `--without githubPages`
-or omit it from a `--features` selection.
+`githubPages` is an infrastructure feature (`inSiteConfig: false`) disabled by
+default. Opt in during initialization with `--features githubPages` (or include
+it in a comma-separated selection) or `--features all`. Its workflow example at
+`.github/workflow-templates/astro.yml` initializes `.github/workflows/astro.yml`.
+Infrastructure feature selections apply only to that initialization; subsequent
+pulls and pushes use the manifest default.
 
 ARASAAC's optional renderer, logo and sync script can be omitted. Its Markdoc
 tag definition remains shared because the project extension is loaded by Astro's
@@ -274,7 +279,7 @@ contain ARASAAC tags and cannot be built with ARASAAC disabled.
 Run from the repository root with Node.js 24, Git, and npm:
 
 ```text
-node scripts/template-sync.mjs init [--url URL] [--features all|none|KEYS] [--without KEYS] [--no-examples]
+node scripts/template-sync.mjs init [--url URL] [--features all|none|KEYS] [--without-features KEYS] [--no-examples]
 node scripts/template-sync.mjs pull [--branch NAME]
 node scripts/template-sync.mjs push [--branch NAME] [--worktree PATH] [--publish] [--keep-worktree]
 node scripts/template-sync.mjs [--interactive]
@@ -292,7 +297,7 @@ non-interactive environment, invoke an explicit command instead.
 Pass `--features all`, `--features none`, or a comma-separated list such as
 `--features courses,glossary` to set every feature explicitly. The config must
 contain a literal `features` object with boolean literal properties for
-site-config features. `--without feature[,feature...]` disables only the named
+site-config features. `--without-features feature[,feature...]` disables only the named
 features; it can be combined with `--features`. Infrastructure features with
 `inSiteConfig: false` are selected without modifying `site.config.ts`.
 Without these options, site-config values are retained and infrastructure
