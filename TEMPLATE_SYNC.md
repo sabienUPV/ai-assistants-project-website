@@ -94,14 +94,19 @@ Commit or otherwise resolve all changes, including untracked files, first.
 The command creates a new local branch and stages the incoming changes:
 
 ```sh
-npm run template:pull -- --branch update-template
+npm run template:pull
 git diff --cached
 git status
 git commit -m "Update template"
 ```
 
-Review and merge the branch into your project as usual. Resolve any reported
-conflict manually before retrying; no branch is created on a detected conflict.
+By default, the branch is named `template-pull-YYYY-MM-DD` using the current
+UTC date. If that local branch already exists, the command selects the first
+available numeric suffix (`-2`, `-3`, ...). You can still provide
+`--branch update-template` to choose a name explicitly; an existing local
+branch with that name is an error. Review and merge the branch into your project
+as usual. Resolve any reported conflict manually before retrying; no branch is
+created on a detected conflict.
 
 ### Push template improvements
 
@@ -109,14 +114,18 @@ Commit your project changes first and inspect template examples for project data
 This creates, validates, commits, and publishes a new template branch:
 
 ```sh
-npm run template:push -- --branch improve-template --publish
+npm run template:push -- --publish
 ```
 
-The temporary worktree is removed after successful publication. To retain it for
-inspection, use a different new branch name and add `--keep-worktree`:
+Without `--branch`, push uses `template-push-YYYY-MM-DD` with the current UTC
+date, adding `-2`, `-3`, ... until neither a local nor remote `template` branch
+has that name. An explicit `--branch improve-template` remains supported and
+fails if the local or remote branch already exists. The temporary worktree is
+removed after successful publication. To retain it for inspection, add
+`--keep-worktree`:
 
 ```sh
-npm run template:push -- --branch improve-template-review --publish --keep-worktree
+npm run template:push -- --publish --keep-worktree
 ```
 
 Omit `--publish` to review before publishing; the command prints the worktree
@@ -176,10 +185,17 @@ Run from the repository root with Node.js 24, Git, and npm:
 
 ```text
 node scripts/template-sync.mjs init [--url URL] [--features all|none|KEYS] [--no-examples]
-node scripts/template-sync.mjs pull --branch NAME
-node scripts/template-sync.mjs push --branch NAME [--worktree PATH] [--publish] [--keep-worktree]
+node scripts/template-sync.mjs pull [--branch NAME]
+node scripts/template-sync.mjs push [--branch NAME] [--worktree PATH] [--publish] [--keep-worktree]
+node scripts/template-sync.mjs [--interactive]
 node --test scripts/template-sync.test.mjs
 ```
+
+Running `npm run template` (or invoking the CLI without arguments in a
+terminal) starts the interactive wizard. It guides you through `init`, `pull`,
+or `push`, lists the available feature keys for initialization, and uses the
+same date-based default branch selection as the direct commands. In a
+non-interactive environment, invoke an explicit command instead.
 
 `init` uses the existing `template` remote, or creates it from `--url` or
 `TEMPLATE_REMOTE_URL`; it never guesses a URL or overwrites a different remote.
@@ -208,8 +224,13 @@ does not automatically merge non-overlapping edits. On success a new local
 branch is created and the changes are staged; review and commit them yourself.
 There must be a common Git ancestor.
 
-`push` requires the same clean source state and a new local and remote branch
-name. It creates a separate worktree based on `template/main`, using a short
+`push` requires the same clean source state and an unused local and remote
+branch name. If omitted, `--branch` defaults to `template-push-YYYY-MM-DD`
+using the current UTC date, and auto-increments a numeric suffix until both the
+local branch and remote `template` branch are free. An explicitly supplied
+branch name is never changed; collisions fail. `pull` similarly defaults to
+`template-pull-YYYY-MM-DD` and auto-increments when the local name is occupied.
+It creates a separate worktree based on `template/main`, using a short
 temporary path by default. An optional `--worktree PATH` must name a
 **nonexistent path outside the source repository**. Template-owned
 tracked files from the source HEAD are copied there, including deletions. Project
@@ -243,17 +264,19 @@ Paths involving symlinks, submodules or unusual file modes cannot be synchronize
 
 ## npm scripts
 
-The root `package.json` is project-owned and already provides `template:init`,
-`template:pull`, `template:push`, and `template:test`. The commands forward
-arguments after npm's `--` separator:
+The root `package.json` is project-owned and provides `template` (interactive
+wizard), `template:init`, `template:pull`, `template:push`, and `template:test`.
+The commands forward arguments after npm's `--` separator:
 
 ```text
+npm run template
 npm run template:init -- --url URL
 npm run template:init -- --features courses,glossary --no-examples
+npm run template:pull
 npm run template:pull -- --branch NAME
-npm run template:push -- --branch NAME
-npm run template:push -- --branch NAME --publish
-npm run template:push -- --branch NAME --publish --keep-worktree
+npm run template:push
+npm run template:push -- --publish
+npm run template:push -- --publish --keep-worktree
 npm run template:push -- --branch NAME --worktree PATH
 npm run template:test
 ```

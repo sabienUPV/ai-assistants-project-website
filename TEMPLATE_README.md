@@ -39,6 +39,12 @@ npm run admin:dev
 npm run check
 ```
 
+To initialize or synchronize the template with guided prompts, run
+`npm run template`. The wizard offers `init`, `pull`, and `push`; `pull` and
+`push` can also be run directly without `--branch`, which generates a dated
+`template-pull-YYYY-MM-DD` or `template-push-YYYY-MM-DD` branch name and adds a
+numeric suffix when needed.
+
 ## Project conventions
 
 `defaultOwner: "project"` protects unlisted paths. Register shared files in
