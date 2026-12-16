@@ -156,6 +156,74 @@ itself is template-owned. Feature paths are an exception to the merge-base
 ownership check during migration: both current manifests must classify them as
 template-owned, and normal content conflict checks still apply.
 
+### PowerShell 7 (Windows) Copy-Paste Recipes
+
+These atomic blocks assume PowerShell 7 (`pwsh`) run from the child project root,
+with a sibling checkout of the template repository at `..\sabien-astro-template`.
+
+#### Push template changes and merge into `sabien-astro-template/main`
+
+Commit your changes on the project's `main` branch first, then run:
+
+```powershell
+& {
+  $ErrorActionPreference = "Stop"
+  $PSNativeCommandUseErrorActionPreference =$true
+
+  $projectDir = (Get-Location).Path
+  $templateDir = Resolve-Path (Join-Path $projectDir "..\sabien-astro-template")
+
+  # 1. Validate, commit, and publish template-owned changes to a new template-push-* branch
+  npm run template:push -- --publish
+
+  # 2. Merge the published branch into template main and delete the remote branch
+  Set-Location $templateDir
+  git fetch origin --prune
+  $pushedBranch = (git branch -r --list "origin/template-push-*" --sort=-committerdate | Select-Object -First 1).Trim() -replace '^origin/', ''
+  if (-not $pushedBranch) { throw "No template-push-* branch found on origin" }
+  git switch main
+  git merge --no-ff "origin/$pushedBranch" -m "Merge $pushedBranch"
+  git push origin main
+  git push origin --delete $pushedBranch
+
+  # 3. Return to the project repository and refresh the template remote
+  Set-Location $projectDir
+  git fetch template --prune
+}
+```
+
+#### Pull upstream template updates and review
+
+```powershell
+& {
+  $ErrorActionPreference = "Stop"
+  $PSNativeCommandUseErrorActionPreference =$true
+
+  npm run template:pull
+  git diff --cached --stat
+  git status -s
+}
+```
+
+After reviewing the staged changes on the generated `template-pull-*` branch,
+commit, merge into `main`, and remove the temporary branch:
+
+```powershell
+& {
+  $ErrorActionPreference = "Stop"
+  $PSNativeCommandUseErrorActionPreference =$true
+
+  $pullBranch = (git branch --show-current).Trim()
+  if ($pullBranch -notlike "template-pull-*") { throw "Expected a template-pull-* branch, got '$pullBranch'" }
+
+  git commit -m "Update template"
+  git switch main
+  git merge --no-ff $pullBranch -m "Merge $pullBranch"
+  git branch -d $pullBranch
+  git push
+}
+```
+
 ## Optional features
 
 The template manifest's `features` map names exclusive paths and directory prefixes
