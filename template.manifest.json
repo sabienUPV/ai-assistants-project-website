@@ -44,7 +44,6 @@
     "packages/core/src/site.markdoc-tags.ts",
     "packages/web/src/site.collections.ts",
     "packages/web/src/styles/_theme.scss",
-    "packages/web/src/content/ai-solutions/ai-translated-locales.ts",
     "packages/web/src/components/markdoc/quiz/QuizCover.astro"
   ],
   "projectPrefixes": [
@@ -59,12 +58,7 @@
     "packages/web/public/"
   ],
   "projectBasenamePrefixes": ["site."],
-  "bootstrapFiles": [
-    {
-      "path": "packages/web/src/content/ai-solutions/ai-translated-locales.ts",
-      "content": "export const aiTranslatedLocales: readonly string[] = [];\n"
-    }
-  ],
+  "bootstrapFiles": [],
   "features": {
     "arasaac": {
       "paths": [

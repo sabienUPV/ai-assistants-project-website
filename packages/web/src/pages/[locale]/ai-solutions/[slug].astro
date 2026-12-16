@@ -4,9 +4,15 @@ import { defaultLocale, locales } from '@languages';
 import { getCollectionWithFallbacks, getEntryOrFallbackFromSlug, getSlugFromEntryId } from '@utils/dynamicContent';
 import ContentNotInLanguagePill from '@components/entries/ContentNotInLanguagePill.astro';
 import AiDisclaimer from '@components/entries/AiDisclaimer.astro';
-import { aiTranslatedLocales } from '../../../content/ai-solutions/ai-translated-locales';
 import { getSiblingUrlPath, getUrlFriendlyVersionOfString, getUrlObjectFromPath } from '@utils/url';
 import { siteConfig } from '@site-config';
+
+const aiTranslatedLocales = Object.values(
+  import.meta.glob<{ aiTranslatedLocales: readonly string[] }>(
+    '../../../content/ai-solutions/ai-translated-locales.ts',
+    { eager: true },
+  ),
+)[0]?.aiTranslatedLocales ?? [];
 
 export const prerender = true;
 

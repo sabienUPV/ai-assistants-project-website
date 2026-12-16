@@ -114,10 +114,7 @@ project settings before building or publishing.
 For each configured pair it copies the existing file to the missing one, never
 replacing an existing file. If both are missing it stops. When a project source
 is copied to an example, sanitize and review that example before committing or
-sharing it. It also creates a missing project-owned
-`packages/web/src/content/ai-solutions/ai-translated-locales.ts` with an empty
-locale list, so shared imports do not require project CSV data. The project manifest
-can add further defaults. Review these defaults.
+sharing it. The project manifest can add further defaults. Review these defaults.
 
 `pull` requires a clean worktree, including untracked files, an attached branch,
 and no merge/rebase/cherry-pick/revert in progress. It fetches `template/main`
