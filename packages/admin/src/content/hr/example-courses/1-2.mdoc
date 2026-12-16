@@ -1,0 +1,67 @@
+---
+unit: '1.2'
+title: Interaktivne komponente Markdoca
+description: Primjeri općih oznaka i njihovih atributa.
+---
+
+## Raspored i mediji
+
+{% columns %}
+{% column %}
+Markdoc podržava višekratnu uporabu interaktivnih komponenti.
+
+{% flag country="eu" /%} Zastava može pratiti tekst.
+
+{% notranslate %}SABIEN Astro Template{% /notranslate %}
+{% /column %}
+{% column %}
+{% imageContainer title="Jednostavan prikaz dokumenta" width=400 height=240 %}
+![Dokument s naslovom i tri retka](@admin-assets/images/example-showcase/document.png)
+{% /imageContainer %}
+{% /column %}
+{% /columns %}
+
+## Prezentacija i kviz
+
+{% slideshow %}
+{% slide title="Dobro došli" align="center" %}
+Pomoću kontrola pregledajte slajdove.
+
+{% decisionButton targetSlide=2 %}Prijeđite na sljedeći slajd{% /decisionButton %}
+{% /slide %}
+{% slide title="Odaberite karticu" align="left" %}
+Za grupnu aktivnost ispišite i izrežite ove kartice.
+
+{% columns %}
+{% column %}
+{% flashcard icon="A" color="#24527a" %}Napiši{% /flashcard %}
+{% /column %}
+{% column %}
+{% flashcard icon="B" color="#587d35" %}Pregledaj{% /flashcard %}
+{% /column %}
+{% /columns %}
+{% /slide %}
+{% quiz cover=false %}
+{% question prompt="Što provjerava metapodatke tečaja?" answers=[{text: "Zajednička shema", isCorrect: true, explanation: "Zbirka koristi zajedničku shemu tečaja."}, {text: "Videoreproduktor", isCorrect: false}] /%}
+{% /quiz %}
+{% /slideshow %}
+
+## Igre
+
+Poredajte korake objavljivanja:
+
+{% orderGame items=[{text: "Napisati sadržaj"}, {text: "Pregledati sadržaj"}, {text: "Objaviti stranicu"}] /%}
+
+Povežite svaki pojam s njegovom ulogom:
+
+{% matchingGame pairs=[{leftText: "Markdoc", rightText: "Format za pisanje"}, {leftText: "Astro", rightText: "Generator stranica"}] /%}
+
+## Razmišljanje
+
+{% activity contextForAI="Pružite poticajnu povratnu informaciju o predloženom poboljšanju pristupačnosti." %}
+Kako biste sliku učinili pristupačnom?
+
+{% textInput label="Vaš prijedlog za poboljšanje pristupačnosti" maxCharacters=300 /%}
+{% /activity %}
+
+Za povratnu informaciju umjetne inteligencije potrebna je konfigurirana usluga; u polju možete i sami pripremiti odgovor.

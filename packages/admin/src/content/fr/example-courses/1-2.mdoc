@@ -1,0 +1,67 @@
+---
+unit: '1.2'
+title: Composants interactifs Markdoc
+description: Exemples de balises génériques et de leurs attributs.
+---
+
+## Mise en page et médias
+
+{% columns %}
+{% column %}
+Markdoc permet de réutiliser des composants interactifs.
+
+{% flag country="eu" /%} Un drapeau peut accompagner le texte.
+
+{% notranslate %}SABIEN Astro Template{% /notranslate %}
+{% /column %}
+{% column %}
+{% imageContainer title="Une illustration simple d'un document" width=400 height=240 %}
+![Un document avec un titre et trois lignes](@admin-assets/images/example-showcase/document.png)
+{% /imageContainer %}
+{% /column %}
+{% /columns %}
+
+## Présentation et quiz
+
+{% slideshow %}
+{% slide title="Bienvenue" align="center" %}
+Utilisez les commandes pour parcourir les diapositives.
+
+{% decisionButton targetSlide=2 %}Passer à la diapositive suivante{% /decisionButton %}
+{% /slide %}
+{% slide title="Choisissez une carte" align="left" %}
+Pour une activité de groupe, imprimez et découpez ces cartes.
+
+{% columns %}
+{% column %}
+{% flashcard icon="A" color="#24527a" %}Rédiger{% /flashcard %}
+{% /column %}
+{% column %}
+{% flashcard icon="B" color="#587d35" %}Vérifier{% /flashcard %}
+{% /column %}
+{% /columns %}
+{% /slide %}
+{% quiz cover=false %}
+{% question prompt="Qu'est-ce qui vérifie les métadonnées du cours ?" answers=[{text: "Le schéma partagé", isCorrect: true, explanation: "La collection utilise le schéma de cours partagé."}, {text: "Le lecteur vidéo", isCorrect: false}] /%}
+{% /quiz %}
+{% /slideshow %}
+
+## Jeux
+
+Remettez les étapes de publication dans l'ordre :
+
+{% orderGame items=[{text: "Rédiger le contenu"}, {text: "Vérifier le contenu"}, {text: "Publier le site"}] /%}
+
+Associez chaque concept à son rôle :
+
+{% matchingGame pairs=[{leftText: "Markdoc", rightText: "Format de rédaction"}, {leftText: "Astro", rightText: "Générateur de site"}] /%}
+
+## Réflexion
+
+{% activity contextForAI="Donnez un retour encourageant sur l'amélioration de l'accessibilité proposée." %}
+Comment pourriez-vous rendre une image accessible ?
+
+{% textInput label="Votre amélioration de l'accessibilité" maxCharacters=300 /%}
+{% /activity %}
+
+Le retour de l'IA nécessite un service configuré ; le champ peut aussi servir à préparer une réponse.
