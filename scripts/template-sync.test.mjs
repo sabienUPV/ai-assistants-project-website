@@ -107,7 +107,8 @@ test('ownership precedence protects project paths and permits shared assets and 
   ]) assert.equal(owner(manifest, p), 'template', p);
   assert.equal(owner(manifest, 'python/site.foo.example.ts'), 'project');
   const templateOnly = parseManifest(readFileSync(path.join(root, 'template.manifest.json'), 'utf8'));
-  assert.equal(owner(templateOnly, 'packages/web/src/content/ai-solutions/ai-translated-locales.ts'), 'project');
+  assert.deepEqual(templateOnly.bootstrapFiles, []);
+  assert.equal(owner(templateOnly, 'packages/web/src/content/ai-solutions/project-data.csv'), 'project');
 });
 
 for (const defaultOwner of ['template', 'project']) {
