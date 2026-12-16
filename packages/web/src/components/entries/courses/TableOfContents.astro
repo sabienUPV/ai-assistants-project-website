@@ -1,9 +1,8 @@
 ---
-import { defaultLocale } from '@languages';
-import { compareCourseUnitOrder, getCollectionWithFallbacks, getSlugFromEntryId, type CourseEntry } from '@utils/dynamicContent';
+import { buildCourseTocItems, type CourseEntry } from '@utils/dynamicContent';
 import { getSiblingUrlPath } from '@utils/url';
 
-const { locale, t } = Astro.locals;
+const { t } = Astro.locals;
 
 interface Props {
   courses: CourseEntry[];
@@ -12,41 +11,30 @@ interface Props {
 
 const { courses, currentUnit } = Astro.props;
 
-// Also fetch all entries from the courses collection in the default locale (if the current locale is not the default) to provide a fallback for courses that are not available in the current locale
-if (locale !== defaultLocale) {
-  const { collection: defaultLocaleCourses } = await getCollectionWithFallbacks('courses', defaultLocale);
-  const missingCourses = defaultLocaleCourses.filter(defaultCourse => !courses.some(course => course.id === defaultCourse.id));
-  if (missingCourses) {
-    courses.push(...missingCourses);
-  }
-}
-
-// Sort courses by unit number properly (e.g., 1 -> 1.1 -> 1.2 -> 1.10 -> 2)
-const sortedCourses = courses.sort(compareCourseUnitOrder);
+const tocItems = buildCourseTocItems(courses, currentUnit);
 ---
 
 <div class="toc-sidebar" aria-label={t('course_toc_label')}>
   <details class="toc-details" open>
     <summary class="toc-header">{t('course_toc_label')}</summary>
     <ul class="toc-list">
-      {sortedCourses.map((course) => {
+      {tocItems.map((item) => {
         // Calculate hierarchy depth based on the number of dots in the unit
         // "1" -> depth 0, "1.2" -> depth 1, "1.2.1" -> depth 2
-        const depth = course.data.unit.split('.').length - 1;
-        const isActive = course.data.unit === currentUnit;
+        const depth = item.unit.split('.').length - 1;
         
         return (
           <li 
-            class={`toc-item ${isActive ? 'is-active' : ''}`} 
+            class={`toc-item ${item.isCurrent ? 'is-active' : ''}`}
             style={`--depth: ${depth};`}
           >
             <a 
-              href={getSiblingUrlPath(Astro.url.pathname, getSlugFromEntryId(course.id))} 
+              href={getSiblingUrlPath(Astro.url.pathname, item.slug)}
               class="toc-link" 
-              aria-current={isActive ? 'page' : undefined}
+              aria-current={item.isCurrent ? 'page' : undefined}
             >
-              <span class="toc-unit-number">{course.data.unit}</span>
-              <span class="toc-unit-title">{course.data.title}</span>
+              <span class="toc-unit-number">{item.unit}</span>
+              <span class="toc-unit-title">{item.title}</span>
             </a>
           </li>
         );

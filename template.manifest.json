@@ -27,6 +27,7 @@
   "templatePrefixes": [
     "packages/core/",
     "packages/web/",
+    "packages/web/test/",
     "packages/admin/",
     "scripts/",
     "ollama/",
