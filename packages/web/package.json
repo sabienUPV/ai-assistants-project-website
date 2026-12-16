@@ -8,6 +8,7 @@
     "preview": "astro preview",
     "astro": "astro",
     "check": "astro check",
+    "test": "node --test test/*.test.mjs",
     "generate-icons": "node scripts/generate-icons.js",
     "sync:arasaac": "node scripts/sync-arasaac.mjs"
   },
