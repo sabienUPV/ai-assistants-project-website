@@ -3,6 +3,7 @@ import { getCollection } from 'astro:content';
 import Layout from '@layouts/Layout.astro';
 import { siteConfig } from '@site-config';
 import { getStaticPathsFromLocales } from '@utils/translation';
+import { getGlossaryHtmlForTermInLocale } from '@utils/glossary';
 
 export function getStaticPaths() {
   return siteConfig.features.glossary ? getStaticPathsFromLocales() : [];
@@ -21,7 +22,7 @@ const entries = (await getCollection('glossary'))
     <dl>
       {entries.map(({ term, definition }) => (
         <div>
-          <dt>{term}</dt>
+          <dt set:html={getGlossaryHtmlForTermInLocale(locale, term) ?? term} />
           <dd>{definition}</dd>
         </div>
       ))}
@@ -38,6 +39,9 @@ const entries = (await getCollection('glossary'))
   dt {
     font-weight: bold;
     margin-top: 1.5rem;
+  }
+  dt :global(.tooltip-content) {
+    font-weight: normal;
   }
   dd {
     margin: 0.5rem 0 0;

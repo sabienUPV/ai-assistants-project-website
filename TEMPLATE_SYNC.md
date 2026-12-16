@@ -17,8 +17,9 @@ Ownership is resolved in this order:
    configured, the README mapping described below is handled separately.
 2. Registered example paths are template-owned, including inside project directories.
 3. Exact `templatePaths`, then exact `projectPaths`, take precedence over directory rules.
-4. The longest matching `templatePrefixes` or `projectPrefixes` directory wins;
-   project ownership wins equal-length ties.
+4. The matching `templatePrefixes` or `projectPrefixes` with the most directory
+   segments wins. At equal depth, the prefix with more literal segments wins;
+   project ownership wins ties.
 5. A basename starting with a `projectBasenamePrefixes` value is project-owned.
 6. Otherwise, `defaultOwner` determines ownership.
 
@@ -29,6 +30,12 @@ inside template directories with exact paths or more specific project prefixes.
 `defaultOwner` accepts `project` (fail-closed: unlisted paths are protected) or
 `template` (unlisted paths are shared). This repository uses `project`; review
 and explicitly list new shared root files and directories in the template manifest.
+
+Directory prefixes in either manifest and feature `prefixes` may use `*` as a
+whole segment to match exactly one non-empty directory name, for example
+`packages/admin/src/content/*/example-courses/`. Partial wildcards and `**` are
+not supported. Exact paths, examples and bootstrap paths cannot contain `*`.
+Initialization expands wildcard prefixes over existing directories when pruning.
 
 The manifest protects the root `package.json` **and** `package-lock.json`: both can
 contain the project name. Dependency and script changes from the template are
@@ -136,11 +143,11 @@ repository's `main` (for example via a pull request), then in the project run:
 git fetch template --prune
 ```
 
-The English `example-courses` and `example-posts` directories and
+The localized `example-courses` and `example-posts` directories and
 `images/example-showcase` assets and `example-ai-solutions` data are template-owned despite their project-owned
 parent directories. The example collection extension loads only these showcase
 directories; the active AI4PID extension continues to load its own content.
-Other locales fall back to English until matching example files are added.
+All seven default locales have examples; missing localized content falls back to English.
 
 The current and upstream manifests must both classify a path as template-owned.
 Pull additionally consults the merge-base manifest. Ownership changes are

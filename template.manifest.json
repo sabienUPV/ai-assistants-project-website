@@ -32,8 +32,8 @@
     "ollama/",
     "packages/web/src/assets/icons/",
     "packages/web/src/assets/images/eu/",
-    "packages/admin/src/content/en/example-courses/",
-    "packages/admin/src/content/en/example-posts/",
+    "packages/admin/src/content/*/example-courses/",
+    "packages/admin/src/content/*/example-posts/",
     "packages/admin/src/assets/images/example-showcase/",
     "packages/web/src/content/example-ai-solutions/"
   ],
@@ -69,7 +69,7 @@
       ]
     },
     "courses": {
-      "prefixes": ["packages/admin/src/content/en/example-courses/"]
+      "prefixes": ["packages/admin/src/content/*/example-courses/"]
     },
     "aiSolutions": {
       "prefixes": [
