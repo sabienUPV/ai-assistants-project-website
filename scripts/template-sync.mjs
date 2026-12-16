@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { registerHooks } from 'node:module';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -63,7 +64,7 @@ const validBootstrap = e => e && Object.keys(e).every(k => ['path', 'content'].i
 
 export function parseManifest(data) {
   const m = JSON.parse(data);
-  const keys = ['$schema', 'version', 'defaultOwner', 'siteConfigPath', 'templatePaths', 'templatePrefixes',
+  const keys = ['$schema', 'version', 'defaultOwner', 'siteConfigPath', 'templateReadme', 'templatePaths', 'templatePrefixes',
     'projectPaths', 'projectPrefixes', 'projectBasenamePrefixes', 'examples', 'bootstrapFiles', 'features'];
   if (m.version !== 1 || !['template', 'project'].includes(m.defaultOwner) ||
       Object.keys(m).some(k => !keys.includes(k)) || (m.$schema !== undefined && typeof m.$schema !== 'string') ||
@@ -71,6 +72,7 @@ export function parseManifest(data) {
     throw new Error('Unsupported or invalid template manifest');
   }
   if ((m.siteConfigPath !== undefined && !validPath(m.siteConfigPath)) ||
+      (m.templateReadme !== undefined && (!validPath(m.templateReadme) || m.templateReadme.includes('/') || m.templateReadme.toLowerCase() === 'readme.md')) ||
       !m.templatePaths.every(validPath) || !m.templatePrefixes.every(validPrefix) ||
       !m.projectPaths.every(validPath) || !m.projectPrefixes.every(validPrefix) ||
       !m.projectBasenamePrefixes.every(p => typeof p === 'string' && p.length > 0 && !p.includes('/') && !p.includes('\\')) ||
@@ -204,11 +206,12 @@ function assertRegular(name, entry) {
   }
 }
 
-function prepareChanges(cwd, base, current, incoming, manifests, mode, features) {
+function prepareChanges(cwd, base, current, incoming, manifests, mode, features, mappedReadme, adoptReadme = false) {
   const names = new Set([...base.keys(), ...current.keys(), ...incoming.keys()]);
   const changes = new Map();
   const conflicts = [];
   for (const name of [...names].sort()) {
+    if (mappedReadme && (name === 'README.md' || name === mappedReadme)) continue;
     const featurePath = manifests.some(m => Object.values(m.features ?? {}).some(r =>
       (r.paths ?? []).includes(name) || (r.prefixes ?? []).some(prefix => name.startsWith(prefix))));
     const currentOwners = mode === 'pull' ? manifests.slice(0, 2) : manifests;
@@ -228,6 +231,28 @@ function prepareChanges(cwd, base, current, incoming, manifests, mode, features)
       if (!same(b, c)) { conflicts.push(name); continue; }
     } else if (same(c, i)) continue;
     changes.set(name, i);
+  }
+  if (mappedReadme) {
+    const b = base.get('README.md');
+    const c = current.get(mode === 'pull' ? mappedReadme : 'README.md');
+    const i = incoming.get(mode === 'pull' ? 'README.md' : mappedReadme);
+    assertRegular('README.md', b);
+    assertRegular(mode === 'pull' ? mappedReadme : 'README.md', c);
+    assertRegular(mode === 'pull' ? 'README.md' : mappedReadme, i);
+    if (mode === 'pull') {
+      if (adoptReadme && !c && i) {
+        changes.set(mappedReadme, i);
+      } else if (!same(b, i) && !same(c, i)) {
+        if (!same(b, c)) conflicts.push(mappedReadme);
+        else changes.set(mappedReadme, i);
+      }
+    } else {
+      if (!i) throw new Error(`Missing tracked template README: ${mappedReadme}; run init and commit it`);
+      if (!same(c, i)) changes.set('README.md', i);
+      const duplicate = current.get(mappedReadme);
+      assertRegular(mappedReadme, duplicate);
+      if (duplicate) changes.set(mappedReadme, undefined);
+    }
   }
   if (conflicts.length) throw new Error(`Template conflicts (resolve manually before retrying):\n${conflicts.join('\n')}`);
   return changes;
@@ -391,7 +416,7 @@ function parseArgs(args) {
   const options = {};
   while (args.length) {
     const key = args.shift();
-    if (key === '--publish' || key === '--no-examples') {
+    if (key === '--publish' || key === '--keep-worktree' || key === '--no-examples') {
       if (options[key]) throw new Error(`Invalid option: ${key}`);
       options[key] = true;
       continue;
@@ -399,8 +424,8 @@ function parseArgs(args) {
     if (!['--url', '--branch', '--worktree', '--features'].includes(key) || !args.length || args[0].startsWith('--') || options[key]) throw new Error(`Invalid option: ${key}`);
     options[key] = args.shift();
   }
-  const allowed = { init: ['--url', '--features', '--no-examples'], pull: ['--branch'], push: ['--branch', '--worktree', '--publish'] };
-  if (!allowed[command] || Object.keys(options).some(k => !allowed[command].includes(k))) throw new Error('Usage: init [--url URL] [--features all|none|KEYS] [--no-examples] | pull --branch NAME | push --branch NAME --worktree PATH [--publish]');
+  const allowed = { init: ['--url', '--features', '--no-examples'], pull: ['--branch'], push: ['--branch', '--worktree', '--publish', '--keep-worktree'] };
+  if (!allowed[command] || Object.keys(options).some(k => !allowed[command].includes(k))) throw new Error('Usage: init [--url URL] [--features all|none|KEYS] [--no-examples] | pull --branch NAME | push --branch NAME [--worktree PATH] [--publish] [--keep-worktree]');
   return { command, options };
 }
 
@@ -426,6 +451,14 @@ export async function main(argv = process.argv.slice(2), cwd = process.cwd()) {
   let manifest = manifestInWorktree(root);
   if (command === 'init') {
     remote(root, options['--url'] || process.env.TEMPLATE_REMOTE_URL);
+    if (manifest.templateReadme) {
+      const source = safePath(root, 'README.md'), target = safePath(root, manifest.templateReadme);
+      if (existsSync(source) && !existsSync(target)) {
+        if (!lstatSync(source).isFile()) throw new Error(`Not a regular file: ${source}`);
+        writeFileSync(target, readFileSync(source), { flag: 'wx' });
+        console.log(`Created ${manifest.templateReadme} from README.md.`);
+      }
+    }
     const configExample = manifest.examples.find(item => item.source === manifest.siteConfigPath);
     if (configExample && !existsSync(safePath(root, configExample.source))) {
       bootstrap(root, { ...manifest, examples: [configExample], bootstrapFiles: [] });
@@ -449,19 +482,23 @@ export async function main(argv = process.argv.slice(2), cwd = process.cwd()) {
   const remoteRef = 'refs/remotes/template/main';
   const upstreamManifest = manifestAt(root, remoteRef);
   const manifests = [manifest, upstreamManifest];
+  if (manifest.templateReadme && upstreamManifest.templateReadme && manifest.templateReadme !== upstreamManifest.templateReadme) {
+    throw new Error('Template README mappings differ; reconcile manifests manually');
+  }
+  const mappedReadme = manifest.templateReadme ?? upstreamManifest.templateReadme;
   if (command === 'pull') {
     const mergeBase = gitTry(root, 'merge-base', 'HEAD', remoteRef);
     if (mergeBase.status !== 0) throw new Error('No common ancestor with template/main; reconcile histories manually');
     const baseRef = mergeBase.stdout.trim();
     const baseManifest = manifestAt(root, baseRef);
-    const changes = prepareChanges(root, tree(root, baseRef), tree(root, 'HEAD'), tree(root, remoteRef), [...manifests, baseManifest], 'pull', features);
+    const adoptReadme = !manifest.templateReadme && !baseManifest.templateReadme && Boolean(upstreamManifest.templateReadme);
+    const changes = prepareChanges(root, tree(root, baseRef), tree(root, 'HEAD'), tree(root, remoteRef), [...manifests, baseManifest], 'pull', features, mappedReadme, adoptReadme);
     git(root, 'switch', '-c', branch);
     applyChanges(root, changes);
     console.log(`Created ${branch}; ${changes.size} template changes staged. Review and commit.`);
     return;
   }
-  const target = options['--worktree'];
-  if (!target) throw new Error('push requires --worktree PATH');
+  const target = options['--worktree'] ?? path.join(os.tmpdir(), `tpl-push-${randomUUID().slice(0, 8)}`);
   const worktree = path.resolve(root, target);
   if (worktree === root || worktree.startsWith(root + path.sep) || existsSync(worktree)) throw new Error('Worktree must be a nonexistent path outside the source repository');
   const fetchUrls = git(root, 'remote', 'get-url', '--all', 'template').toString().trim().split('\n');
@@ -471,8 +508,9 @@ export async function main(argv = process.argv.slice(2), cwd = process.cwd()) {
   if (remoteBranch) throw new Error(`Remote branch already exists: ${branch}`);
   const source = tree(root, 'HEAD'), destination = tree(root, remoteRef);
   checkExamples(root, source, manifest, manifests, features);
-  const changes = prepareChanges(root, destination, destination, source, manifests, 'push', features);
+  const changes = prepareChanges(root, destination, destination, source, manifests, 'push', features, mappedReadme);
   run('git', ['worktree', 'add', '-b', branch, worktree, remoteRef], { cwd: root });
+  console.log(`Worktree created at ${worktree}.`);
   applyChanges(worktree, changes);
   const worktreeManifest = manifestInWorktree(worktree);
   bootstrap(worktree, worktreeManifest, true, await loadFeatures(worktree, worktreeManifest));
@@ -485,15 +523,24 @@ export async function main(argv = process.argv.slice(2), cwd = process.cwd()) {
   for (const script of ['check', 'web:build', 'admin:build']) npmRun(['run', script]);
   const after = git(worktree, 'diff', '--name-only', '-z').toString().split('\0').filter(Boolean);
   const staged = git(worktree, 'diff', '--cached', '--name-only', '-z').toString().split('\0').filter(Boolean);
-  if (after.length || staged.some(name => !changes.has(name) || !manifests.every(m => owner(m, name) === 'template'))) throw new Error('Validation modified tracked files or staged unexpected paths; inspect worktree');
+  if (after.length || staged.some(name => !changes.has(name) ||
+      !(mappedReadme && (name === 'README.md' || name === mappedReadme)) &&
+      !manifests.every(m => owner(m, name) === 'template'))) throw new Error('Validation modified tracked files or staged unexpected paths; inspect worktree');
   if (!staged.length) throw new Error('No template changes to push');
   git(worktree, 'commit', '-m', 'Sync template changes');
   const pushCommand = `git -C "${worktree}" push --force-with-lease=refs/heads/${branch}: template HEAD:refs/heads/${branch}`;
   if (options['--publish']) {
     run('git', ['push', '--force-with-lease=refs/heads/' + branch + ':', 'template', `HEAD:refs/heads/${branch}`], { cwd: worktree });
-    console.log(`Pushed ${branch}; worktree retained at ${worktree} for review.`);
+    console.log(`Pushed ${branch}.\nIn sabien-astro-template, merge the branch into main:\ngit fetch origin\ngit switch main\ngit merge --no-ff origin/${branch}\ngit push origin main\nThen in this project:\ngit fetch template --prune`);
+    if (!options['--keep-worktree']) {
+      rmSync(worktree, { recursive: true, force: true });
+      git(root, 'worktree', 'prune');
+      console.log(`Removed worktree at ${worktree}.`);
+    } else {
+      console.log(`Worktree retained at ${worktree} for review.`);
+    }
   } else {
-    console.log(`Committed ${branch}; worktree retained at ${worktree} for review.\nPublish after review with:\n${pushCommand}`);
+    console.log(`Committed ${branch}.\nWorktree retained at ${worktree} for review.\nPublish after review with:\n${pushCommand}`);
   }
 }
 

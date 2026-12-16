@@ -13,7 +13,8 @@ Keep schema definitions and runtime validation aligned when changing the format.
 
 Ownership is resolved in this order:
 
-1. `project.manifest.json` is always project-owned.
+1. `project.manifest.json` is always project-owned. When `templateReadme` is
+   configured, the README mapping described below is handled separately.
 2. Registered example paths are template-owned, including inside project directories.
 3. Exact `templatePaths`, then exact `projectPaths`, take precedence over directory rules.
 4. The longest matching `templatePrefixes` or `projectPrefixes` directory wins;
@@ -42,8 +43,89 @@ are explicitly template-owned. The quiz itself
 is shared; `QuizCover.astro` is a project-owned extension initialized from the
 neutral `QuizCover.example.astro`. Root `scripts/site/` and
 `packages/web/scripts/site/` are reserved for project-owned scripts, even though
-their parent directories are template-owned. Review all template-owned content
+their parent directories are template-owned. Put project-specific npm scripts
+in the root `package.json`. Review all template-owned content
 for project-specific data before sharing.
+
+## Template README mapping
+
+The optional `templateReadme` manifest property names a root-level project file
+such as `TEMPLATE_README.md`. On `init`, if that file is missing and `README.md`
+exists, it is copied from `README.md` without overwriting an existing file.
+On `pull`, upstream `README.md` is compared with the merge-base `README.md` and
+the project's mapped file using the same conservative conflict rules as other
+shared files; the project's own `README.md` is untouched. On `push`, the
+tracked mapped file becomes the template's `README.md`, and any tracked copy of
+the mapped filename is removed from the template worktree. Commit the mapped
+file before pulling or pushing. A pull that first introduces the mapping creates
+the mapped file from upstream if the project does not already have it. If
+mappings differ between current and upstream manifests, reconcile them before
+synchronizing.
+
+## Step-by-Step Workflows
+
+### Start a project
+
+Create an empty project repository and replace `YOUR_PROJECT_URL` with its URL:
+
+```sh
+git clone https://github.com/sabienUPV/sabien-astro-template.git my-project
+cd my-project
+git remote rename origin template
+git remote add origin YOUR_PROJECT_URL
+npm install
+npm run template:init -- --features courses,glossary --no-examples
+```
+
+Choose the features you need; `all` may require additional service settings.
+Review initialization's deletions and glossary reset, configure your site,
+replace the root README with the project README, and commit before pushing:
+
+```sh
+git status
+git add -A
+git commit -m "Initialize project"
+git push -u origin main
+```
+
+### Pull template updates
+
+Commit or otherwise resolve all changes, including untracked files, first.
+The command creates a new local branch and stages the incoming changes:
+
+```sh
+npm run template:pull -- --branch update-template
+git diff --cached
+git status
+git commit -m "Update template"
+```
+
+Review and merge the branch into your project as usual. Resolve any reported
+conflict manually before retrying; no branch is created on a detected conflict.
+
+### Push template improvements
+
+Commit your project changes first and inspect template examples for project data.
+This creates, validates, commits, and publishes a new template branch:
+
+```sh
+npm run template:push -- --branch improve-template --publish
+```
+
+The temporary worktree is removed after successful publication. To retain it for
+inspection, use a different new branch name and add `--keep-worktree`:
+
+```sh
+npm run template:push -- --branch improve-template-review --publish --keep-worktree
+```
+
+Omit `--publish` to review before publishing; the command prints the worktree
+path and exact push command. After publishing, merge the branch into the template
+repository's `main` (for example via a pull request), then in the project run:
+
+```sh
+git fetch template --prune
+```
 
 The English `example-courses` and `example-posts` directories and
 `images/example-showcase` assets and `example-ai-solutions` data are template-owned despite their project-owned
@@ -95,7 +177,7 @@ Run from the repository root with Node.js 24, Git, and npm:
 ```text
 node scripts/template-sync.mjs init [--url URL] [--features all|none|KEYS] [--no-examples]
 node scripts/template-sync.mjs pull --branch NAME
-node scripts/template-sync.mjs push --branch NAME --worktree PATH [--publish]
+node scripts/template-sync.mjs push --branch NAME [--worktree PATH] [--publish] [--keep-worktree]
 node --test scripts/template-sync.test.mjs
 ```
 
@@ -127,8 +209,9 @@ branch is created and the changes are staged; review and commit them yourself.
 There must be a common Git ancestor.
 
 `push` requires the same clean source state and a new local and remote branch
-name. It creates a separate worktree at the **nonexistent path outside the source
-repository** supplied by `--worktree`, based on `template/main`. Template-owned
+name. It creates a separate worktree based on `template/main`, using a short
+temporary path by default. An optional `--worktree PATH` must name a
+**nonexistent path outside the source repository**. Template-owned
 tracked files from the source HEAD are copied there, including deletions. Project
 paths remain as they were on `template/main`; they are not copied from the source.
 Every configured example must be tracked and must not exactly match any tracked
@@ -140,12 +223,13 @@ the empty AI locale module, without staging those project-owned files. It runs
 `npm ci`, `npm run check`, `npm run web:build`, and `npm run admin:build`.
 These execute dependency lifecycle scripts and repository code; use only a
 trusted template. On success the CLI commits the staged template changes and
-retains the worktree for review. Without `--publish`, it prints the exact
+retains the worktree for review when `--publish` is omitted. It prints the exact
 `git -C <worktree> push ...` command and does not contact the push URL. Pass
 `--publish` to push the new branch to `template` using a create-only lease. It
-does not open a pull request. Fetch and push URLs must be identical and singular.
-The worktree and branch remain; remove the worktree explicitly with
-`git worktree remove PATH` after you are finished.
+does not open a pull request. After a successful publish the worktree is removed
+and Git's worktree metadata pruned, unless `--keep-worktree` is passed. The
+branch remains. Fetch and push URLs must be identical and singular. Remove a
+retained worktree explicitly with `git worktree remove PATH` after review.
 
 The clean-worktree check excludes ignored files. Git's patch application rejects
 file collisions, but ignored build outputs and concurrent filesystem changes
@@ -167,10 +251,11 @@ arguments after npm's `--` separator:
 npm run template:init -- --url URL
 npm run template:init -- --features courses,glossary --no-examples
 npm run template:pull -- --branch NAME
+npm run template:push -- --branch NAME
+npm run template:push -- --branch NAME --publish
+npm run template:push -- --branch NAME --publish --keep-worktree
 npm run template:push -- --branch NAME --worktree PATH
-npm run template:push -- --branch NAME --worktree PATH --publish
 npm run template:test
 ```
 
-Use the final `template:push` form only after reviewing the committed worktree
-changes.
+Omit `--publish` when you want to review the committed worktree before pushing.

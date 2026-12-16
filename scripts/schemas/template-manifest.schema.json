@@ -9,6 +9,7 @@
     "version": { "const": 1, "description": "Manifest format version." },
     "defaultOwner": { "enum": ["template", "project"], "description": "Owner of paths not matched by another rule." },
     "siteConfigPath": { "$ref": "project-manifest.schema.json#/definitions/path", "description": "Path to the child site's TypeScript configuration." },
+    "templateReadme": { "type": "string", "pattern": "^(?!\\.{1,2}$)(?![Rr][Ee][Aa][Dd][Mm][Ee]\\.[Mm][Dd]$)[^/\\\\]+$", "description": "Root-level project filename mapped to the template's README.md." },
     "templatePaths": { "type": "array", "items": { "$ref": "project-manifest.schema.json#/definitions/path" }, "uniqueItems": true, "description": "Exact template-owned paths, overriding project rules." },
     "templatePrefixes": { "type": "array", "items": { "$ref": "project-manifest.schema.json#/definitions/prefix" }, "uniqueItems": true, "description": "Template-owned directory prefixes ending in a slash; the longest matching directory prefix wins, with project winning ties." },
     "projectPaths": { "type": "array", "items": { "$ref": "project-manifest.schema.json#/definitions/path" }, "uniqueItems": true, "description": "Core exact project-owned paths." },

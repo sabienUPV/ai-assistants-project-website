@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Ajv from 'ajv';
@@ -172,6 +173,11 @@ test('manifest schemas and parsers accept valid and reject malformed rules', () 
   assert.throws(() => parseManifest(JSON.stringify({ ...template, defaultOwner: 'other' })), /invalid/i);
   assert.equal(validateProject({ projectPaths: [], projectPrefixes: ['bad'], bootstrapFiles: [] }), false);
   assert.equal(validateTemplate({ ...template, unexpected: true }), false);
+  for (const templateReadme of ['', '../escape', 'dir/file', 'README.md', 'readme.md']) {
+    assert.equal(validateTemplate({ ...template, templateReadme }), false);
+    assert.throws(() => parseManifest(JSON.stringify({ ...template, templateReadme })), /invalid/i);
+  }
+  assert.equal(validateTemplate({ ...template, templateReadme: 'TEMPLATE_README.md' }), true);
   assert.throws(() => parseManifest(JSON.stringify({ ...template, $schema: 3 })), /invalid/i);
   assert.throws(() => mergeProjectManifest(template, JSON.stringify({ projectPaths: [], projectPrefixes: ['bad'], bootstrapFiles: [] })), /invalid/i);
   for (const bootstrapFiles of [[], [{ path: 'private/default.txt', content: 'default\n' }]]) {
@@ -488,6 +494,115 @@ test('init uses explicit remote and bootstraps only missing examples', () => wit
   assert.notEqual(sync(f.project, 'init', '--url', 'different').status, 0);
 }));
 
+function setupReadme(f) {
+  const m = JSON.parse(readFileSync(path.join(f.upstream, 'template.manifest.json')));
+  m.templateReadme = 'TEMPLATE_README.md';
+  put(f.upstream, 'template.manifest.json', JSON.stringify(m));
+  put(f.upstream, 'README.md', 'template base\n');
+  commit(f.upstream, 'add template README mapping');
+  publish(f);
+  git(f.project, 'pull', '--ff-only', 'template', 'main');
+}
+
+for (const defaultOwner of ['template', 'project']) {
+  test(`mapped README initializes, pulls and pushes without changing project README (${defaultOwner})`, () => withFixture(f => {
+    setupReadme(f);
+    let result = sync(f.project, 'init');
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(readFileSync(path.join(f.project, 'TEMPLATE_README.md'), 'utf8'), 'template base\n');
+    put(f.project, 'README.md', 'project readme\n');
+    assert.equal(sync(f.project, 'init').status, 0);
+    assert.equal(readFileSync(path.join(f.project, 'TEMPLATE_README.md'), 'utf8'), 'template base\n');
+    commit(f.project, 'initialize project readmes');
+    put(f.upstream, 'README.md', 'upstream readme\n');
+    commit(f.upstream, 'update template readme');
+    publish(f);
+    result = sync(f.project, 'pull', '--branch', 'readme-pull');
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(readFileSync(path.join(f.project, 'README.md'), 'utf8'), 'project readme\n');
+    assert.equal(readFileSync(path.join(f.project, 'TEMPLATE_README.md'), 'utf8'), 'upstream readme\n');
+    commit(f.project, 'pull template readme');
+    put(f.project, 'TEMPLATE_README.md', 'improved template readme\n');
+    commit(f.project, 'improve template readme');
+    const worktree = path.join(f.dir, 'review');
+    result = sync(f.project, 'push', '--branch', 'readme-push', '--worktree', worktree);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(git(worktree, 'show', 'HEAD:README.md').stdout, 'improved template readme\n');
+    assert.notEqual(run(worktree, 'git', ['cat-file', '-e', 'HEAD:TEMPLATE_README.md'], false).status, 0);
+  }, defaultOwner));
+}
+
+test('mapped README rejects divergent edits before creating a pull branch', () => withFixture(f => {
+  setupReadme(f);
+  assert.equal(sync(f.project, 'init').status, 0);
+  put(f.project, 'TEMPLATE_README.md', 'local readme\n');
+  commit(f.project, 'local readme');
+  put(f.upstream, 'README.md', 'upstream readme\n');
+  commit(f.upstream, 'upstream readme');
+  publish(f);
+  const result = sync(f.project, 'pull', '--branch', 'readme-conflict');
+  assert.match(result.stderr, /conflicts[\s\S]*TEMPLATE_README\.md/i);
+  assert.equal(git(f.project, 'branch', '--show-current').stdout.trim(), 'main');
+}));
+
+test('pull adopts a newly configured README mapping without replacing the project README', () => withFixture(f => {
+  put(f.upstream, 'README.md', 'original template readme\n');
+  commit(f.upstream, 'add original readme');
+  publish(f);
+  git(f.project, 'pull', '--ff-only', 'template', 'main');
+  put(f.project, 'README.md', 'project readme\n');
+  commit(f.project, 'customize project readme');
+  const m = JSON.parse(readFileSync(path.join(f.upstream, 'template.manifest.json')));
+  m.templateReadme = 'TEMPLATE_README.md';
+  put(f.upstream, 'template.manifest.json', JSON.stringify(m));
+  put(f.upstream, 'README.md', 'new template readme\n');
+  commit(f.upstream, 'introduce readme mapping');
+  publish(f);
+  const result = sync(f.project, 'pull', '--branch', 'adopt-readme');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(path.join(f.project, 'README.md'), 'utf8'), 'project readme\n');
+  assert.equal(readFileSync(path.join(f.project, 'TEMPLATE_README.md'), 'utf8'), 'new template readme\n');
+}));
+
+test('mapped README pull propagates an upstream deletion without touching the project README', () => withFixture(f => {
+  setupReadme(f);
+  assert.equal(sync(f.project, 'init').status, 0);
+  put(f.project, 'README.md', 'project readme\n');
+  commit(f.project, 'initialize project readmes');
+  rmSync(path.join(f.upstream, 'README.md'));
+  commit(f.upstream, 'remove template readme');
+  publish(f);
+  const result = sync(f.project, 'pull', '--branch', 'readme-delete');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(existsSync(path.join(f.project, 'TEMPLATE_README.md')), false);
+  assert.equal(readFileSync(path.join(f.project, 'README.md'), 'utf8'), 'project readme\n');
+}));
+
+test('push refuses to publish a missing tracked mapped README', () => withFixture(f => {
+  setupReadme(f);
+  put(f.project, 'shared.txt', 'improvement\n');
+  commit(f.project, 'project work');
+  const worktree = path.join(f.dir, 'review');
+  const result = sync(f.project, 'push', '--branch', 'missing-readme', '--worktree', worktree);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Missing tracked template README: TEMPLATE_README\.md/);
+  assert.equal(existsSync(worktree), false);
+}));
+
+test('push removes an existing mapped README duplicate from the template', () => withFixture(f => {
+  setupReadme(f);
+  put(f.upstream, 'TEMPLATE_README.md', 'old duplicate\n');
+  commit(f.upstream, 'duplicate');
+  publish(f);
+  assert.equal(sync(f.project, 'init').status, 0);
+  commit(f.project, 'initialize mapped readme');
+  const worktree = path.join(f.dir, 'review');
+  const result = sync(f.project, 'push', '--branch', 'remove-duplicate', '--worktree', worktree);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(git(worktree, 'show', 'HEAD:README.md').stdout, 'template base\n');
+  assert.notEqual(run(worktree, 'git', ['cat-file', '-e', 'HEAD:TEMPLATE_README.md'], false).status, 0);
+}));
+
 for (const defaultOwner of ['template', 'project']) {
 test(`pull stages upstream additions and deletions but preserves project files (${defaultOwner})`, () => withFixture(f => {
   put(f.project, 'private/data.txt', 'my project\n');
@@ -561,7 +676,37 @@ test('push publishes only when --publish is passed', () => withFixture(f => {
   assert.equal(result.status, 0, result.stderr);
   assert.equal(git(f.dir, `--git-dir=${f.bare}`, 'show', 'refs/heads/published-improvement:shared.txt').stdout, 'published improvement\n');
   assert.match(result.stdout, /Pushed published-improvement/);
+  assert.equal(existsSync(worktree), false);
 }));
+
+for (const [label, args, retained] of [
+  ['publishes and cleans up', ['--publish'], false],
+  ['publishes and keeps the worktree', ['--publish', '--keep-worktree'], true],
+  ['retains the worktree without publishing', [], true],
+]) {
+  test(`push with a default temporary path ${label}`, () => withFixture(f => {
+    put(f.project, 'shared.txt', 'improved\n');
+    commit(f.project, 'project work');
+    const result = sync(f.project, 'push', '--branch', 'automatic-path', ...args);
+    const created = /^Worktree created at (.+)\.$/m.exec(result.stdout);
+    const worktree = created?.[1];
+    try {
+      assert.equal(result.status, 0, result.stderr);
+      assert.ok(worktree, result.stdout);
+      assert.equal(path.dirname(worktree), path.resolve(os.tmpdir()));
+      assert.match(path.basename(worktree), /^tpl-push-[a-f0-9]{8}$/);
+      assert.equal(existsSync(worktree), retained);
+      if (retained) assert.ok(result.stdout.includes(`Worktree retained at ${worktree} for review`));
+      else assert.doesNotMatch(git(f.project, 'worktree', 'list', '--porcelain').stdout, /tpl-push-/);
+      if (args.includes('--publish')) {
+        assert.equal(git(f.dir, `--git-dir=${f.bare}`, 'show', 'refs/heads/automatic-path:shared.txt').stdout, 'improved\n');
+        assert.match(result.stdout, /git fetch template --prune/);
+      }
+    } finally {
+      if (worktree && existsSync(worktree)) rmSync(worktree, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
+  }));
+}
 
 test('dirty worktrees, branch collisions and unsanitized examples are rejected', () => withFixture(f => {
   put(f.project, 'untracked.txt', 'do not touch\n');

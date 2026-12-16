@@ -3,6 +3,7 @@
   "version": 1,
   "defaultOwner": "project",
   "siteConfigPath": "packages/core/src/site.config.ts",
+  "templateReadme": "TEMPLATE_README.md",
   "templatePaths": [
     ".dockerignore",
     ".gitattributes",
