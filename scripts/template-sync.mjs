@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { registerHooks } from 'node:module';
+import { createInterface } from 'node:readline/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -10,6 +11,11 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const manifestName = 'template.manifest.json';
 const projectManifestName = 'project.manifest.json';
 
+/**
+ * Git & Tree Helpers
+ * Run local commands and inspect Git state without a shell. Git failures are
+ * surfaced to callers; helpers that probe optional state use gitTry instead.
+ */
 function run(command, args, { cwd, input, env, quiet = false } = {}) {
   const result = spawnSync(command, args, {
     cwd, input, env: { ...process.env, ...env }, encoding: null,
@@ -31,6 +37,11 @@ function gitTry(cwd, ...args) {
   return spawnSync('git', args, { cwd, encoding: 'utf8' });
 }
 
+/**
+ * Ownership Resolution
+ * Resolve each repository-relative path to one owner. Exact rules and examples
+ * take precedence over directory prefixes; project prefixes win equal ties.
+ */
 export function owner(manifest, name) {
   if (name === projectManifestName) return 'project';
   if (manifest.examples.some(item => item.example === name)) return 'template';
@@ -56,43 +67,48 @@ export function owner(manifest, name) {
   return manifest.defaultOwner;
 }
 
-const validPath = p => typeof p === 'string' && p.length > 0 && !p.startsWith('/') &&
-  !p.includes('\\') && !p.split('/').some(part => part === '..' || part === '.');
-const validPrefix = p => validPath(p) && p.endsWith('/');
-const validBootstrap = e => e && Object.keys(e).every(k => ['path', 'content'].includes(k)) &&
-  validPath(e.path) && typeof e.content === 'string';
+/**
+ * Manifest Validation
+ * Validate paths and the two manifest formats before using their rules. Paths
+ * must be repository-relative Git paths; bootstrap entries contain text only.
+ */
+const validPath = candidatePath => typeof candidatePath === 'string' && candidatePath.length > 0 && !candidatePath.startsWith('/') &&
+  !candidatePath.includes('\\') && !candidatePath.split('/').some(part => part === '..' || part === '.');
+const validPrefix = candidatePrefix => validPath(candidatePrefix) && candidatePrefix.endsWith('/');
+const validBootstrap = entry => entry && Object.keys(entry).every(key => ['path', 'content'].includes(key)) &&
+  validPath(entry.path) && typeof entry.content === 'string';
 
 export function parseManifest(data) {
-  const m = JSON.parse(data);
+  const manifest = JSON.parse(data);
   const keys = ['$schema', 'version', 'defaultOwner', 'siteConfigPath', 'templateReadme', 'templatePaths', 'templatePrefixes',
     'projectPaths', 'projectPrefixes', 'projectBasenamePrefixes', 'examples', 'bootstrapFiles', 'features'];
-  if (m.version !== 1 || !['template', 'project'].includes(m.defaultOwner) ||
-      Object.keys(m).some(k => !keys.includes(k)) || (m.$schema !== undefined && typeof m.$schema !== 'string') ||
-      !['templatePaths', 'templatePrefixes', 'projectPaths', 'projectPrefixes', 'projectBasenamePrefixes', 'examples', 'bootstrapFiles'].every(k => Array.isArray(m[k]))) {
+  if (manifest.version !== 1 || !['template', 'project'].includes(manifest.defaultOwner) ||
+      Object.keys(manifest).some(key => !keys.includes(key)) || (manifest.$schema !== undefined && typeof manifest.$schema !== 'string') ||
+      !['templatePaths', 'templatePrefixes', 'projectPaths', 'projectPrefixes', 'projectBasenamePrefixes', 'examples', 'bootstrapFiles'].every(key => Array.isArray(manifest[key]))) {
     throw new Error('Unsupported or invalid template manifest');
   }
-  if ((m.siteConfigPath !== undefined && !validPath(m.siteConfigPath)) ||
-      (m.templateReadme !== undefined && (!validPath(m.templateReadme) || m.templateReadme.includes('/') || m.templateReadme.toLowerCase() === 'readme.md')) ||
-      !m.templatePaths.every(validPath) || !m.templatePrefixes.every(validPrefix) ||
-      !m.projectPaths.every(validPath) || !m.projectPrefixes.every(validPrefix) ||
-      !m.projectBasenamePrefixes.every(p => typeof p === 'string' && p.length > 0 && !p.includes('/') && !p.includes('\\')) ||
-      !m.examples.every(e => e && Object.keys(e).every(k => ['source', 'example'].includes(k)) && validPath(e.source) && validPath(e.example) && e.source !== e.example) ||
-      !m.bootstrapFiles.every(validBootstrap) ||
-      (m.features !== undefined && (!m.features || typeof m.features !== 'object' || Array.isArray(m.features) ||
-        !Object.values(m.features).every(f => f && typeof f === 'object' && !Array.isArray(f) &&
-          Object.keys(f).every(k => ['paths', 'prefixes'].includes(k)) &&
-          (f.paths === undefined || Array.isArray(f.paths) && f.paths.every(validPath)) &&
-          (f.prefixes === undefined || Array.isArray(f.prefixes) && f.prefixes.every(validPrefix)))))) {
+  if ((manifest.siteConfigPath !== undefined && !validPath(manifest.siteConfigPath)) ||
+      (manifest.templateReadme !== undefined && (!validPath(manifest.templateReadme) || manifest.templateReadme.includes('/') || manifest.templateReadme.toLowerCase() === 'readme.md')) ||
+      !manifest.templatePaths.every(validPath) || !manifest.templatePrefixes.every(validPrefix) ||
+      !manifest.projectPaths.every(validPath) || !manifest.projectPrefixes.every(validPrefix) ||
+      !manifest.projectBasenamePrefixes.every(prefix => typeof prefix === 'string' && prefix.length > 0 && !prefix.includes('/') && !prefix.includes('\\')) ||
+      !manifest.examples.every(entry => entry && Object.keys(entry).every(key => ['source', 'example'].includes(key)) && validPath(entry.source) && validPath(entry.example) && entry.source !== entry.example) ||
+      !manifest.bootstrapFiles.every(validBootstrap) ||
+      (manifest.features !== undefined && (!manifest.features || typeof manifest.features !== 'object' || Array.isArray(manifest.features) ||
+        !Object.values(manifest.features).every(featureRules => featureRules && typeof featureRules === 'object' && !Array.isArray(featureRules) &&
+          Object.keys(featureRules).every(key => ['paths', 'prefixes'].includes(key)) &&
+          (featureRules.paths === undefined || Array.isArray(featureRules.paths) && featureRules.paths.every(validPath)) &&
+          (featureRules.prefixes === undefined || Array.isArray(featureRules.prefixes) && featureRules.prefixes.every(validPrefix)))))) {
     throw new Error('Invalid paths in template manifest');
   }
-  return m;
+  return manifest;
 }
 
 export function mergeProjectManifest(manifest, data) {
   if (data === undefined) return manifest;
   const project = JSON.parse(data);
   if (!project || typeof project !== 'object' || Array.isArray(project) ||
-      Object.keys(project).some(k => !['$schema', 'projectPaths', 'projectPrefixes', 'bootstrapFiles'].includes(k)) ||
+      Object.keys(project).some(key => !['$schema', 'projectPaths', 'projectPrefixes', 'bootstrapFiles'].includes(key)) ||
       (project.$schema !== undefined && typeof project.$schema !== 'string') ||
       !Array.isArray(project.projectPaths) || !project.projectPaths.every(validPath) ||
       !Array.isArray(project.projectPrefixes) || !project.projectPrefixes.every(validPrefix) ||
@@ -148,6 +164,11 @@ async function loadFeatures(cwd, manifest) {
   }
 }
 
+/**
+ * Git & Tree Helpers
+ * Read immutable Git trees and validate repository state used by synchronization.
+ * Returned maps are keyed by repository-relative paths and contain blob metadata.
+ */
 function tree(cwd, ref) {
   const output = git(cwd, 'ls-tree', '-rz', '--full-tree', ref).toString();
   const entries = new Map();
@@ -159,8 +180,9 @@ function tree(cwd, ref) {
   return entries;
 }
 
-function same(a, b) {
-  return (!a && !b) || Boolean(a && b && a.mode === b.mode && a.hash === b.hash && a.type === b.type);
+function same(leftEntry, rightEntry) {
+  return (!leftEntry && !rightEntry) || Boolean(leftEntry && rightEntry &&
+    leftEntry.mode === rightEntry.mode && leftEntry.hash === rightEntry.hash && leftEntry.type === rightEntry.type);
 }
 
 function manifestAt(cwd, ref) {
@@ -180,9 +202,42 @@ function trackedClean(cwd) {
   }
 }
 
+function validBranch(cwd, branch) {
+  if (!branch || branch.startsWith('-') || gitTry(cwd, 'check-ref-format', '--branch', branch).status !== 0) {
+    throw new Error('Provide a valid --branch');
+  }
+}
+
+function localBranchExists(cwd, branch) {
+  return gitTry(cwd, 'show-ref', '--verify', '--quiet', `refs/heads/${branch}`).status === 0;
+}
+
+function remoteBranchExists(cwd, branch) {
+  return Boolean(run('git', ['ls-remote', '--heads', 'template', `refs/heads/${branch}`], { cwd, quiet: true }).toString().trim());
+}
+
+function branchExists(cwd, branch, command) {
+  return localBranchExists(cwd, branch) || (command === 'push' && remoteBranchExists(cwd, branch));
+}
+
+function defaultBranchBase(command, now = new Date()) {
+  return `template-${command}-${now.toISOString().slice(0, 10)}`;
+}
+
+function resolveDefaultBranch(cwd, command, now = new Date()) {
+  const base = defaultBranchBase(command, now);
+  let suffix = 1;
+  let candidate = base;
+  while (branchExists(cwd, candidate, command)) {
+    suffix++;
+    candidate = `${base}-${suffix}`;
+  }
+  return candidate;
+}
+
 function safeBranch(cwd, branch) {
-  if (!branch || branch.startsWith('-') || gitTry(cwd, 'check-ref-format', '--branch', branch).status !== 0) throw new Error('Provide a valid --branch');
-  if (gitTry(cwd, 'show-ref', '--verify', '--quiet', `refs/heads/${branch}`).status === 0) throw new Error(`Branch already exists: ${branch}`);
+  validBranch(cwd, branch);
+  if (localBranchExists(cwd, branch)) throw new Error(`Branch already exists: ${branch}`);
 }
 
 function remote(cwd, url) {
@@ -206,50 +261,57 @@ function assertRegular(name, entry) {
   }
 }
 
-function prepareChanges(cwd, base, current, incoming, manifests, mode, features, mappedReadme, adoptReadme = false) {
-  const names = new Set([...base.keys(), ...current.keys(), ...incoming.keys()]);
+/**
+ * Three-Way Diff & Conflict Detection
+ * Compare the merge-base, local and incoming trees. Pulls reject overlapping
+ * edits; pushes copy only paths owned by the template in every relevant manifest.
+ */
+function prepareChanges(cwd, baseTree, currentTree, incomingTree, manifests, mode, features, mappedReadme, adoptReadme = false) {
+  const names = new Set([...baseTree.keys(), ...currentTree.keys(), ...incomingTree.keys()]);
   const changes = new Map();
   const conflicts = [];
   for (const name of [...names].sort()) {
     if (mappedReadme && (name === 'README.md' || name === mappedReadme)) continue;
-    const featurePath = manifests.some(m => Object.values(m.features ?? {}).some(r =>
-      (r.paths ?? []).includes(name) || (r.prefixes ?? []).some(prefix => name.startsWith(prefix))));
+    const featurePath = manifests.some(manifest => Object.values(manifest.features ?? {}).some(rules =>
+      (rules.paths ?? []).includes(name) || (rules.prefixes ?? []).some(prefix => name.startsWith(prefix))));
     const currentOwners = mode === 'pull' ? manifests.slice(0, 2) : manifests;
-    if (!currentOwners.every(m => owner(m, name) === 'template') ||
-        (!featurePath && !manifests.every(m => owner(m, name) === 'template'))) continue;
-    const b = base.get(name), c = current.get(name), i = incoming.get(name);
-    assertRegular(name, b); assertRegular(name, c); assertRegular(name, i);
+    if (!currentOwners.every(manifest => owner(manifest, name) === 'template') ||
+        (!featurePath && !manifests.every(manifest => owner(manifest, name) === 'template'))) continue;
+    const baseEntry = baseTree.get(name);
+    const currentEntry = currentTree.get(name);
+    const incomingEntry = incomingTree.get(name);
+    assertRegular(name, baseEntry); assertRegular(name, currentEntry); assertRegular(name, incomingEntry);
     if (featureDisabled(manifests, features, name)) {
-      if (mode === 'push' || !c) continue;
-      if (!same(b, c)) { conflicts.push(name); continue; }
+      if (mode === 'push' || !currentEntry) continue;
+      if (!same(baseEntry, currentEntry)) { conflicts.push(name); continue; }
       changes.set(name, undefined);
       continue;
     }
     if (mode === 'pull') {
-      if (featurePath && !c && i) { changes.set(name, i); continue; }
-      if (same(b, i) || same(c, i)) continue;
-      if (!same(b, c)) { conflicts.push(name); continue; }
-    } else if (same(c, i)) continue;
-    changes.set(name, i);
+      if (featurePath && !currentEntry && incomingEntry) { changes.set(name, incomingEntry); continue; }
+      if (same(baseEntry, incomingEntry) || same(currentEntry, incomingEntry)) continue;
+      if (!same(baseEntry, currentEntry)) { conflicts.push(name); continue; }
+    } else if (same(currentEntry, incomingEntry)) continue;
+    changes.set(name, incomingEntry);
   }
   if (mappedReadme) {
-    const b = base.get('README.md');
-    const c = current.get(mode === 'pull' ? mappedReadme : 'README.md');
-    const i = incoming.get(mode === 'pull' ? 'README.md' : mappedReadme);
-    assertRegular('README.md', b);
-    assertRegular(mode === 'pull' ? mappedReadme : 'README.md', c);
-    assertRegular(mode === 'pull' ? 'README.md' : mappedReadme, i);
+    const baseReadme = baseTree.get('README.md');
+    const currentReadme = currentTree.get(mode === 'pull' ? mappedReadme : 'README.md');
+    const incomingReadme = incomingTree.get(mode === 'pull' ? 'README.md' : mappedReadme);
+    assertRegular('README.md', baseReadme);
+    assertRegular(mode === 'pull' ? mappedReadme : 'README.md', currentReadme);
+    assertRegular(mode === 'pull' ? 'README.md' : mappedReadme, incomingReadme);
     if (mode === 'pull') {
-      if (adoptReadme && !c && i) {
-        changes.set(mappedReadme, i);
-      } else if (!same(b, i) && !same(c, i)) {
-        if (!same(b, c)) conflicts.push(mappedReadme);
-        else changes.set(mappedReadme, i);
+      if (adoptReadme && !currentReadme && incomingReadme) {
+        changes.set(mappedReadme, incomingReadme);
+      } else if (!same(baseReadme, incomingReadme) && !same(currentReadme, incomingReadme)) {
+        if (!same(baseReadme, currentReadme)) conflicts.push(mappedReadme);
+        else changes.set(mappedReadme, incomingReadme);
       }
     } else {
-      if (!i) throw new Error(`Missing tracked template README: ${mappedReadme}; run init and commit it`);
-      if (!same(c, i)) changes.set('README.md', i);
-      const duplicate = current.get(mappedReadme);
+      if (!incomingReadme) throw new Error(`Missing tracked template README: ${mappedReadme}; run init and commit it`);
+      if (!same(currentReadme, incomingReadme)) changes.set('README.md', incomingReadme);
+      const duplicate = currentTree.get(mappedReadme);
       assertRegular(mappedReadme, duplicate);
       if (duplicate) changes.set(mappedReadme, undefined);
     }
@@ -286,6 +348,11 @@ function safePath(cwd, name) {
   return path.join(cwd, name);
 }
 
+/**
+ * Bootstrap & Examples
+ * Copy a missing side of each configured project/example pair and create
+ * project-owned defaults. Existing files are never overwritten.
+ */
 function bootstrap(cwd, manifest, projectOnly = false, features) {
   for (const { source, example } of manifest.examples) {
     if (featureDisabled([manifest], features, source) || featureDisabled([manifest], features, example)) continue;
@@ -364,7 +431,7 @@ function selectFeatures(cwd, manifest, features, spec) {
       value: `${needsComma && lastValueEnd === body.length ? ',' : ''}\n${missing.map(name => `${closingIndent}  ${name}: ${requested.includes(name)},`).join('\n')}\n${closingIndent}` });
   }
   let updated = text;
-  for (const change of changes.sort((a, b) => b.start - a.start)) {
+  for (const change of changes.sort((left, right) => right.start - left.start)) {
     updated = updated.slice(0, change.start) + change.value + updated.slice(change.end);
   }
   writeFileSync(target, updated);
@@ -377,6 +444,11 @@ const showcaseDirectories = [
   'packages/web/src/content/example-ai-solutions/',
 ];
 
+/**
+ * Bootstrap & Examples
+ * Remove only template-owned showcase and disabled-feature content selected
+ * during initialization; project extensions inside those trees are preserved.
+ */
 function removeTemplateContent(cwd, manifest, name) {
   const normalized = name.replace(/\/$/, '');
   const target = safePath(cwd, normalized);
@@ -411,6 +483,13 @@ function pruneInitContent(cwd, manifest, features, noExamples) {
   }
 }
 
+/**
+ * CLI & Interactive Wizard
+ * Parse the supported command options and provide a guided alternative using
+ * only Node's built-in readline API. Wizard defaults mirror non-interactive use.
+ */
+const usage = 'Usage: init [--url URL] [--features all|none|KEYS] [--no-examples] | pull [--branch NAME] | push [--branch NAME] [--worktree PATH] [--publish] [--keep-worktree]';
+
 function parseArgs(args) {
   const command = args.shift();
   const options = {};
@@ -425,7 +504,7 @@ function parseArgs(args) {
     options[key] = args.shift();
   }
   const allowed = { init: ['--url', '--features', '--no-examples'], pull: ['--branch'], push: ['--branch', '--worktree', '--publish', '--keep-worktree'] };
-  if (!allowed[command] || Object.keys(options).some(k => !allowed[command].includes(k))) throw new Error('Usage: init [--url URL] [--features all|none|KEYS] [--no-examples] | pull --branch NAME | push --branch NAME [--worktree PATH] [--publish] [--keep-worktree]');
+  if (!allowed[command] || Object.keys(options).some(option => !allowed[command].includes(option))) throw new Error(usage);
   return { command, options };
 }
 
@@ -434,8 +513,8 @@ function checkExamples(cwd, sourceTree, manifest, manifests, features) {
   const project = projectEntry ? JSON.parse(readFileSync(safePath(cwd, projectManifestName), 'utf8')) : undefined;
   const emptyProject = project && !project.projectPaths.length && !project.projectPrefixes.length && !project.bootstrapFiles.length;
   const projectHashes = new Set([...sourceTree]
-    .filter(([p]) => !(p === projectManifestName && emptyProject) && owner(manifest, p) === 'project')
-    .map(([, e]) => e.hash));
+    .filter(([name]) => !(name === projectManifestName && emptyProject) && owner(manifest, name) === 'project')
+    .map(([, entry]) => entry.hash));
   for (const { source, example } of manifest.examples) {
     if (featureDisabled(manifests, features, source) || featureDisabled(manifests, features, example)) continue;
     const entry = sourceTree.get(example);
@@ -444,7 +523,81 @@ function checkExamples(cwd, sourceTree, manifest, manifests, features) {
   }
 }
 
+function promptWithDefault(readline, label, defaultValue = '') {
+  const suffix = defaultValue ? ` [${defaultValue}]` : '';
+  return readline.question(`${label}${suffix}: `).then(answer => answer.trim() || defaultValue);
+}
+
+async function promptYesNo(readline, label, defaultValue) {
+  const defaultLabel = defaultValue ? 'Y/n' : 'y/N';
+  while (true) {
+    const answer = (await readline.question(`${label} (${defaultLabel}): `)).trim().toLowerCase();
+    if (!answer) return defaultValue;
+    if (['y', 'yes'].includes(answer)) return true;
+    if (['n', 'no'].includes(answer)) return false;
+  }
+}
+
+/**
+ * Interactive Wizard
+ * Collect init/pull/push options from TTY-style streams and invoke the same
+ * command path as the CLI. The caller owns stream selection and TTY gating.
+ */
+export async function runInteractive(cwd = process.cwd(), input = process.stdin, output = process.stdout) {
+  const readline = createInterface({ input, output });
+  try {
+    output.write('Template synchronization\n  1. init\n  2. pull\n  3. push\n');
+    let action = await promptWithDefault(readline, 'Choose an action (1/2/3)', '1');
+    const actions = { '1': 'init', '2': 'pull', '3': 'push', init: 'init', pull: 'pull', push: 'push' };
+    while (!actions[action.toLowerCase()]) {
+      action = await promptWithDefault(readline, 'Choose an action (1/2/3)', '1');
+    }
+    const command = actions[action.toLowerCase()];
+    const argumentsList = [command];
+
+    if (command === 'init') {
+      const currentRemote = gitTry(cwd, 'remote', 'get-url', 'template');
+      const remoteDefault = currentRemote.status === 0 ? currentRemote.stdout.trim() : process.env.TEMPLATE_REMOTE_URL ?? '';
+      const remoteUrl = await promptWithDefault(readline, 'Template remote URL (optional)', remoteDefault);
+      if (remoteUrl) argumentsList.push('--url', remoteUrl);
+
+      const manifest = manifestInWorktree(cwd);
+      const featureKeys = Object.keys(manifest.features ?? {});
+      output.write(`Available features: ${featureKeys.join(', ') || '(none)'}\n`);
+      const featureSpec = await promptWithDefault(readline, 'Features (all, none, comma-separated keys; Enter keeps current settings)', '');
+      if (featureSpec && featureSpec.toLowerCase() !== 'keep') {
+        argumentsList.push('--features', featureSpec.split(',').map(key => key.trim()).join(','));
+      }
+      if (await promptYesNo(readline, 'Remove showcase examples?', true)) argumentsList.push('--no-examples');
+    } else {
+      const defaultBranch = resolveDefaultBranch(cwd, command);
+      const branch = await promptWithDefault(readline, 'Branch name', defaultBranch);
+      argumentsList.push('--branch', branch);
+      if (command === 'push') {
+        if (await promptYesNo(readline, 'Publish immediately?', true)) {
+          argumentsList.push('--publish');
+          if (await promptYesNo(readline, 'Retain the temporary worktree?', false)) argumentsList.push('--keep-worktree');
+        }
+      }
+    }
+    return await main(argumentsList, cwd);
+  } finally {
+    readline.close();
+  }
+}
+
+/**
+ * Command Execution
+ * Run initialization, staged pull synchronization or validated push publication
+ * from a repository root. Pull/push branch names are resolved before mutation.
+ * @param {string[]} argv CLI tokens (excluding the executable and script path).
+ * @param {string} cwd Working directory, which must be the repository root.
+ */
 export async function main(argv = process.argv.slice(2), cwd = process.cwd()) {
+  if (argv.length === 0 || (argv.length === 1 && argv[0] === '--interactive')) {
+    if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error(usage);
+    return runInteractive(cwd);
+  }
   const { command, options } = parseArgs([...argv]);
   const root = git(cwd, 'rev-parse', '--show-toplevel').toString().trim();
   if (path.resolve(cwd) !== path.resolve(root)) throw new Error('Run from the repository root');
@@ -476,8 +629,11 @@ export async function main(argv = process.argv.slice(2), cwd = process.cwd()) {
   }
   trackedClean(root);
   const features = await loadFeatures(root, manifest);
-  const branch = options['--branch'];
+  const branch = options['--branch'] ?? resolveDefaultBranch(root, command);
   safeBranch(root, branch);
+  if (command === 'push' && options['--branch'] !== undefined && remoteBranchExists(root, branch)) {
+    throw new Error(`Remote branch already exists: ${branch}`);
+  }
   fetchTemplate(root);
   const remoteRef = 'refs/remotes/template/main';
   const upstreamManifest = manifestAt(root, remoteRef);
@@ -504,8 +660,6 @@ export async function main(argv = process.argv.slice(2), cwd = process.cwd()) {
   const fetchUrls = git(root, 'remote', 'get-url', '--all', 'template').toString().trim().split('\n');
   const pushUrls = git(root, 'remote', 'get-url', '--push', '--all', 'template').toString().trim().split('\n');
   if (fetchUrls.length !== 1 || pushUrls.length !== 1 || fetchUrls[0] !== pushUrls[0]) throw new Error('Template remote must have one identical fetch and push URL');
-  const remoteBranch = run('git', ['ls-remote', '--heads', 'template', `refs/heads/${branch}`], { cwd: root, quiet: true }).toString().trim();
-  if (remoteBranch) throw new Error(`Remote branch already exists: ${branch}`);
   const source = tree(root, 'HEAD'), destination = tree(root, remoteRef);
   checkExamples(root, source, manifest, manifests, features);
   const changes = prepareChanges(root, destination, destination, source, manifests, 'push', features, mappedReadme);
@@ -525,7 +679,7 @@ export async function main(argv = process.argv.slice(2), cwd = process.cwd()) {
   const staged = git(worktree, 'diff', '--cached', '--name-only', '-z').toString().split('\0').filter(Boolean);
   if (after.length || staged.some(name => !changes.has(name) ||
       !(mappedReadme && (name === 'README.md' || name === mappedReadme)) &&
-      !manifests.every(m => owner(m, name) === 'template'))) throw new Error('Validation modified tracked files or staged unexpected paths; inspect worktree');
+      !manifests.every(manifest => owner(manifest, name) === 'template'))) throw new Error('Validation modified tracked files or staged unexpected paths; inspect worktree');
   if (!staged.length) throw new Error('No template changes to push');
   git(worktree, 'commit', '-m', 'Sync template changes');
   const pushCommand = `git -C "${worktree}" push --force-with-lease=refs/heads/${branch}: template HEAD:refs/heads/${branch}`;

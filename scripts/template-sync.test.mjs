@@ -3,11 +3,12 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
+import { PassThrough, Writable } from 'node:stream';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Ajv from 'ajv';
-import { mergeProjectManifest, owner, parseManifest } from './template-sync.mjs';
+import { mergeProjectManifest, owner, parseManifest, runInteractive } from './template-sync.mjs';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const cli = path.join(root, 'scripts', 'template-sync.mjs');
@@ -77,9 +78,9 @@ function fixture(defaultOwner = 'template') {
   git(project, 'remote', 'add', 'template', bare);
   return { dir, upstream, bare, project };
 }
-function withFixture(fn, defaultOwner) {
+async function withFixture(fn, defaultOwner) {
   const f = fixture(defaultOwner);
-  try { fn(f); } finally { rmSync(f.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
+  try { await fn(f); } finally { rmSync(f.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
 }
 function publish(f) {
   git(f.upstream, 'push', f.bare, 'main');
@@ -719,4 +720,68 @@ test('dirty worktrees, branch collisions and unsanitized examples are rejected',
   const result = sync(f.project, 'push', '--branch', 'bad', '--worktree', path.join(f.dir, 'review'));
   assert.match(result.stderr, /sanitize/);
   assert.equal(existsSync(path.join(f.dir, 'review')), false);
+}));
+
+test('pull chooses a date-based branch by default and increments local collisions', () => withFixture(f => {
+  const base = `template-pull-${new Date().toISOString().slice(0, 10)}`;
+  let result = sync(f.project, 'pull');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(git(f.project, 'branch', '--show-current').stdout.trim(), base);
+}));
+
+test('pull skips occupied default names but keeps explicit branch collisions strict', () => withFixture(f => {
+  const base = `template-pull-${new Date().toISOString().slice(0, 10)}`;
+  git(f.project, 'branch', base);
+  git(f.project, 'branch', `${base}-2`);
+  const result = sync(f.project, 'pull');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(git(f.project, 'branch', '--show-current').stdout.trim(), `${base}-3`);
+  assert.match(sync(f.project, 'pull', '--branch', base).stderr, /Branch already exists/);
+}));
+
+test('push defaults to a date-based branch and increments for local and remote collisions', () => withFixture(f => {
+  const base = `template-push-${new Date().toISOString().slice(0, 10)}`;
+  put(f.project, 'shared.txt', 'first improvement\n');
+  commit(f.project, 'first template improvement');
+  const firstWorktree = path.join(f.dir, 'first-review');
+  let result = sync(f.project, 'push', '--worktree', firstWorktree);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(git(firstWorktree, 'branch', '--show-current').stdout.trim(), base);
+
+  git(f.project, 'push', 'template', `HEAD:refs/heads/${base}-2`);
+  put(f.project, 'shared.txt', 'second improvement\n');
+  commit(f.project, 'second template improvement');
+  const nextWorktree = path.join(f.dir, 'next-review');
+  result = sync(f.project, 'push', '--worktree', nextWorktree);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(git(nextWorktree, 'branch', '--show-current').stdout.trim(), `${base}-3`);
+  assert.match(sync(f.project, 'push', '--branch', `${base}-2`).stderr, /Remote branch already exists/);
+}));
+
+test('interactive wizard runs init with the default answers on simulated streams', async () => withFixture(async f => {
+  let promptOutput = '';
+  const input = new PassThrough();
+  const output = new Writable({
+    write(chunk, encoding, callback) {
+      promptOutput += chunk.toString();
+      callback();
+    },
+  });
+  const wizard = runInteractive(f.project, input, output);
+  for (const answer of ['\n', '\n', '\n', '\n']) {
+    input.write(answer);
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  await wizard;
+  input.end();
+  assert.match(promptOutput, /1\. init[\s\S]*2\. pull[\s\S]*3\. push/);
+  assert.match(promptOutput, /Available features:/);
+  assert.match(promptOutput, /Remove showcase examples\? \(Y\/n\)/);
+  assert.equal(existsSync(path.join(f.project, 'private', 'default.ts')), true);
+}));
+
+test('no-argument invocation in a non-TTY environment reports usage', () => withFixture(f => {
+  const result = sync(f.project);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /template-sync: Usage:/);
 }));
