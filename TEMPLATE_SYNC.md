@@ -11,11 +11,23 @@ Git paths with `/` separators. Their `$schema` properties point to the documente
 JSON Schemas in `scripts/schemas/`, providing editor completion and validation.
 Keep schema definitions and runtime validation aligned when changing the format.
 
-Precedence is: explicit `templatePaths` and `templatePrefixes`; then
-`projectPrefixes`; then listed example paths; then `projectPaths`; then basenames
-starting with a `projectBasenamePrefixes` value (unless they contain `.example.`);
-finally `defaultOwner` (`template`). Thus a project directory wins over an example
-unless the example is explicitly listed in `templatePaths`.
+Ownership is resolved in this order:
+
+1. `project.manifest.json` is always project-owned.
+2. Registered example paths are template-owned, including inside project directories.
+3. Exact `templatePaths`, then exact `projectPaths`, take precedence over directory rules.
+4. The longest matching `templatePrefixes` or `projectPrefixes` directory wins;
+   project ownership wins equal-length ties.
+5. A basename starting with a `projectBasenamePrefixes` value is project-owned.
+6. Otherwise, `defaultOwner` determines ownership.
+
+Only registered examples or explicit template rules override `site.*` ownership;
+an unregistered `.example.` filename has no special status. Basename rules apply
+only when no directory prefix matches, so explicitly protect project extensions
+inside template directories with exact paths or more specific project prefixes.
+`defaultOwner` accepts `project` (fail-closed: unlisted paths are protected) or
+`template` (unlisted paths are shared). This repository uses `project`; review
+and explicitly list new shared root files and directories in the template manifest.
 
 The manifest protects the root `package.json` **and** `package-lock.json`: both can
 contain the project name. Dependency and script changes from the template are
@@ -28,8 +40,10 @@ from site configuration and translations; review those translations for each pro
 The filterable AI-solutions directory is template-owned. EU logos and the ARASAAC logo
 are explicitly template-owned. The quiz itself
 is shared; `QuizCover.astro` is a project-owned extension initialized from the
-neutral `QuizCover.example.astro`. Default ownership of all other paths is template: review
-new paths and all template-owned content for project-specific data before sharing.
+neutral `QuizCover.example.astro`. Root `scripts/site/` and
+`packages/web/scripts/site/` are reserved for project-owned scripts, even though
+their parent directories are template-owned. Review all template-owned content
+for project-specific data before sharing.
 
 The English `example-courses` and `example-posts` directories and
 `images/example-showcase` assets and `example-ai-solutions` data are template-owned despite their project-owned

@@ -1,24 +1,6 @@
 {
   "$schema": "./scripts/schemas/project-manifest.schema.json",
-  "projectPaths": [
-    "AGENTS.md",
-    "packages/web/src/styles/_theme.scss",
-    "packages/web/scripts/extract-and-convert-eu-logos.js",
-    "packages/web/scripts/import-content-from-excel-to-csv.js",
-    "pptx.Dockerfile",
-    ".github/workflows/astro.yml",
-    "compose.yaml"
-  ],
-  "projectPrefixes": [
-    "packages/admin/src/content/",
-    "packages/admin/src/assets/",
-    "packages/admin/public/",
-    "packages/web/src/content/",
-    "packages/web/src/assets/",
-    "packages/web/src/components/site/",
-    "packages/web/public/",
-    "python/",
-    "wordpress/"
-  ],
+  "projectPaths": [],
+  "projectPrefixes": [],
   "bootstrapFiles": []
 }

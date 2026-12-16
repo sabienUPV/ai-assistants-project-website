@@ -4,7 +4,7 @@ import { execSync } from 'child_process';
 import AdmZip from 'adm-zip';
 import { optimize } from 'svgo';
 import { tmpdir } from 'os';
-import { siteConfig } from '../../core/src/site.config.ts';
+import { siteConfig } from '../../../core/src/site.config.ts';
 
 if (!siteConfig.euProject) {
   console.error('EU project configuration is not defined in site.config.ts; EU logo extraction is unavailable.');

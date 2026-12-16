@@ -37,7 +37,7 @@ function commit(cwd, message) {
   git(cwd, 'commit', '-m', message);
 }
 
-function fixture() {
+function fixture(defaultOwner = 'template') {
   const dir = path.join(root, 'scripts', `.template-sync-test-${randomUUID()}`);
   const upstream = path.join(dir, 'upstream');
   const bare = path.join(dir, 'remote.git');
@@ -46,7 +46,7 @@ function fixture() {
   git(upstream, 'init', '-b', 'main');
   configure(upstream);
   const m = {
-    version: 1, defaultOwner: 'template', templatePaths: [], templatePrefixes: [],
+    version: 1, defaultOwner, templatePaths: ['template.manifest.json', 'shared.txt', 'removed.txt', 'new.txt', 'added.txt'], templatePrefixes: [],
     projectPaths: ['package.json', 'package-lock.json'], projectPrefixes: ['private/'],
     projectBasenamePrefixes: ['site.'],
     bootstrapFiles: [{ path: 'private/default.ts', content: 'export const value = [];\n' }],
@@ -75,8 +75,8 @@ function fixture() {
   git(project, 'remote', 'add', 'template', bare);
   return { dir, upstream, bare, project };
 }
-function withFixture(fn) {
-  const f = fixture();
+function withFixture(fn, defaultOwner) {
+  const f = fixture(defaultOwner);
   try { fn(f); } finally { rmSync(f.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
 }
 function publish(f) {
@@ -90,7 +90,7 @@ test('ownership precedence protects project paths and permits shared assets and 
     'packages/web/src/components/markdoc/quiz/QuizCover.astro',
     'packages/web/src/components/site/home/Contact.astro', 'packages/web/src/components/site/X.astro',
     'packages/web/src/assets/images/partners/x.png',
-    'packages/web/scripts/import-content-from-excel-to-csv.js', 'python/a', 'wordpress/a', 'pptx.Dockerfile',
+    'packages/web/scripts/site/import-content-from-excel-to-csv.js', 'python/a', 'wordpress/a', 'pptx.Dockerfile',
     '.github/workflows/astro.yml',
   ]) assert.equal(owner(manifest, p), 'project', p);
   for (const p of [
@@ -110,6 +110,48 @@ test('ownership precedence protects project paths and permits shared assets and 
   assert.equal(owner(templateOnly, 'packages/web/src/content/ai-solutions/ai-translated-locales.ts'), 'project');
 });
 
+for (const defaultOwner of ['template', 'project']) {
+  test(`ownership precedence and fallback with defaultOwner ${defaultOwner}`, () => {
+    const rules = {
+      ...manifest, defaultOwner,
+      templatePaths: ['shared/private/exact-template', 'both-exact'],
+      projectPaths: ['shared/exact-project', 'both-exact'],
+      templatePrefixes: ['shared/', 'shared/private/showcase/', 'tie/'],
+      projectPrefixes: ['shared/private/', 'tie/'],
+      examples: [{ source: 'source', example: 'shared/private/site.example.ts' }],
+    };
+    for (const [name, expected] of [
+      ['project.manifest.json', 'project'],
+      ['shared/private/site.example.ts', 'template'],
+      ['shared/private/exact-template', 'template'],
+      ['both-exact', 'template'],
+      ['shared/exact-project', 'project'],
+      ['shared/file', 'template'],
+      ['shared/private/file', 'project'],
+      ['shared/private/showcase/file', 'template'],
+      ['tie/file', 'project'],
+      ['elsewhere/site.settings.ts', 'project'],
+      ['elsewhere/site.unregistered.example.ts', 'project'],
+      ['shared/site.settings.ts', 'template'],
+      ['python/a', defaultOwner],
+      ['wordpress/a', defaultOwner],
+      ['Dockerfile', defaultOwner],
+    ]) assert.equal(owner(rules, name), expected, name);
+
+    const actual = { ...manifest, defaultOwner };
+    assert.equal(owner(actual, 'packages/web/scripts/site/custom.js'), 'project');
+    assert.equal(owner(actual, 'scripts/site/custom.js'), 'project');
+    assert.equal(owner(actual, 'packages/web/scripts/generate-icons.js'), 'template');
+    assert.equal(owner(actual, 'packages/admin/src/content/en/example-courses/a.mdoc'), 'template');
+    assert.equal(owner(actual, 'packages/admin/src/content/en/courses/a.mdoc'), 'project');
+    assert.equal(owner(actual, 'packages/web/src/components/site/site.home.example.astro'), 'template');
+    for (const { source, example } of actual.examples) {
+      assert.equal(owner(actual, source), 'project', source);
+      assert.equal(owner(actual, example), 'template', example);
+    }
+  });
+}
+
 test('manifest schemas validate both manifests and reject malformed rules', () => {
   const require = createRequire(import.meta.url);
   const yamlRequire = createRequire(require.resolve('yaml-language-server/package.json'));
@@ -124,7 +166,13 @@ test('manifest schemas validate both manifests and reject malformed rules', () =
   for (const filename of ['project.manifest.json', 'project.manifest.example.json']) {
     assert.equal(validateProject(JSON.parse(readFileSync(path.join(root, filename)))), true, JSON.stringify(validateProject.errors));
   }
-  assert.equal(validateTemplate(template), true, JSON.stringify(validateTemplate.errors));
+  for (const defaultOwner of ['template', 'project']) {
+    const value = { ...template, defaultOwner };
+    assert.equal(validateTemplate(value), true, JSON.stringify(validateTemplate.errors));
+    assert.equal(parseManifest(JSON.stringify(value)).defaultOwner, defaultOwner);
+  }
+  assert.equal(validateTemplate({ ...template, defaultOwner: 'other' }), false);
+  assert.throws(() => parseManifest(JSON.stringify({ ...template, defaultOwner: 'other' })), /invalid/i);
   assert.equal(validateProject({ projectPaths: [], projectPrefixes: ['bad'], bootstrapFiles: [] }), false);
   assert.equal(validateTemplate({ ...template, unexpected: true }), false);
   assert.throws(() => parseManifest(JSON.stringify({ ...template, $schema: 3 })), /invalid/i);
@@ -405,13 +453,16 @@ test('init uses explicit remote and bootstraps only missing examples', () => wit
   assert.notEqual(sync(f.project, 'init', '--url', 'different').status, 0);
 }));
 
-test('pull stages upstream additions and deletions but preserves project files', () => withFixture(f => {
+for (const defaultOwner of ['template', 'project']) {
+test(`pull stages upstream additions and deletions but preserves project files (${defaultOwner})`, () => withFixture(f => {
   put(f.project, 'private/data.txt', 'my project\n');
   put(f.project, 'site.config.ts', 'my settings\n');
   commit(f.project, 'project changes');
   put(f.upstream, 'shared.txt', 'upstream\n');
   put(f.upstream, 'private/data.txt', 'other project\n');
   put(f.upstream, 'new.txt', 'new\n');
+  put(f.upstream, 'private/new.txt', 'other project\n');
+  put(f.upstream, 'unlisted/new.txt', 'unlisted upstream\n');
   rmSync(path.join(f.upstream, 'removed.txt'));
   commit(f.upstream, 'template changes');
   publish(f);
@@ -420,9 +471,13 @@ test('pull stages upstream additions and deletions but preserves project files',
   assert.equal(readFileSync(path.join(f.project, 'shared.txt'), 'utf8'), 'upstream\n');
   assert.equal(readFileSync(path.join(f.project, 'private/data.txt'), 'utf8'), 'my project\n');
   assert.equal(readFileSync(path.join(f.project, 'site.config.ts'), 'utf8'), 'my settings\n');
+  assert.equal(existsSync(path.join(f.project, 'private/new.txt')), false);
+  assert.equal(readFileSync(path.join(f.project, 'new.txt'), 'utf8'), 'new\n');
+  assert.equal(existsSync(path.join(f.project, 'unlisted/new.txt')), defaultOwner === 'template');
   assert.equal(existsSync(path.join(f.project, 'removed.txt')), false);
   assert.match(git(f.project, 'diff', '--cached', '--name-status').stdout, /D\s+removed\.txt/);
-}));
+}, defaultOwner));
+}
 
 test('pull detects divergent edits and deletes before creating a branch', () => withFixture(f => {
   put(f.project, 'shared.txt', 'local\n');
@@ -439,11 +494,13 @@ test('pull detects divergent edits and deletes before creating a branch', () => 
   assert.equal(readFileSync(path.join(f.project, 'shared.txt'), 'utf8'), 'local\n');
 }));
 
-test('push validates and commits template-owned changes for review without publishing by default', () => withFixture(f => {
+for (const defaultOwner of ['template', 'project']) {
+test(`push validates and commits template-owned changes for review without publishing by default (${defaultOwner})`, () => withFixture(f => {
   put(f.project, 'private/data.txt', 'secret project\n');
   put(f.project, 'site.config.ts', 'secret settings\n');
   put(f.project, 'shared.txt', 'improvement\n');
   put(f.project, 'added.txt', 'addition\n');
+  put(f.project, 'unlisted/new.txt', 'unlisted project\n');
   rmSync(path.join(f.project, 'removed.txt'));
   commit(f.project, 'project work');
   const worktree = path.join(f.dir, 'review');
@@ -451,12 +508,15 @@ test('push validates and commits template-owned changes for review without publi
   assert.equal(result.status, 0, result.stderr);
   assert.ok(result.stdout.includes(`git -C "${worktree}" push --force-with-lease=refs/heads/template-improvement: template HEAD:refs/heads/template-improvement`));
   assert.equal(git(worktree, 'show', 'HEAD:shared.txt').stdout, 'improvement\n');
+  assert.equal(git(worktree, 'show', 'HEAD:added.txt').stdout, 'addition\n');
+  assert.equal(run(worktree, 'git', ['cat-file', '-e', 'HEAD:unlisted/new.txt'], false).status === 0, defaultOwner === 'template');
   assert.equal(git(worktree, 'show', 'HEAD:private/data.txt').stdout, 'template private\n');
   assert.notEqual(run(worktree, 'git', ['cat-file', '-e', 'HEAD:removed.txt'], false).status, 0);
   assert.match(git(worktree, 'log', '-1', '--format=%B').stdout, /^Sync template changes\s*$/);
   assert.equal(run(f.dir, 'git', [`--git-dir=${f.bare}`, 'show', 'refs/heads/template-improvement:shared.txt'], false).status, 128);
   assert.equal(git(f.project, 'branch', '--show-current').stdout.trim(), 'main');
-}));
+}, defaultOwner));
+}
 
 test('push publishes only when --publish is passed', () => withFixture(f => {
   put(f.project, 'shared.txt', 'published improvement\n');

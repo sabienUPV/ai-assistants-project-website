@@ -7,13 +7,13 @@
   "properties": {
     "$schema": { "type": "string", "description": "Relative path or URL of the JSON Schema used by editors." },
     "version": { "const": 1, "description": "Manifest format version." },
-    "defaultOwner": { "const": "template", "description": "Owner of paths not matched by another rule." },
+    "defaultOwner": { "enum": ["template", "project"], "description": "Owner of paths not matched by another rule." },
     "siteConfigPath": { "$ref": "project-manifest.schema.json#/definitions/path", "description": "Path to the child site's TypeScript configuration." },
     "templatePaths": { "type": "array", "items": { "$ref": "project-manifest.schema.json#/definitions/path" }, "uniqueItems": true, "description": "Exact template-owned paths, overriding project rules." },
-    "templatePrefixes": { "type": "array", "items": { "$ref": "project-manifest.schema.json#/definitions/prefix" }, "uniqueItems": true, "description": "Template-owned directory prefixes ending in a slash, overriding project rules." },
+    "templatePrefixes": { "type": "array", "items": { "$ref": "project-manifest.schema.json#/definitions/prefix" }, "uniqueItems": true, "description": "Template-owned directory prefixes ending in a slash; the longest matching directory prefix wins, with project winning ties." },
     "projectPaths": { "type": "array", "items": { "$ref": "project-manifest.schema.json#/definitions/path" }, "uniqueItems": true, "description": "Core exact project-owned paths." },
     "projectPrefixes": { "type": "array", "items": { "$ref": "project-manifest.schema.json#/definitions/prefix" }, "uniqueItems": true, "description": "Core project-owned directory prefixes ending in a slash." },
-    "projectBasenamePrefixes": { "type": "array", "items": { "type": "string", "minLength": 1, "pattern": "^[^/\\\\]+$" }, "uniqueItems": true, "description": "Project-owned basename prefixes; example files are exempt." },
+    "projectBasenamePrefixes": { "type": "array", "items": { "type": "string", "minLength": 1, "pattern": "^[^/\\\\]+$" }, "uniqueItems": true, "description": "Project-owned basename prefixes, used when no exact or directory rule matches; registered examples take precedence." },
     "bootstrapFiles": { "type": "array", "items": { "$ref": "project-manifest.schema.json#/definitions/bootstrap" }, "description": "Core project-owned files created with default content when missing." },
     "examples": {
       "type": "array", "description": "Pairs of project extensions and sanitized template examples.",

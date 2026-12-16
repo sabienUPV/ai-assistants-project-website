@@ -32,13 +32,26 @@ function gitTry(cwd, ...args) {
 
 export function owner(manifest, name) {
   if (name === projectManifestName) return 'project';
-  const base = name.split('/').at(-1);
-  if (manifest.templatePaths.includes(name) || manifest.templatePrefixes.some(prefix => name.startsWith(prefix))) return 'template';
-  // Examples override site.* and the explicit theme/tag project paths, never project directories.
-  if (manifest.projectPrefixes.some(prefix => name.startsWith(prefix))) return 'project';
   if (manifest.examples.some(item => item.example === name)) return 'template';
+  if (manifest.templatePaths.includes(name)) return 'template';
   if (manifest.projectPaths.includes(name)) return 'project';
-  if (manifest.projectBasenamePrefixes.some(prefix => base.startsWith(prefix)) && !base.includes('.example.')) return 'project';
+  let longest = 0;
+  let prefixOwner;
+  for (const prefix of manifest.templatePrefixes) {
+    if (name.startsWith(prefix) && prefix.length > longest) {
+      longest = prefix.length;
+      prefixOwner = 'template';
+    }
+  }
+  for (const prefix of manifest.projectPrefixes) {
+    if (name.startsWith(prefix) && prefix.length >= longest) {
+      longest = prefix.length;
+      prefixOwner = 'project';
+    }
+  }
+  if (prefixOwner) return prefixOwner;
+  const base = name.split('/').at(-1);
+  if (manifest.projectBasenamePrefixes.some(prefix => base.startsWith(prefix))) return 'project';
   return manifest.defaultOwner;
 }
 
@@ -52,7 +65,7 @@ export function parseManifest(data) {
   const m = JSON.parse(data);
   const keys = ['$schema', 'version', 'defaultOwner', 'siteConfigPath', 'templatePaths', 'templatePrefixes',
     'projectPaths', 'projectPrefixes', 'projectBasenamePrefixes', 'examples', 'bootstrapFiles', 'features'];
-  if (m.version !== 1 || m.defaultOwner !== 'template' ||
+  if (m.version !== 1 || !['template', 'project'].includes(m.defaultOwner) ||
       Object.keys(m).some(k => !keys.includes(k)) || (m.$schema !== undefined && typeof m.$schema !== 'string') ||
       !['templatePaths', 'templatePrefixes', 'projectPaths', 'projectPrefixes', 'projectBasenamePrefixes', 'examples', 'bootstrapFiles'].every(k => Array.isArray(m[k]))) {
     throw new Error('Unsupported or invalid template manifest');
