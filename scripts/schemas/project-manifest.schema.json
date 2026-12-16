@@ -11,7 +11,7 @@
       "type": "array", "items": { "$ref": "#/definitions/path" }, "uniqueItems": true
     },
     "projectPrefixes": {
-      "description": "Repository-relative project-owned directory prefixes ending in a slash.",
+      "description": "Repository-relative project-owned directory prefixes ending in a slash; * matches one path segment.",
       "type": "array", "items": { "$ref": "#/definitions/prefix" }, "uniqueItems": true
     },
     "bootstrapFiles": {
@@ -21,8 +21,8 @@
   },
   "required": ["projectPaths", "projectPrefixes", "bootstrapFiles"],
   "definitions": {
-    "path": { "type": "string", "minLength": 1, "pattern": "^(?!/)(?!.*\\\\)(?!.*(?:^|/)\\.\\.?(/|$)).+$", "description": "A repository-relative Git path using forward slashes." },
-    "prefix": { "allOf": [{ "$ref": "#/definitions/path" }, { "type": "string", "pattern": "/$" }], "description": "A repository-relative directory prefix ending in a slash." },
+    "path": { "type": "string", "minLength": 1, "pattern": "^(?!/)(?!.*\\\\)(?!.*\\*)(?!.*(?:^|/)\\.\\.?(/|$)).+$", "description": "A concrete repository-relative Git path using forward slashes." },
+    "prefix": { "type": "string", "pattern": "^(?!/)(?!.*\\\\)(?!.*(?:^|/)\\.\\.?(/|$))(?:(?:\\*|[^/*]+)/)+$", "description": "A directory prefix ending in a slash; * matches one non-empty segment." },
     "bootstrap": {
       "type": "object", "additionalProperties": false,
       "description": "A project-owned file and its initial text content.",

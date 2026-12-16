@@ -42,23 +42,33 @@ function gitTry(cwd, ...args) {
  * Resolve each repository-relative path to one owner. Exact rules and examples
  * take precedence over directory prefixes; project prefixes win equal ties.
  */
+function matchesPrefix(prefix, name) {
+  const parts = prefix.slice(0, -1).split('/');
+  const nameParts = name.split('/');
+  return nameParts.length > parts.length && parts.every((part, index) =>
+    part === '*' ? Boolean(nameParts[index]) : part === nameParts[index]);
+}
+
+function prefixSpecificity(prefix) {
+  const parts = prefix.slice(0, -1).split('/');
+  return [parts.length, parts.filter(part => part !== '*').length];
+}
+
 export function owner(manifest, name) {
   if (name === projectManifestName) return 'project';
   if (manifest.examples.some(item => item.example === name)) return 'template';
   if (manifest.templatePaths.includes(name)) return 'template';
   if (manifest.projectPaths.includes(name)) return 'project';
-  let longest = 0;
+  let best = [0, 0];
   let prefixOwner;
-  for (const prefix of manifest.templatePrefixes) {
-    if (name.startsWith(prefix) && prefix.length > longest) {
-      longest = prefix.length;
-      prefixOwner = 'template';
-    }
-  }
-  for (const prefix of manifest.projectPrefixes) {
-    if (name.startsWith(prefix) && prefix.length >= longest) {
-      longest = prefix.length;
-      prefixOwner = 'project';
+  for (const [ownership, prefixes] of [['template', manifest.templatePrefixes], ['project', manifest.projectPrefixes]]) {
+    for (const prefix of prefixes) {
+      if (!matchesPrefix(prefix, name)) continue;
+      const score = prefixSpecificity(prefix);
+      if (score[0] > best[0] || (score[0] === best[0] && score[1] >= best[1])) {
+        best = score;
+        prefixOwner = ownership;
+      }
     }
   }
   if (prefixOwner) return prefixOwner;
@@ -72,9 +82,11 @@ export function owner(manifest, name) {
  * Validate paths and the two manifest formats before using their rules. Paths
  * must be repository-relative Git paths; bootstrap entries contain text only.
  */
-const validPath = candidatePath => typeof candidatePath === 'string' && candidatePath.length > 0 && !candidatePath.startsWith('/') &&
+const validRelativePath = candidatePath => typeof candidatePath === 'string' && candidatePath.length > 0 && !candidatePath.startsWith('/') &&
   !candidatePath.includes('\\') && !candidatePath.split('/').some(part => part === '..' || part === '.');
-const validPrefix = candidatePrefix => validPath(candidatePrefix) && candidatePrefix.endsWith('/');
+const validPath = candidatePath => validRelativePath(candidatePath) && !candidatePath.includes('*');
+const validPrefix = candidatePrefix => validRelativePath(candidatePrefix) && candidatePrefix.endsWith('/') &&
+  candidatePrefix.slice(0, -1).split('/').every(part => part.length > 0 && (!part.includes('*') || part === '*'));
 const validBootstrap = entry => entry && Object.keys(entry).every(key => ['path', 'content'].includes(key)) &&
   validPath(entry.path) && typeof entry.content === 'string';
 
@@ -132,7 +144,7 @@ function manifestInWorktree(cwd) {
 function featureDisabled(manifests, features, name) {
   return manifests.some(manifest => Object.entries(manifest.features ?? {}).some(([feature, rules]) =>
     features?.[feature] === false &&
-    ((rules.paths ?? []).includes(name) || (rules.prefixes ?? []).some(prefix => name.startsWith(prefix)))));
+    ((rules.paths ?? []).includes(name) || (rules.prefixes ?? []).some(prefix => matchesPrefix(prefix, name)))));
 }
 
 async function loadFeatures(cwd, manifest) {
@@ -273,7 +285,7 @@ function prepareChanges(cwd, baseTree, currentTree, incomingTree, manifests, mod
   for (const name of [...names].sort()) {
     if (mappedReadme && (name === 'README.md' || name === mappedReadme)) continue;
     const featurePath = manifests.some(manifest => Object.values(manifest.features ?? {}).some(rules =>
-      (rules.paths ?? []).includes(name) || (rules.prefixes ?? []).some(prefix => name.startsWith(prefix))));
+      (rules.paths ?? []).includes(name) || (rules.prefixes ?? []).some(prefix => matchesPrefix(prefix, name))));
     const currentOwners = mode === 'pull' ? manifests.slice(0, 2) : manifests;
     if (!currentOwners.every(manifest => owner(manifest, name) === 'template') ||
         (!featurePath && !manifests.every(manifest => owner(manifest, name) === 'template'))) continue;
@@ -438,8 +450,8 @@ function selectFeatures(cwd, manifest, features, spec) {
 }
 
 const showcaseDirectories = [
-  'packages/admin/src/content/en/example-courses/',
-  'packages/admin/src/content/en/example-posts/',
+  'packages/admin/src/content/*/example-courses/',
+  'packages/admin/src/content/*/example-posts/',
   'packages/admin/src/assets/images/example-showcase/',
   'packages/web/src/content/example-ai-solutions/',
 ];
@@ -465,12 +477,32 @@ function removeTemplateContent(cwd, manifest, name) {
   }
 }
 
+function expandPrefix(cwd, prefix) {
+  let paths = [''];
+  for (const part of prefix.replace(/\/$/, '').split('/')) {
+    paths = paths.flatMap(parent => {
+      if (part !== '*') return [parent ? `${parent}/${part}` : part];
+      const dir = parent ? safePath(cwd, parent) : cwd;
+      if (!existsSync(dir)) return [];
+      if (!lstatSync(dir).isDirectory()) throw new Error(`Unsupported directory in feature prefix: ${parent}`);
+      return readdirSync(dir).filter(entry => lstatSync(safePath(cwd, parent ? `${parent}/${entry}` : entry)).isDirectory())
+        .map(entry => parent ? `${parent}/${entry}` : entry);
+    });
+  }
+  return paths;
+}
+
 function pruneInitContent(cwd, manifest, features, noExamples) {
   for (const [feature, rules] of Object.entries(manifest.features ?? {})) {
     if (features?.[feature] !== false) continue;
-    for (const name of [...(rules.paths ?? []), ...(rules.prefixes ?? [])]) removeTemplateContent(cwd, manifest, name);
+    for (const name of rules.paths ?? []) removeTemplateContent(cwd, manifest, name);
+    for (const prefix of rules.prefixes ?? []) {
+      for (const name of expandPrefix(cwd, prefix)) removeTemplateContent(cwd, manifest, name);
+    }
   }
-  if (noExamples) for (const name of showcaseDirectories) removeTemplateContent(cwd, manifest, name);
+  if (noExamples) for (const prefix of showcaseDirectories) {
+    for (const name of expandPrefix(cwd, prefix)) removeTemplateContent(cwd, manifest, name);
+  }
   if (noExamples || features?.glossary === false) {
     const name = 'packages/web/src/content/site.glossary.csv';
     const target = safePath(cwd, name);
