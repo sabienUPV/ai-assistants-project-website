@@ -53,5 +53,8 @@
     "pptx:docker:stop": "docker compose --profile pptx stop pptx",
     "content:import-excel": "cd packages/web && node scripts/site/import-content-from-excel-to-csv.js",
     "extract-and-convert-eu-logos": "cd packages/web && node scripts/site/extract-and-convert-eu-logos.js"
+  },
+  "devDependencies": {
+    "ajv": "^8.20.0"
   }
 }
