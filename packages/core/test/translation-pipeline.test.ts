@@ -12,28 +12,36 @@ import matter from 'gray-matter';
 import { parse as csvParse } from 'csv-parse/sync';
 import { stringify as csvStringify } from 'csv-stringify/sync';
 import { siteConfig } from '../src/site.config.js';
+import { locales } from '../src/languages.js';
 import { defineSiteConfig } from '../src/types/site.js';
 import { aiSolutionSchema } from '../src/schemas/ai-solutions.js';
 import { postSchema } from '../src/schemas/posts.js';
 import { commaSeparatedList, getCsvParserOptions, getCsvSchemaMetadata, withMeta } from '../src/schemas/helpers.js';
-import {
-  PROTECTED_PATTERNS,
-  PLACEHOLDER_REGEX,
-  DEFAULT_SKIP_COLUMNS,
-  resolveTranslatableHeaders,
-  translateText,
-} from '../src/utils/llm-translator/index.js';
-import { processCsvDocument } from '../src/utils/llm-translator/processors/process-csv.js';
-import { processMarkdocDocument } from '../src/utils/llm-translator/processors/process-markdoc.js';
-import { loadSchema, resolveOutputPath, runCli } from '../src/utils/llm-translator/cli.js';
 import { resolveTranslationConfig } from '../src/utils/llm-translator/config.js';
 import { chatCompletion, chatCompletionsUrl, RETRY_DELAYS_MS, retryTransient, TransientRequestError } from '../src/utils/llm-translator/client.js';
 import { strictMessages } from '../src/utils/llm-translator/modes/strict.js';
-import { translateStructuredObject } from '../src/utils/llm-translator/translator.js';
 
-const hadProtectedTerms = siteConfig.protectedTerms !== undefined;
-const protectedTerms = (siteConfig.protectedTerms ??= []);
-const partnerNames = siteConfig.partners?.flatMap((partner) => partner.protectedNames) ?? [];
+const originalSiteConfig = {
+  name: siteConfig.name,
+  partners: siteConfig.partners,
+  protectedTerms: siteConfig.protectedTerms,
+  translationDomainGuidelines: siteConfig.translationDomainGuidelines,
+};
+siteConfig.name = 'Orchid Portal';
+siteConfig.partners = [{ name: 'Cedar Partner', url: '', logo: '', countryKey: '', protectedNames: ['Cedar Partner'] }];
+siteConfig.protectedTerms = ['Nebula Brand'];
+siteConfig.translationDomainGuidelines = 'Use fixture terminology.';
+const protectedTerms = siteConfig.protectedTerms;
+const partnerNames = siteConfig.partners.flatMap((partner) => partner.protectedNames);
+const emptyGlossary = `${locales.map(locale => `term_${locale}`).join(',')}\n`;
+let glossaryFixture: string | Error = emptyGlossary;
+
+const { PROTECTED_PATTERNS, PLACEHOLDER_REGEX, DEFAULT_SKIP_COLUMNS, resolveTranslatableHeaders, translateText } =
+  await import('../src/utils/llm-translator/index.js');
+const { processCsvDocument } = await import('../src/utils/llm-translator/processors/process-csv.js');
+const { processMarkdocDocument } = await import('../src/utils/llm-translator/processors/process-markdoc.js');
+const { loadSchema, resolveOutputPath, runCli } = await import('../src/utils/llm-translator/cli.js');
+const { translateStructuredObject } = await import('../src/utils/llm-translator/translator.js');
 
 function testSiteConfigDefaults() {
   const config = defineSiteConfig({
@@ -74,6 +82,15 @@ async function testAll() {
   const originalFetch = globalThis.fetch;
   const originalEnv = { ...process.env };
   const originalDebug = console.debug;
+  const originalReadFile = fs.readFile.bind(fs);
+  const glossaryPath = fileURLToPath(new URL('../../web/src/content/glossary.csv', import.meta.url));
+  const readFileMock = mock.method(fs, 'readFile', async (...[file, options]: Parameters<typeof fs.readFile>) => {
+    if (file instanceof URL && fileURLToPath(file) === glossaryPath) {
+      if (glossaryFixture instanceof Error) throw glossaryFixture;
+      return glossaryFixture;
+    }
+    return originalReadFile(file, options);
+  });
   try {
     process.env.TRANSLATION_MODE = 'strict';
     process.env.TRANSLATION_STRICT_URL = 'http://localhost:11434/v1';
@@ -91,6 +108,8 @@ async function testAll() {
     globalThis.fetch = originalFetch;
     for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
     Object.assign(process.env, originalEnv);
+    Object.assign(siteConfig, originalSiteConfig);
+    readFileMock.mock.restore();
     console.debug = originalDebug;
     await fs.rm(testDir, { recursive: true, force: true });
   }
@@ -811,9 +830,6 @@ Write your answer.
     assert.strictEqual(result, `${text} xylo-wise`);
   } finally {
     protectedTerms.splice(0, protectedTerms.length, ...originalTerms);
-    if (!hadProtectedTerms) {
-      siteConfig.protectedTerms = undefined;
-    }
     globalThis.fetch = originalFetch;
   }
 
@@ -1021,7 +1037,7 @@ async function testSyntheticGlossary(originalFetch: typeof fetch) {
   const target = 'WWQY';
   const longerTarget = 'VVQZ';
   const fixture = `term_en,term_fr\n${source},${target}\n${longer},${longerTarget}\n`;
-  const readFileMock = mock.method(fs, 'readFile', async () => fixture);
+  glossaryFixture = fixture;
   const warnings: string[] = [];
   const originalWarn = console.warn;
   console.warn = (...args: unknown[]) => { warnings.push(args.map(String).join(' ')); };
@@ -1042,20 +1058,20 @@ async function testSyntheticGlossary(originalFetch: typeof fetch) {
     assert(PLACEHOLDER_REGEX.test(requests[0]));
     assert(!requests[0].includes(`https://example.test/${source}`));
 
-    readFileMock.mock.mockImplementation(async () => { throw new Error('File not found'); });
+    glossaryFixture = new Error('File not found');
     assert.strictEqual(await translateText(`Use ${source}`, 'en', 'fr'), `Use ${source}`);
     assert(warnings.at(-1)?.includes('Glossary unavailable'));
-    readFileMock.mock.mockImplementation(async () => `term_en,term_es\n${source},${target}`);
+    glossaryFixture = `term_en,term_es\n${source},${target}`;
     assert.strictEqual(await translateText(`Use ${source}`, 'en', 'fr'), `Use ${source}`);
     assert(warnings.at(-1)?.includes('Missing glossary columns'));
-    readFileMock.mock.mockImplementation(async () => `term_en,term_fr\n${source},${target}\n"broken`);
+    glossaryFixture = `term_en,term_fr\n${source},${target}\n"broken`;
     assert.strictEqual(await translateText(`Use ${source}`, 'en', 'fr'), `Use ${source}`);
     assert(warnings.at(-1)?.includes('Glossary unavailable'));
-    readFileMock.mock.mockImplementation(async () => fixture);
+    glossaryFixture = fixture;
     globalThis.fetch = async () => new Response('', { status: 401 });
     await assert.rejects(translateText(`  Use ${source}  `, 'en', 'fr'), /HTTP 401/);
   } finally {
-    readFileMock.mock.restore();
+    glossaryFixture = emptyGlossary;
     console.warn = originalWarn;
     globalThis.fetch = originalFetch;
   }
