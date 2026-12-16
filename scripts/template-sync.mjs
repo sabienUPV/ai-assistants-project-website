@@ -104,11 +104,16 @@ export function parseManifest(data) {
       !manifest.templatePaths.every(validPath) || !manifest.templatePrefixes.every(validPrefix) ||
       !manifest.projectPaths.every(validPath) || !manifest.projectPrefixes.every(validPrefix) ||
       !manifest.projectBasenamePrefixes.every(prefix => typeof prefix === 'string' && prefix.length > 0 && !prefix.includes('/') && !prefix.includes('\\')) ||
-      !manifest.examples.every(entry => entry && Object.keys(entry).every(key => ['source', 'example'].includes(key)) && validPath(entry.source) && validPath(entry.example) && entry.source !== entry.example) ||
+      !manifest.examples.every(entry => entry && Object.keys(entry).every(key => ['source', 'example', 'feature', 'allowIdentical'].includes(key)) &&
+        validPath(entry.source) && validPath(entry.example) && entry.source !== entry.example &&
+        (entry.feature === undefined || typeof entry.feature === 'string' && entry.feature.length > 0) &&
+        (entry.allowIdentical === undefined || typeof entry.allowIdentical === 'boolean')) ||
       !manifest.bootstrapFiles.every(validBootstrap) ||
       (manifest.features !== undefined && (!manifest.features || typeof manifest.features !== 'object' || Array.isArray(manifest.features) ||
         !Object.values(manifest.features).every(featureRules => featureRules && typeof featureRules === 'object' && !Array.isArray(featureRules) &&
-          Object.keys(featureRules).every(key => ['paths', 'prefixes'].includes(key)) &&
+          Object.keys(featureRules).every(key => ['paths', 'prefixes', 'inSiteConfig', 'default'].includes(key)) &&
+          (featureRules.inSiteConfig === undefined || typeof featureRules.inSiteConfig === 'boolean') &&
+          (featureRules.default === undefined || typeof featureRules.default === 'boolean') &&
           (featureRules.paths === undefined || Array.isArray(featureRules.paths) && featureRules.paths.every(validPath)) &&
           (featureRules.prefixes === undefined || Array.isArray(featureRules.prefixes) && featureRules.prefixes.every(validPrefix)))))) {
     throw new Error('Invalid paths in template manifest');
@@ -144,13 +149,19 @@ function manifestInWorktree(cwd) {
 function featureDisabled(manifests, features, name) {
   return manifests.some(manifest => Object.entries(manifest.features ?? {}).some(([feature, rules]) =>
     features?.[feature] === false &&
-    ((rules.paths ?? []).includes(name) || (rules.prefixes ?? []).some(prefix => matchesPrefix(prefix, name)))));
+    ((rules.paths ?? []).includes(name) || (rules.prefixes ?? []).some(prefix => matchesPrefix(prefix, name)) ||
+      manifest.examples.some(item => item.feature === feature && (item.source === name || item.example === name)))));
 }
 
 async function loadFeatures(cwd, manifest) {
-  if (!manifest.siteConfigPath) return undefined;
+  const siteFeatures = Object.keys(manifest.features ?? {}).filter(name => manifest.features[name].inSiteConfig !== false);
+  const infrastructureFeatures = Object.fromEntries(Object.entries(manifest.features ?? {})
+    .filter(([, rules]) => rules.inSiteConfig === false)
+    .map(([name, rules]) => [name, rules.default ?? true]));
+  if (!siteFeatures.length) return Object.keys(infrastructureFeatures).length ? infrastructureFeatures : undefined;
+  if (!manifest.siteConfigPath) return Object.keys(infrastructureFeatures).length ? infrastructureFeatures : undefined;
   const config = safePath(cwd, manifest.siteConfigPath);
-  if (!existsSync(config)) return undefined;
+  if (!existsSync(config)) return Object.keys(infrastructureFeatures).length ? infrastructureFeatures : undefined;
   // Node does not otherwise resolve TypeScript sources referenced with emitted .js specifiers.
   const hooks = registerHooks({
     resolve(specifier, context, nextResolve) {
@@ -170,7 +181,7 @@ async function loadFeatures(cwd, manifest) {
         Object.values(siteConfig.features).some(value => typeof value !== 'boolean')) {
       throw new Error(`Invalid siteConfig.features in ${manifest.siteConfigPath}`);
     }
-    return siteConfig.features;
+    return { ...siteConfig.features, ...infrastructureFeatures };
   } finally {
     hooks.deregister();
   }
@@ -389,15 +400,34 @@ function bootstrap(cwd, manifest, projectOnly = false, features) {
   }
 }
 
-function selectFeatures(cwd, manifest, features, spec) {
-  if (!features || !manifest.siteConfigPath) throw new Error('--features requires siteConfig.features');
-  const known = Object.keys(features);
-  const requested = spec === 'all' ? known : spec === 'none' ? [] : spec.split(',');
-  if (requested.some(name => !name || !known.includes(name) || !Object.hasOwn(manifest.features ?? {}, name))) {
-    throw new Error(`Unknown feature in --features: ${requested.filter(name => !name || !known.includes(name) || !Object.hasOwn(manifest.features ?? {}, name)).join(', ')}`);
+function selectFeatures(cwd, manifest, features, spec, without) {
+  const definitions = manifest.features ?? {};
+  const known = Object.keys(definitions);
+  const siteFeatures = known.filter(name => definitions[name].inSiteConfig !== false);
+  const requested = spec === undefined ? undefined : spec === 'all' ? known : spec === 'none' ? [] : spec.split(',');
+  const excluded = without ? without.split(',') : [];
+  const invalid = [...(requested ?? []), ...excluded].filter(name => !name || !known.includes(name));
+  if (invalid.length) {
+    throw new Error(`Unknown feature in --features/--without-features: ${invalid.join(', ')}`);
   }
-  if (known.some(name => !Object.hasOwn(manifest.features ?? {}, name))) {
+  if (features && Object.keys(features).some(name => !Object.hasOwn(definitions, name))) {
     throw new Error('siteConfig.features and template manifest features do not match');
+  }
+  const selected = { ...(features ?? {}) };
+  for (const name of known) {
+    if (definitions[name].inSiteConfig === false) selected[name] = definitions[name].default ?? true;
+    else if (!Object.hasOwn(selected, name)) selected[name] = definitions[name].default ?? true;
+    if (requested) selected[name] = requested.includes(name);
+  }
+  for (const name of excluded) selected[name] = false;
+
+  if (!siteFeatures.length) return selected;
+  if (!requested && excluded.every(name => definitions[name].inSiteConfig === false)) return selected;
+  if (!features || !manifest.siteConfigPath || !existsSync(safePath(cwd, manifest.siteConfigPath))) {
+    if (requested?.some(name => siteFeatures.includes(name)) || excluded.some(name => siteFeatures.includes(name))) {
+      throw new Error('--features/--without-features requires siteConfig.features');
+    }
+    return selected;
   }
   const target = safePath(cwd, manifest.siteConfigPath);
   const text = readFileSync(target, 'utf8');
@@ -418,13 +448,18 @@ function selectFeatures(cwd, manifest, features, spec) {
     if (pos === body.length) break;
     property.lastIndex = pos;
     const item = property.exec(body);
-    if (!item || !known.includes(item[1]) || seen.has(item[1])) {
+    if (!item || !Object.hasOwn(definitions, item[1]) || seen.has(item[1])) {
       throw new Error('Feature selection requires unique boolean literal properties in siteConfig.features');
     }
     seen.add(item[1]);
     lastValueEnd = property.lastIndex;
     const valueStart = lastValueEnd - item[2].length;
-    changes.push({ start: start + valueStart, end: start + lastValueEnd, value: String(requested.includes(item[1])) });
+    if (definitions[item[1]].inSiteConfig !== false) {
+      let value = item[2];
+      if (requested) value = String(requested.includes(item[1]));
+      if (excluded.includes(item[1])) value = 'false';
+      if (value !== item[2]) changes.push({ start: start + valueStart, end: start + lastValueEnd, value });
+    }
     trivia.lastIndex = lastValueEnd;
     trivia.exec(body);
     pos = trivia.lastIndex;
@@ -432,7 +467,7 @@ function selectFeatures(cwd, manifest, features, spec) {
     if (lastComma) pos++;
     else if (pos !== body.length) throw new Error('Invalid features object in site config');
   }
-  const missing = known.filter(name => !seen.has(name));
+  const missing = siteFeatures.filter(name => !seen.has(name));
   if (missing.length) {
     const needsComma = seen.size && !lastComma;
     if (needsComma && lastValueEnd !== body.length) {
@@ -440,13 +475,14 @@ function selectFeatures(cwd, manifest, features, spec) {
     }
     const closingIndent = /(?:^|\n)([ \t]*)$/.exec(text.slice(0, start + body.length))?.[1] ?? '';
     changes.push({ start: start + body.length, end: start + body.length,
-      value: `${needsComma && lastValueEnd === body.length ? ',' : ''}\n${missing.map(name => `${closingIndent}  ${name}: ${requested.includes(name)},`).join('\n')}\n${closingIndent}` });
+      value: `${needsComma && lastValueEnd === body.length ? ',' : ''}\n${missing.map(name => `${closingIndent}  ${name}: ${selected[name]},`).join('\n')}\n${closingIndent}` });
   }
   let updated = text;
   for (const change of changes.sort((left, right) => right.start - left.start)) {
     updated = updated.slice(0, change.start) + change.value + updated.slice(change.end);
   }
-  writeFileSync(target, updated);
+  if (updated !== text) writeFileSync(target, updated);
+  return selected;
 }
 
 const showcaseDirectories = [
@@ -461,13 +497,14 @@ const showcaseDirectories = [
  * Remove only template-owned showcase and disabled-feature content selected
  * during initialization; project extensions inside those trees are preserved.
  */
-function removeTemplateContent(cwd, manifest, name) {
+function removeTemplateContent(cwd, manifest, name, preserve = []) {
   const normalized = name.replace(/\/$/, '');
+  if (preserve.includes(normalized)) return;
   const target = safePath(cwd, normalized);
   if (!existsSync(target)) return;
   const stat = lstatSync(target);
   if (stat.isDirectory()) {
-    for (const entry of readdirSync(target)) removeTemplateContent(cwd, manifest, `${normalized}/${entry}`);
+    for (const entry of readdirSync(target)) removeTemplateContent(cwd, manifest, `${normalized}/${entry}`, preserve);
     if (!readdirSync(target).length) rmdirSync(target);
   } else if (stat.isFile() && owner(manifest, normalized) === 'template') {
     unlinkSync(target);
@@ -499,18 +536,26 @@ function pruneInitContent(cwd, manifest, features, noExamples) {
     for (const prefix of rules.prefixes ?? []) {
       for (const name of expandPrefix(cwd, prefix)) removeTemplateContent(cwd, manifest, name);
     }
+    for (const item of manifest.examples.filter(example => example.feature === feature)) {
+      const source = safePath(cwd, item.source);
+      if (!existsSync(source)) continue;
+      if (!lstatSync(source).isFile()) throw new Error(`Unsupported feature example source: ${item.source}`);
+      if (item.source.endsWith('.csv')) {
+        const header = readFileSync(source, 'utf8').split(/\r?\n/, 1)[0];
+        writeFileSync(source, `${header}\n`);
+        console.log(`Reset ${item.source} to its header.`);
+      } else {
+        unlinkSync(source);
+        console.log(`Removed ${item.source}.`);
+      }
+    }
   }
-  if (noExamples) for (const prefix of showcaseDirectories) {
-    for (const name of expandPrefix(cwd, prefix)) removeTemplateContent(cwd, manifest, name);
-  }
-  if (noExamples || features?.glossary === false) {
-    const name = 'packages/web/src/content/site.glossary.csv';
-    const target = safePath(cwd, name);
-    if (existsSync(target)) {
-      const content = readFileSync(target, 'utf8');
-      const header = content.split(/\r?\n/, 1)[0];
-      writeFileSync(target, `${header}\n`);
-      console.log(`Reset ${name} to its header.`);
+  if (noExamples) {
+    const preserve = manifest.examples
+      .filter(item => item.feature && features?.[item.feature] !== false)
+      .flatMap(item => [item.source, item.example]);
+    for (const prefix of showcaseDirectories) {
+      for (const name of expandPrefix(cwd, prefix)) removeTemplateContent(cwd, manifest, name, preserve);
     }
   }
 }
@@ -520,7 +565,7 @@ function pruneInitContent(cwd, manifest, features, noExamples) {
  * Parse the supported command options and provide a guided alternative using
  * only Node's built-in readline API. Wizard defaults mirror non-interactive use.
  */
-const usage = 'Usage: init [--url URL] [--features all|none|KEYS] [--no-examples] | pull [--branch NAME] | push [--branch NAME] [--worktree PATH] [--publish] [--keep-worktree]';
+const usage = 'Usage: init [--url URL] [--features all|none|KEYS] [--without-features KEYS] [--no-examples] | pull [--branch NAME] | push [--branch NAME] [--worktree PATH] [--publish] [--keep-worktree]';
 
 function parseArgs(args) {
   const command = args.shift();
@@ -532,10 +577,10 @@ function parseArgs(args) {
       options[key] = true;
       continue;
     }
-    if (!['--url', '--branch', '--worktree', '--features'].includes(key) || !args.length || args[0].startsWith('--') || options[key]) throw new Error(`Invalid option: ${key}`);
+    if (!['--url', '--branch', '--worktree', '--features', '--without-features'].includes(key) || !args.length || args[0].startsWith('--') || options[key]) throw new Error(`Invalid option: ${key}`);
     options[key] = args.shift();
   }
-  const allowed = { init: ['--url', '--features', '--no-examples'], pull: ['--branch'], push: ['--branch', '--worktree', '--publish', '--keep-worktree'] };
+  const allowed = { init: ['--url', '--features', '--without-features', '--no-examples'], pull: ['--branch'], push: ['--branch', '--worktree', '--publish', '--keep-worktree'] };
   if (!allowed[command] || Object.keys(options).some(option => !allowed[command].includes(option))) throw new Error(usage);
   return { command, options };
 }
@@ -547,11 +592,11 @@ function checkExamples(cwd, sourceTree, manifest, manifests, features) {
   const projectHashes = new Set([...sourceTree]
     .filter(([name]) => !(name === projectManifestName && emptyProject) && owner(manifest, name) === 'project')
     .map(([, entry]) => entry.hash));
-  for (const { source, example } of manifest.examples) {
+  for (const { source, example, allowIdentical } of manifest.examples) {
     if (featureDisabled(manifests, features, source) || featureDisabled(manifests, features, example)) continue;
     const entry = sourceTree.get(example);
     if (!entry) throw new Error(`Missing tracked example ${example}; run init, sanitize and commit it`);
-    if (projectHashes.has(entry.hash)) throw new Error(`Example ${example} matches project-owned content; sanitize before pushing`);
+    if (allowIdentical !== true && projectHashes.has(entry.hash)) throw new Error(`Example ${example} matches project-owned content; sanitize before pushing`);
   }
 }
 
@@ -600,6 +645,8 @@ export async function runInteractive(cwd = process.cwd(), input = process.stdin,
       if (featureSpec && featureSpec.toLowerCase() !== 'keep') {
         argumentsList.push('--features', featureSpec.split(',').map(key => key.trim()).join(','));
       }
+      const withoutSpec = await promptWithDefault(readline, 'Features to disable (comma-separated keys; Enter keeps defaults)', '');
+      if (withoutSpec) argumentsList.push('--without-features', withoutSpec.split(',').map(key => key.trim()).join(','));
       if (await promptYesNo(readline, 'Remove showcase examples?', true)) argumentsList.push('--no-examples');
     } else {
       const defaultBranch = resolveDefaultBranch(cwd, command);
@@ -649,9 +696,8 @@ export async function main(argv = process.argv.slice(2), cwd = process.cwd()) {
       bootstrap(root, { ...manifest, examples: [configExample], bootstrapFiles: [] });
     }
     let features = await loadFeatures(root, manifest);
-    if (options['--features'] !== undefined) {
-      selectFeatures(root, manifest, features, options['--features']);
-      features = await loadFeatures(root, manifest);
+    if (options['--features'] !== undefined || options['--without-features'] !== undefined) {
+      features = selectFeatures(root, manifest, features, options['--features'], options['--without-features']);
     }
     bootstrap(root, manifest, false, features);
     manifest = manifestInWorktree(root);
