@@ -1,0 +1,67 @@
+---
+unit: '1.2'
+title: Componentes interativos de Markdoc
+description: Exemplos de etiquetas genéricas e dos seus atributos.
+---
+
+## Organização e multimédia
+
+{% columns %}
+{% column %}
+O Markdoc permite componentes interativos reutilizáveis.
+
+{% flag country="eu" /%} Uma bandeira pode acompanhar o texto.
+
+{% notranslate %}SABIEN Astro Template{% /notranslate %}
+{% /column %}
+{% column %}
+{% imageContainer title="Uma ilustração simples de um documento" width=400 height=240 %}
+![Um documento com um título e três linhas](@admin-assets/images/example-showcase/document.png)
+{% /imageContainer %}
+{% /column %}
+{% /columns %}
+
+## Apresentação e questionário
+
+{% slideshow %}
+{% slide title="Bem-vindo" align="center" %}
+Usa os controlos para explorar os diapositivos.
+
+{% decisionButton targetSlide=2 %}Ir para o próximo diapositivo{% /decisionButton %}
+{% /slide %}
+{% slide title="Escolhe um cartão" align="left" %}
+Para uma atividade em grupo, imprime e recorta estes cartões.
+
+{% columns %}
+{% column %}
+{% flashcard icon="A" color="#24527a" %}Redigir{% /flashcard %}
+{% /column %}
+{% column %}
+{% flashcard icon="B" color="#587d35" %}Rever{% /flashcard %}
+{% /column %}
+{% /columns %}
+{% /slide %}
+{% quiz cover=false %}
+{% question prompt="O que valida os metadados do curso?" answers=[{text: "O esquema partilhado", isCorrect: true, explanation: "A coleção usa o esquema de curso partilhado."}, {text: "O leitor de vídeo", isCorrect: false}] /%}
+{% /quiz %}
+{% /slideshow %}
+
+## Jogos
+
+Ordena os passos de publicação:
+
+{% orderGame items=[{text: "Redigir o conteúdo"}, {text: "Rever o conteúdo"}, {text: "Publicar o site"}] /%}
+
+Associa cada conceito à sua função:
+
+{% matchingGame pairs=[{leftText: "Markdoc", rightText: "Formato de edição"}, {leftText: "Astro", rightText: "Gerador de sites"}] /%}
+
+## Reflexão
+
+{% activity contextForAI="Dá feedback construtivo sobre a melhoria de acessibilidade proposta." %}
+Como poderias tornar uma imagem acessível?
+
+{% textInput label="A tua melhoria de acessibilidade" maxCharacters=300 /%}
+{% /activity %}
+
+O feedback de IA requer um serviço configurado; o campo também pode servir para escrever uma resposta.

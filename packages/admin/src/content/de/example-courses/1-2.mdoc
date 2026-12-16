@@ -1,0 +1,67 @@
+---
+unit: '1.2'
+title: Interaktive Markdoc-Komponenten
+description: Beispiele für allgemeine Tags und ihre Attribute.
+---
+
+## Layout und Medien
+
+{% columns %}
+{% column %}
+Markdoc unterstützt wiederverwendbare interaktive Komponenten.
+
+{% flag country="eu" /%} Eine Flagge kann den Text begleiten.
+
+{% notranslate %}SABIEN Astro Template{% /notranslate %}
+{% /column %}
+{% column %}
+{% imageContainer title="Eine einfache Darstellung eines Dokuments" width=400 height=240 %}
+![Ein Dokument mit einer Überschrift und drei Zeilen](@admin-assets/images/example-showcase/document.png)
+{% /imageContainer %}
+{% /column %}
+{% /columns %}
+
+## Präsentation und Quiz
+
+{% slideshow %}
+{% slide title="Willkommen" align="center" %}
+Erkunde die Folien mit den Navigationsschaltflächen.
+
+{% decisionButton targetSlide=2 %}Zur nächsten Folie{% /decisionButton %}
+{% /slide %}
+{% slide title="Wähle eine Karte" align="left" %}
+Drucke diese Karten für eine Gruppenaktivität aus und schneide sie aus.
+
+{% columns %}
+{% column %}
+{% flashcard icon="A" color="#24527a" %}Entwerfen{% /flashcard %}
+{% /column %}
+{% column %}
+{% flashcard icon="B" color="#587d35" %}Prüfen{% /flashcard %}
+{% /column %}
+{% /columns %}
+{% /slide %}
+{% quiz cover=false %}
+{% question prompt="Was prüft die Kursmetadaten?" answers=[{text: "Das gemeinsame Schema", isCorrect: true, explanation: "Die Sammlung verwendet das gemeinsame Kursschema."}, {text: "Der Videoplayer", isCorrect: false}] /%}
+{% /quiz %}
+{% /slideshow %}
+
+## Spiele
+
+Bringe die Schritte zur Veröffentlichung in die richtige Reihenfolge:
+
+{% orderGame items=[{text: "Inhalt entwerfen"}, {text: "Inhalt prüfen"}, {text: "Website veröffentlichen"}] /%}
+
+Ordne jedem Begriff seine Funktion zu:
+
+{% matchingGame pairs=[{leftText: "Markdoc", rightText: "Format zur Inhaltserstellung"}, {leftText: "Astro", rightText: "Website-Generator"}] /%}
+
+## Reflexion
+
+{% activity contextForAI="Gib unterstützendes Feedback zum vorgeschlagenen Beitrag zur Barrierefreiheit." %}
+Wie könntest du ein Bild barrierefrei machen?
+
+{% textInput label="Dein Vorschlag für mehr Barrierefreiheit" maxCharacters=300 /%}
+{% /activity %}
+
+KI-Feedback benötigt einen eingerichteten Dienst. Das Textfeld kann auch für einen Antwortentwurf genutzt werden.

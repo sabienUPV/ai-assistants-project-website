@@ -199,6 +199,52 @@ test('manifest schemas and parsers accept valid and reject malformed rules', () 
   }
 });
 
+test('wildcards are whole prefix segments only in both schemas and parsers', () => {
+  const { validateTemplate, validateProject } = schemaValidators();
+  for (const prefix of ['content/*/examples/', '*/nested/*/']) {
+    const value = { ...syntheticManifest, templatePrefixes: [prefix], projectPrefixes: [prefix], features: { optional: { prefixes: [prefix] } } };
+    const project = { projectPaths: [], projectPrefixes: [prefix], bootstrapFiles: [] };
+    assert.equal(validateTemplate(value), true, JSON.stringify(validateTemplate.errors));
+    assert.doesNotThrow(() => parseManifest(JSON.stringify(value)));
+    assert.equal(validateProject(project), true, JSON.stringify(validateProject.errors));
+    assert.doesNotThrow(() => mergeProjectManifest(value, JSON.stringify(project)));
+  }
+  for (const prefix of ['content/en*/', 'content/**/', 'content//examples/', 'content/*']) {
+    const value = { ...syntheticManifest, templatePrefixes: [prefix] };
+    const project = { projectPaths: [], projectPrefixes: [prefix], bootstrapFiles: [] };
+    assert.equal(validateTemplate(value), false, prefix);
+    assert.throws(() => parseManifest(JSON.stringify(value)), /invalid/i);
+    assert.equal(validateProject(project), false, prefix);
+    assert.throws(() => mergeProjectManifest(syntheticManifest, JSON.stringify(project)), /invalid/i);
+  }
+  for (const value of [
+    { ...syntheticManifest, templatePaths: ['content/*/file'] },
+    { ...syntheticManifest, features: { optional: { paths: ['content/*/file'] } } },
+    { ...syntheticManifest, bootstrapFiles: [{ path: 'content/*/file', content: '' }] },
+  ]) {
+    assert.equal(validateTemplate(value), false);
+    assert.throws(() => parseManifest(JSON.stringify(value)), /invalid/i);
+  }
+});
+
+test('wildcard ownership prefers depth and literal segments, then project ties', () => {
+  const rules = {
+    ...syntheticManifest,
+    templatePrefixes: ['content/*/examples/', 'tie/*/examples/', 'depth/*/examples/'],
+    projectPrefixes: ['content/en/examples/', 'content/*/', 'tie/*/examples/', 'depth/en/'],
+  };
+  for (const [name, expected] of [
+    ['content/en/examples/file', 'project'],
+    ['content/es/examples/file', 'template'],
+    ['content/es/other/file', 'project'],
+    ['content/a/b/examples/file', 'project'],
+    ['tie/fr/examples/file', 'project'],
+    ['depth/en/examples/file', 'template'],
+  ]) assert.equal(owner(rules, name), expected, name);
+  const reverse = { ...rules, templatePrefixes: ['content/en/examples/'], projectPrefixes: ['content/*/examples/'] };
+  assert.equal(owner(reverse, 'content/en/examples/file'), 'template');
+});
+
 function configureFeature(f, enabled = false) {
   const m = JSON.parse(readFileSync(path.join(f.upstream, 'template.manifest.json')));
   m.siteConfigPath = 'config.ts';
@@ -240,8 +286,8 @@ function setupShowcase(f) {
     ...syntheticManifest,
     siteConfigPath: 'packages/core/src/site.config.ts',
     templatePrefixes: [
-      'packages/admin/src/content/en/example-courses/',
-      'packages/admin/src/content/en/example-posts/',
+      'packages/admin/src/content/*/example-courses/',
+      'packages/admin/src/content/*/example-posts/',
       'packages/admin/src/assets/images/example-showcase/',
       'packages/web/src/content/example-ai-solutions/',
       'packages/web/src/pages/[locale]/ai-solutions/',
@@ -253,7 +299,7 @@ function setupShowcase(f) {
       { source: 'project.manifest.json', example: 'project.manifest.example.json' },
     ],
     features: {
-      courses: { prefixes: ['packages/admin/src/content/en/example-courses/'] },
+      courses: { prefixes: ['packages/admin/src/content/*/example-courses/'] },
       glossary: { paths: ['packages/web/src/pages/[locale]/glossary.astro'] },
       aiSolutions: { prefixes: ['packages/web/src/pages/[locale]/ai-solutions/', 'packages/web/src/content/example-ai-solutions/'] },
       easyRead: {}, arasaac: {}, analytics: {},
@@ -288,6 +334,9 @@ function setupShowcase(f) {
     'packages/web/src/pages/[locale]/glossary.astro',
   ];
   for (const sample of samples) put(f.project, sample, 'sample\n');
+  for (const locale of ['es', 'fr']) {
+    for (const kind of ['courses', 'posts']) put(f.project, `packages/admin/src/content/${locale}/example-${kind}/example.mdoc`, 'sample\n');
+  }
   return samples;
 }
 
@@ -312,6 +361,10 @@ for (const [spec, enabled] of [
       ['aiSolutions', 'packages/web/src/pages/[locale]/ai-solutions/index.astro'],
       ['aiSolutions', 'packages/web/src/content/example-ai-solutions/ai-solutions_en.csv'],
     ]) assert.equal(existsSync(path.join(f.project, name)), enabled.includes(feature), name);
+    for (const locale of ['es', 'fr']) {
+      assert.equal(existsSync(path.join(f.project, `packages/admin/src/content/${locale}/example-courses/example.mdoc`)), enabled.includes('courses'));
+      assert.equal(existsSync(path.join(f.project, `packages/admin/src/content/${locale}/example-posts/example.mdoc`)), true);
+    }
     assert.equal(readFileSync(path.join(f.project, 'packages/web/src/content/site.glossary.csv'), 'utf8'),
       enabled.includes('glossary') ? 'id,term_en\nexample,Example\n' : 'id,term_en\n');
   }));
@@ -342,7 +395,7 @@ test('init writes missing defaulted features into an inline features object', ()
 
 test('init preserves project-owned files within disabled feature directories', () => withFixture(f => {
   setupShowcase(f);
-  const projectFile = 'packages/web/src/pages/[locale]/ai-solutions/custom.astro';
+  const projectFile = 'packages/admin/src/content/fr/example-courses/custom.mdoc';
   const project = JSON.parse(readFileSync(path.join(f.project, 'project.manifest.json'), 'utf8'));
   project.projectPaths.push(projectFile);
   put(f.project, 'project.manifest.json', JSON.stringify(project));
@@ -352,12 +405,42 @@ test('init preserves project-owned files within disabled feature directories', (
   assert.equal(readFileSync(path.join(f.project, projectFile), 'utf8'), 'project content\n');
 }));
 
+test('pull filters wildcard feature paths for all locales', () => withFixture(f => {
+  const m = JSON.parse(readFileSync(path.join(f.upstream, 'template.manifest.json')));
+  m.siteConfigPath = 'config.ts';
+  m.templatePrefixes = ['content/*/examples/'];
+  m.projectPrefixes.push('content/');
+  m.features = { optional: { prefixes: ['content/*/examples/'] } };
+  put(f.upstream, 'template.manifest.json', JSON.stringify(m));
+  put(f.upstream, 'config.ts', 'export const siteConfig = { features: { optional: true } };\n');
+  for (const locale of ['en', 'fr']) put(f.upstream, `content/${locale}/examples/sample.txt`, 'sample\n');
+  commit(f.upstream, 'add wildcard feature');
+  publish(f);
+  git(f.project, 'pull', '--ff-only', 'template', 'main');
+  put(f.project, 'config.ts', 'export const siteConfig = { features: { optional: false } };\n');
+  commit(f.project, 'disable wildcard feature');
+  const result = sync(f.project, 'pull', '--branch', 'prune-wildcard');
+  assert.equal(result.status, 0, result.stderr);
+  for (const locale of ['en', 'fr']) {
+    assert.equal(existsSync(path.join(f.project, `content/${locale}/examples/sample.txt`)), false);
+  }
+}));
+
 test('init without examples keeps project extensions and removes only showcase content', () => withFixture(f => {
   const samples = setupShowcase(f);
+  const projectFile = 'packages/admin/src/content/fr/example-posts/custom.mdoc';
+  const project = JSON.parse(readFileSync(path.join(f.project, 'project.manifest.json'), 'utf8'));
+  project.projectPaths.push(projectFile);
+  put(f.project, 'project.manifest.json', JSON.stringify(project));
+  put(f.project, projectFile, 'project content\n');
   const result = sync(f.project, 'init', '--no-examples');
   assert.equal(result.status, 0, result.stderr);
   for (const name of samples.slice(0, 4)) assert.equal(existsSync(path.join(f.project, name)), false, name);
   for (const name of samples.slice(4)) assert.equal(existsSync(path.join(f.project, name)), true, name);
+  for (const locale of ['es', 'fr']) for (const kind of ['courses', 'posts']) {
+    assert.equal(existsSync(path.join(f.project, `packages/admin/src/content/${locale}/example-${kind}/example.mdoc`)), false);
+  }
+  assert.equal(readFileSync(path.join(f.project, projectFile), 'utf8'), 'project content\n');
   for (const { source } of JSON.parse(readFileSync(path.join(f.project, 'template.manifest.json'))).examples) {
     assert.equal(existsSync(path.join(f.project, source)), true, source);
   }
