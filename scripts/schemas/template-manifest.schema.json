@@ -22,7 +22,9 @@
         "type": "object", "additionalProperties": false,
         "properties": {
           "source": { "$ref": "project-manifest.schema.json#/definitions/path", "description": "Project-owned extension path." },
-          "example": { "$ref": "project-manifest.schema.json#/definitions/path", "description": "Template-owned sanitized example path." }
+          "example": { "$ref": "project-manifest.schema.json#/definitions/path", "description": "Template-owned sanitized example path." },
+          "feature": { "type": "string", "minLength": 1, "description": "Optional feature that controls this example pair." },
+          "allowIdentical": { "type": "boolean", "default": false, "description": "Allow this example to match project-owned content during push." }
         },
         "required": ["source", "example"]
       }
@@ -34,7 +36,9 @@
         "description": "Exclusive paths omitted when this feature is disabled.",
         "properties": {
           "paths": { "type": "array", "items": { "$ref": "project-manifest.schema.json#/definitions/path" }, "uniqueItems": true, "description": "Exact paths exclusive to this feature." },
-          "prefixes": { "type": "array", "items": { "$ref": "project-manifest.schema.json#/definitions/prefix" }, "uniqueItems": true, "description": "Exclusive directory prefixes ending in a slash." }
+          "prefixes": { "type": "array", "items": { "$ref": "project-manifest.schema.json#/definitions/prefix" }, "uniqueItems": true, "description": "Exclusive directory prefixes ending in a slash." },
+          "inSiteConfig": { "type": "boolean", "default": true, "description": "Whether this feature is configured through siteConfig.features." },
+          "default": { "type": "boolean", "default": true, "description": "Default selection for features not configured in siteConfig." }
         }
       }
     }
