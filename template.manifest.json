@@ -80,6 +80,10 @@
     "glossary": {
       "paths": ["packages/web/src/pages/[locale]/glossary.astro"]
     },
+    "githubPages": {
+      "inSiteConfig": false,
+      "default": true
+    },
     "analytics": {},
     "easyRead": {}
   },
@@ -118,7 +122,13 @@
     },
     {
       "source": "packages/web/src/content/site.glossary.csv",
-      "example": "packages/web/src/content/site.glossary.example.csv"
+      "example": "packages/web/src/content/site.glossary.example.csv",
+      "feature": "glossary"
+    },
+    {
+      "source": ".github/workflows/astro.yml",
+      "example": ".github/workflow-templates/astro.yml",
+      "feature": "githubPages"
     },
     {
       "source": "packages/web/src/content/site.translations.csv",

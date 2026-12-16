@@ -27,6 +27,9 @@ Only registered examples or explicit template rules override `site.*` ownership;
 an unregistered `.example.` filename has no special status. Basename rules apply
 only when no directory prefix matches, so explicitly protect project extensions
 inside template directories with exact paths or more specific project prefixes.
+An `examples[]` entry may set `feature` to a key in `features`; initialization
+then creates its source only while that feature is enabled, and disabled-feature
+pulls skip both paths in the pair.
 `defaultOwner` accepts `project` (fail-closed: unlisted paths are protected) or
 `template` (unlisted paths are shared). This repository uses `project`; review
 and explicitly list new shared root files and directories in the template manifest.
@@ -85,7 +88,8 @@ npm run template:init -- --features courses,glossary --no-examples
 ```
 
 Choose the features you need; `all` may require additional service settings.
-Review initialization's deletions and glossary reset, configure your site,
+Review initialization's deletions and any reset of disabled feature data,
+configure your site,
 replace the root README with the project README, and commit before pushing:
 
 ```sh
@@ -229,21 +233,31 @@ commit, merge into `main`, and remove the temporary branch:
 
 The template manifest's `features` map names exclusive paths and directory prefixes
 for boolean flags in `siteConfig.features`; empty entries indicate that the
-feature's implementation is shared and cannot safely be omitted. Site settings
-are loaded from `siteConfigPath` with Node 24's TypeScript support. If that file
-is absent, as in minimal fixtures, filtering is not applied; invalid configuration
-or import errors stop the operation.
+feature's implementation is shared and cannot safely be omitted. By default,
+feature flags come from `siteConfig.features`; set `inSiteConfig: false` for an
+infrastructure feature that is selected independently, and optionally set its
+`default` value (defaults to `true`). Such features do not require reading or
+writing `site.config.ts`. Site settings are loaded from `siteConfigPath` with
+Node 24's TypeScript support. If that file is absent, as in minimal fixtures,
+site-config feature filtering is not applied; invalid configuration or import
+errors stop the operation.
 
 On `init`, disabled feature paths are excluded from example and default-file
 bootstrapping and existing template-owned feature files are removed. A disabled
-glossary also resets the project glossary CSV to its header. Project-owned files
-inside feature directories are preserved. On `pull`, disabled template-owned files are not added; previously
+feature-scoped example also prunes its initialized source; CSV sources retain
+their header row. Project-owned files inside feature directories are preserved.
+On `pull`, disabled template-owned files and feature-scoped example pairs are not added; previously
 tracked files are removed only if unchanged from the merge base. Local changes
 conflict rather than being discarded. When enabled, missing feature files are
 restored from the template even if upstream has not changed since the merge base.
 On `push`, disabled feature paths are ignored entirely, including deletions;
 enabled paths follow the normal synchronization rules. Feature rules never
 override current project ownership.
+
+`githubPages` is an infrastructure feature (`inSiteConfig: false`) enabled by
+default. Its sanitized workflow example at `.github/workflow-templates/astro.yml`
+initializes `.github/workflows/astro.yml`; disable it with `--without githubPages`
+or omit it from a `--features` selection.
 
 ARASAAC's optional renderer, logo and sync script can be omitted. Its Markdoc
 tag definition remains shared because the project extension is loaded by Astro's
@@ -260,7 +274,7 @@ contain ARASAAC tags and cannot be built with ARASAAC disabled.
 Run from the repository root with Node.js 24, Git, and npm:
 
 ```text
-node scripts/template-sync.mjs init [--url URL] [--features all|none|KEYS] [--no-examples]
+node scripts/template-sync.mjs init [--url URL] [--features all|none|KEYS] [--without KEYS] [--no-examples]
 node scripts/template-sync.mjs pull [--branch NAME]
 node scripts/template-sync.mjs push [--branch NAME] [--worktree PATH] [--publish] [--keep-worktree]
 node scripts/template-sync.mjs [--interactive]
@@ -277,12 +291,16 @@ non-interactive environment, invoke an explicit command instead.
 `TEMPLATE_REMOTE_URL`; it never guesses a URL or overwrites a different remote.
 Pass `--features all`, `--features none`, or a comma-separated list such as
 `--features courses,glossary` to set every feature explicitly. The config must
-contain a literal `features` object with boolean literal properties. Without
-this option the existing settings are retained. Pass `--no-examples` to remove
-the template-owned example courses, posts, showcase images and AI-solutions
-dataset, and reset the project glossary to its header. Project extension files
-remain in place. These removals and the glossary reset also affect existing content
-in those paths, so review the working tree before running initialization.
+contain a literal `features` object with boolean literal properties for
+site-config features. `--without feature[,feature...]` disables only the named
+features; it can be combined with `--features`. Infrastructure features with
+`inSiteConfig: false` are selected without modifying `site.config.ts`.
+Without these options, site-config values are retained and infrastructure
+features use their manifest `default`. Pass `--no-examples` to remove the
+template-owned example courses, posts, showcase images and AI-solutions dataset.
+It does not remove enabled feature-scoped examples; disabled features are still
+pruned. Project extension files remain in place. Review the working tree before
+running initialization because these removals affect existing showcase content.
 `all` also enables services such as analytics: configure their required
 project settings before building or publishing.
 For each configured pair it copies the existing file to the missing one, never

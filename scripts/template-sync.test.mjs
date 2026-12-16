@@ -170,6 +170,14 @@ test('manifest schemas and parsers accept valid and reject malformed rules', () 
     assert.equal(validateTemplate(value), true, JSON.stringify(validateTemplate.errors));
     assert.equal(parseManifest(JSON.stringify(value)).defaultOwner, defaultOwner);
   }
+  assert.equal(validateTemplate({
+    ...template,
+    examples: [{ source: 'source.txt', example: 'source.example.txt', feature: 'optional' }],
+    features: { optional: { inSiteConfig: false, default: false } },
+  }), true);
+  assert.equal(validateTemplate({ ...template, examples: [{ source: 'source.txt', example: 'source.example.txt', feature: '' }] }), false);
+  assert.equal(validateTemplate({ ...template, features: { optional: { inSiteConfig: 'false' } } }), false);
+  assert.equal(validateTemplate({ ...template, features: { optional: { default: 'true' } } }), false);
   assert.equal(validateTemplate({ ...template, defaultOwner: 'other' }), false);
   assert.throws(() => parseManifest(JSON.stringify({ ...template, defaultOwner: 'other' })), /invalid/i);
   assert.equal(validateProject({ projectPaths: [], projectPrefixes: ['bad'], bootstrapFiles: [] }), false);
@@ -295,7 +303,7 @@ function setupShowcase(f) {
     templatePaths: ['packages/web/src/pages/[locale]/glossary.astro'],
     examples: [
       { source: 'packages/core/src/site.config.ts', example: 'packages/core/src/site.config.example.ts' },
-      { source: 'packages/web/src/content/site.glossary.csv', example: 'packages/web/src/content/site.glossary.example.csv' },
+      { source: 'packages/web/src/content/site.glossary.csv', example: 'packages/web/src/content/site.glossary.example.csv', feature: 'glossary' },
       { source: 'project.manifest.json', example: 'project.manifest.example.json' },
     ],
     features: {
@@ -339,6 +347,61 @@ function setupShowcase(f) {
   }
   return samples;
 }
+
+function addInfrastructureExample(f, featureDefault = true) {
+  const manifestPath = path.join(f.project, 'template.manifest.json');
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  manifest.features = { githubPages: { inSiteConfig: false, default: featureDefault } };
+  manifest.examples.push({
+    source: '.github/workflows/astro.yml',
+    example: '.github/workflow-templates/astro.yml',
+    feature: 'githubPages',
+  });
+  manifest.examples.push({
+    source: 'packages/web/src/content/example-ai-solutions/github-pages.csv',
+    example: 'packages/web/src/content/example-ai-solutions/github-pages.example.csv',
+    feature: 'githubPages',
+  });
+  put(f.project, 'template.manifest.json', JSON.stringify(manifest));
+  put(f.project, '.github/workflow-templates/astro.yml', 'generic workflow\n');
+  put(f.project, 'packages/web/src/content/example-ai-solutions/github-pages.example.csv', 'id,name\n');
+}
+
+test('init materializes enabled infrastructure examples without editing site config, including no-examples', () => withFixture(f => {
+  addInfrastructureExample(f);
+  const configPath = path.join(f.project, 'site.config.ts');
+  const config = readFileSync(configPath, 'utf8');
+  const result = sync(f.project, 'init', '--features', 'all', '--no-examples');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(path.join(f.project, '.github/workflows/astro.yml'), 'utf8'), 'generic workflow\n');
+  assert.equal(readFileSync(configPath, 'utf8'), config);
+  assert.equal(existsSync(path.join(f.project, '.github/workflow-templates/astro.yml')), true);
+  assert.equal(readFileSync(path.join(f.project, 'packages/web/src/content/example-ai-solutions/github-pages.csv'), 'utf8'), 'id,name\n');
+  assert.equal(existsSync(path.join(f.project, 'packages/web/src/content/example-ai-solutions/github-pages.example.csv')), true);
+}));
+
+test('init prunes disabled infrastructure examples selected by --features, --without, and defaults', () => withFixture(f => {
+  addInfrastructureExample(f);
+  put(f.project, '.github/workflows/astro.yml', 'existing workflow\n');
+  let result = sync(f.project, 'init', '--features', 'none');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(existsSync(path.join(f.project, '.github/workflows/astro.yml')), false);
+  assert.equal(existsSync(path.join(f.project, '.github/workflow-templates/astro.yml')), true);
+
+  put(f.project, '.github/workflows/astro.yml', 'existing workflow\n');
+  result = sync(f.project, 'init', '--without', 'githubPages');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(existsSync(path.join(f.project, '.github/workflows/astro.yml')), false);
+
+  const manifestPath = path.join(f.project, 'template.manifest.json');
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  manifest.features.githubPages.default = false;
+  put(f.project, manifestPath.slice(f.project.length + 1), JSON.stringify(manifest));
+  put(f.project, '.github/workflows/astro.yml', 'existing workflow\n');
+  result = sync(f.project, 'init');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(existsSync(path.join(f.project, '.github/workflows/astro.yml')), false);
+}));
 
 for (const [spec, enabled] of [
   ['none', []],
@@ -426,6 +489,30 @@ test('pull filters wildcard feature paths for all locales', () => withFixture(f 
   }
 }));
 
+test('pull skips feature-scoped example updates when the feature is disabled', () => withFixture(f => {
+  configureFeature(f, false);
+  const manifestPath = path.join(f.upstream, 'template.manifest.json');
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  manifest.examples.push({
+    source: 'feature-scoped/output.txt',
+    example: 'feature-scoped/example.txt',
+    feature: 'optional',
+  });
+  put(f.upstream, 'template.manifest.json', JSON.stringify(manifest));
+  put(f.upstream, 'feature-scoped/output.txt', 'initialized source\n');
+  put(f.upstream, 'feature-scoped/example.txt', 'example v1\n');
+  commit(f.upstream, 'add feature-scoped example');
+  publish(f);
+  git(f.project, 'pull', '--ff-only', 'template', 'main');
+
+  put(f.upstream, 'feature-scoped/example.txt', 'example v2\n');
+  commit(f.upstream, 'update feature-scoped example');
+  publish(f);
+  const result = sync(f.project, 'pull', '--branch', 'disabled-feature-example');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(existsSync(path.join(f.project, 'feature-scoped/example.txt')), false);
+}));
+
 test('init without examples keeps project extensions and removes only showcase content', () => withFixture(f => {
   const samples = setupShowcase(f);
   const projectFile = 'packages/admin/src/content/fr/example-posts/custom.mdoc';
@@ -444,7 +531,7 @@ test('init without examples keeps project extensions and removes only showcase c
   for (const { source } of JSON.parse(readFileSync(path.join(f.project, 'template.manifest.json'))).examples) {
     assert.equal(existsSync(path.join(f.project, source)), true, source);
   }
-  assert.equal(readFileSync(path.join(f.project, 'packages/web/src/content/site.glossary.csv'), 'utf8'), 'id,term_en\n');
+  assert.equal(readFileSync(path.join(f.project, 'packages/web/src/content/site.glossary.csv'), 'utf8'), 'id,term_en\nexample,Example\n');
 }));
 
 test('pull removes disabled unchanged files and restores them when enabled without upstream changes', () => withFixture(f => {
@@ -851,7 +938,7 @@ test('interactive wizard runs init with the default answers on simulated streams
     },
   });
   const wizard = runInteractive(f.project, input, output);
-  for (const answer of ['\n', '\n', '\n', '\n']) {
+  for (const answer of ['\n', '\n', '\n', '\n', '\n']) {
     input.write(answer);
     await new Promise(resolve => setTimeout(resolve, 20));
   }
@@ -859,6 +946,7 @@ test('interactive wizard runs init with the default answers on simulated streams
   input.end();
   assert.match(promptOutput, /1\. init[\s\S]*2\. pull[\s\S]*3\. push/);
   assert.match(promptOutput, /Available features:/);
+  assert.match(promptOutput, /Features to disable/);
   assert.match(promptOutput, /Remove showcase examples\? \(Y\/n\)/);
   assert.equal(existsSync(path.join(f.project, 'private', 'default.ts')), true);
 }));
