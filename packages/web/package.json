@@ -9,8 +9,6 @@
     "astro": "astro",
     "check": "astro check",
     "generate-icons": "node scripts/generate-icons.js",
-    "content:import-excel": "node scripts/site/import-content-from-excel-to-csv.js",
-    "extract-and-convert-eu-logos": "node scripts/site/extract-and-convert-eu-logos.js",
     "sync:arasaac": "node scripts/sync-arasaac.mjs"
   },
   "dependencies": {

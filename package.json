@@ -50,6 +50,8 @@
     "pptx:docker:bg": "docker compose --profile pptx up -d --build pptx",
     "pptx:docker:run": "docker compose --profile pptx run --rm pptx",
     "pptx:docker:logs": "docker compose --profile pptx logs -f pptx",
-    "pptx:docker:stop": "docker compose --profile pptx stop pptx"
+    "pptx:docker:stop": "docker compose --profile pptx stop pptx",
+    "content:import-excel": "cd packages/web && node scripts/site/import-content-from-excel-to-csv.js",
+    "extract-and-convert-eu-logos": "cd packages/web && node scripts/site/extract-and-convert-eu-logos.js"
   }
 }
