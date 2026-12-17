@@ -454,12 +454,19 @@ test('push recovery omits template merge and deletion already completed before f
       templateMainPushed: true,
       templateBranchDeleted: true,
       syncBaseRecorded: false,
-      localPushBranchDeleted: true,
+      localPushBranchDeleted: false,
       projectPushRequired: false,
+      worktree: 'C:\\project\\worktree',
+      worktreeRemoved: false,
+      worktreeKept: false,
     });
   } finally {
     console.error = originalError;
   }
   assert.match(recoveryText, /npm run template:sync-base/);
   assert.doesNotMatch(recoveryText, /fetch origin|switch main|merge --ff-only|push origin --delete/);
+  const cleanupIndex = recoveryText.indexOf('git worktree remove --force "C:\\project\\worktree"');
+  const branchDeleteIndex = recoveryText.indexOf('git branch -D published-branch');
+  assert.ok(cleanupIndex >= 0);
+  assert.ok(branchDeleteIndex > cleanupIndex);
 });

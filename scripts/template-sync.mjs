@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { registerHooks } from 'node:module';
 import { createInterface } from 'node:readline/promises';
+import { StringDecoder } from 'node:string_decoder';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -743,9 +745,10 @@ function validateTemplateCheckout(directory, expectedUrl) {
     throw new Error(`Template checkout does not exist: ${directory}`);
   }
   const checkout = gitTry(directory, 'rev-parse', '--show-toplevel');
+  if (checkout.status !== 0) throw new Error(`Not a Git checkout: ${directory}`);
   const checkoutPath = path.resolve(checkout.stdout.trim());
   const directoryPath = path.resolve(directory);
-  if (checkout.status !== 0 || (process.platform === 'win32'
+  if ((process.platform === 'win32'
     ? checkoutPath.toLowerCase() !== directoryPath.toLowerCase()
     : checkoutPath !== directoryPath)) {
     throw new Error(`Not a Git checkout: ${directory}`);
@@ -829,8 +832,8 @@ function preflightOriginPush(cwd, branch) {
   if (counts[1] > 0) throw new Error(`Branch ${branch} is behind its upstream; update it before pushing to origin`);
 }
 
-function deleteWorktree(root, worktree) {
-  rmSync(worktree, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
+async function deleteWorktree(root, worktree) {
+  await rm(worktree, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
   git(root, 'worktree', 'prune');
 }
 
@@ -845,6 +848,10 @@ export function printPushRecovery(templateDir, branch, projectBranch, completed 
     commands.push(`git -C "${templateDir}" push origin --delete ${branch}`);
   }
   if (!completed.syncBaseRecorded) commands.push('npm run template:sync-base');
+  if (completed.templateBranchDeleted && completed.worktree && !completed.worktreeRemoved && !completed.worktreeKept) {
+    commands.push(`git worktree remove --force "${completed.worktree}"`);
+    commands.push(`If Git cannot remove the worktree (for example, due to Windows MAX_PATH), remove or detach "${completed.worktree}" manually, then run git worktree prune.`);
+  }
   if (!completed.localPushBranchDeleted) commands.push(`git branch -D ${branch}`);
   if (completed.projectPushRequired !== false && !completed.projectBranchPushed) commands.push(`git push origin ${projectBranch}`);
   if (commands.length) {
@@ -852,7 +859,62 @@ export function printPushRecovery(templateDir, branch, projectBranch, completed 
   }
 }
 
-const ansiSequence = /\x1B(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1B\\)|[@-_])|\x9B[0-?]*[ -/]*[@-~]/g;
+const ansiSequence = /\x1B(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1B]*(?:\x07|\x1B\\)|[@-_])|\x9B[0-?]*[ -/]*[@-~]/g;
+
+const synchronizedFrame = frame => `\x1B[?2026h${frame}\x1B[?2026l`;
+
+function truncateColumns(text, columns) {
+  return [...text].slice(0, columns).join('');
+}
+
+export async function runTransientTask(label, operation, {
+  output = process.stdout,
+  successLabel = label,
+} = {}) {
+  const start = Date.now();
+  const tty = Boolean(output.isTTY && process.env.TERM !== 'dumb');
+  let interval;
+  let rendered = false;
+  let cleaned = false;
+  let previousFrame = '';
+  const elapsed = () => `${((Date.now() - start) / 1000).toFixed(1)}s`;
+  const paint = starting => {
+    if (!tty || cleaned) return;
+    const text = truncateColumns(`${label}... (${Math.floor((Date.now() - start) / 1000)}s)`, output.columns || 80);
+    if (rendered && text === previousFrame) return;
+    previousFrame = text;
+    rendered = true;
+    output.write(synchronizedFrame(`${starting ? '\x1B[?25l' : '\r'}${text}\x1B[K`));
+  };
+  const cleanup = result => {
+    if (cleaned) return;
+    cleaned = true;
+    clearInterval(interval);
+    if (tty) {
+      const clear = rendered ? '\r\x1B[K' : '';
+      output.write(synchronizedFrame(`${clear}\x1B[?25h\x1B[0m${result}\n`));
+    } else {
+      output.write(`${result}\n`);
+    }
+  };
+
+  if (tty) {
+    paint(true);
+    interval = setInterval(() => paint(false), 200);
+    interval.unref?.();
+  } else {
+    output.write(`${label}...\n`);
+  }
+
+  try {
+    const result = await operation();
+    cleanup(`✓ ${successLabel} (${elapsed()})`);
+    return result;
+  } catch (error) {
+    cleanup(`✗ ${label} (${elapsed()})`);
+    throw error;
+  }
+}
 
 export async function runTransientStep(label, command, args, {
   cwd,
@@ -865,14 +927,19 @@ export async function runTransientStep(label, command, args, {
   const colorPreview = tty && env.NO_COLOR === undefined;
   const captured = { stdout: [], stderr: [] };
   const preview = [];
-  let currentLine = '';
-  let pendingCarriageReturn = false;
+  const streams = {
+    stdout: { decoder: new StringDecoder('utf8'), currentLine: '', pendingCarriageReturn: false },
+    stderr: { decoder: new StringDecoder('utf8'), currentLine: '', pendingCarriageReturn: false },
+  };
   let renderedRows = 0;
+  let previousFrame = '';
+  let lastPaintAt = 0;
+  let lastElapsedSecond = -1;
   let repaintTimer;
   let elapsedTimer;
   let child;
   let interrupted;
-  let onInterrupt;
+  const interruptHandlers = {};
   let cleaned = false;
 
   const elapsed = () => `${((Date.now() - start) / 1000).toFixed(1)}s`;
@@ -882,56 +949,88 @@ export async function runTransientStep(label, command, args, {
     preview.push(clean);
     if (preview.length > 5) preview.shift();
   };
-  const clearBlock = () => {
-    if (renderedRows) output.write(`\x1B[${renderedRows}A\r\x1B[0J`);
-    renderedRows = 0;
+  const visiblePreview = () => {
+    const partials = Object.values(streams)
+      .map(state => state.currentLine.replace(ansiSequence, '').trimEnd())
+      .filter(line => line.trim());
+    return [...preview, ...partials].slice(-5);
   };
-  const cleanup = () => {
+  const removeInterruptHandlers = () => {
+    for (const [signal, handler] of Object.entries(interruptHandlers)) {
+      if (handler) process.removeListener(signal, handler);
+    }
+  };
+  const cleanup = result => {
     if (cleaned) return;
     cleaned = true;
     clearTimeout(repaintTimer);
     clearInterval(elapsedTimer);
-    clearBlock();
-    if (tty) output.write('\x1B[0m');
+    removeInterruptHandlers();
+    if (tty) {
+      const rows = renderedRows ? `\x1B[${renderedRows}A\r` : '';
+      const clearTail = renderedRows > 1 ? '\x1B[0J' : '';
+      output.write(synchronizedFrame(`${rows}\x1B[?25h\x1B[0m${result}\x1B[K\n${clearTail}`));
+    } else if (result) {
+      output.write(`${result}\n`);
+    }
+    renderedRows = 0;
   };
-  const paint = () => {
+  const paint = starting => {
     if (!tty) return;
-    clearBlock();
-    const header = `Running ${label}... (${Math.floor((Date.now() - start) / 1000)}s)`;
+    const header = truncateColumns(`Running ${label}... (${Math.floor((Date.now() - start) / 1000)}s)`, output.columns || 80);
     const width = Math.max(0, (output.columns || 80) - 4);
-    const lines = preview.map(line => {
+    const lines = visiblePreview().map(line => {
       const text = [...line.replace(ansiSequence, '').replace(/\t/g, '    ')].slice(0, width).join('');
       return `  ${colorPreview ? `\x1B[2m${text}\x1B[0m` : text}`;
     });
-    output.write(`${[header, ...lines].join('\n')}\n`);
+    const frameText = [header, ...lines].join('\n');
+    if (!starting && frameText === previousFrame) return;
+    previousFrame = frameText;
+    const rows = renderedRows ? `\x1B[${renderedRows}A\r` : '';
+    const body = [header, ...lines].map(line => `${line}\x1B[K\n`).join('');
+    const erase = 1 + lines.length < renderedRows ? '\x1B[0J' : '';
+    output.write(synchronizedFrame(`${starting ? '\x1B[?25l' : rows}${body}${erase}`));
     renderedRows = 1 + lines.length;
+    lastPaintAt = Date.now();
   };
   const schedulePaint = () => {
     if (!tty || cleaned || interrupted || repaintTimer) return;
+    const delay = Math.max(0, 50 - (Date.now() - lastPaintAt));
+    if (delay === 0) {
+      paint(false);
+      return;
+    }
     repaintTimer = setTimeout(() => {
       repaintTimer = undefined;
-      paint();
-    }, 90);
+      paint(false);
+    }, delay);
     repaintTimer.unref?.();
   };
-  const consume = chunk => {
-    for (const character of chunk) {
+  const consume = (stream, text) => {
+    const state = streams[stream];
+    for (const character of text) {
       if (character === '\n') {
-        addPreviewLine(currentLine);
-        currentLine = '';
-        pendingCarriageReturn = false;
+        addPreviewLine(state.currentLine);
+        state.currentLine = '';
+        state.pendingCarriageReturn = false;
       } else {
-        if (pendingCarriageReturn) currentLine = '';
-        pendingCarriageReturn = character === '\r';
-        if (character !== '\r') currentLine += character;
+        if (state.pendingCarriageReturn) state.currentLine = '';
+        state.pendingCarriageReturn = character === '\r';
+        if (character !== '\r') state.currentLine += character;
       }
     }
     schedulePaint();
   };
 
   if (tty) {
-    paint();
-    elapsedTimer = setInterval(paint, 1000);
+    paint(true);
+    elapsedTimer = setInterval(() => {
+      const second = Math.floor((Date.now() - start) / 1000);
+      if (second !== lastElapsedSecond) {
+        lastElapsedSecond = second;
+        paint(false);
+      }
+    }, 200);
     elapsedTimer.unref?.();
   } else {
     output.write(`Running ${label}...\n`);
@@ -942,49 +1041,46 @@ export async function runTransientStep(label, command, args, {
       child = spawn(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
       child.stdout.on('data', chunk => {
         captured.stdout.push(Buffer.from(chunk));
-        consume(chunk.toString());
+        consume('stdout', streams.stdout.decoder.write(chunk));
       });
       child.stderr.on('data', chunk => {
         captured.stderr.push(Buffer.from(chunk));
-        consume(chunk.toString());
+        consume('stderr', streams.stderr.decoder.write(chunk));
       });
       child.once('error', reject);
-      child.once('close', (code, signal) => resolve({ code, signal }));
-      onInterrupt = signal => {
-        interrupted = signal;
-        cleanup();
-        child.kill(signal);
-      };
-      process.once('SIGINT', onInterrupt);
-      process.once('SIGTERM', onInterrupt);
-      child.once('close', () => {
-        process.removeListener('SIGINT', onInterrupt);
-        process.removeListener('SIGTERM', onInterrupt);
+      child.once('close', (code, signal) => {
+        consume('stdout', streams.stdout.decoder.end());
+        consume('stderr', streams.stderr.decoder.end());
+        paint(false);
+        resolve({ code, signal });
       });
+      for (const signal of ['SIGINT', 'SIGTERM']) {
+        interruptHandlers[signal] = () => {
+          if (interrupted) return;
+          interrupted = signal;
+          child.kill(signal);
+        };
+        process.once(signal, interruptHandlers[signal]);
+      }
     });
-    if (pendingCarriageReturn || currentLine) addPreviewLine(currentLine);
+    for (const state of Object.values(streams)) {
+      if (state.currentLine) addPreviewLine(state.currentLine);
+    }
     if (interrupted) throw new Error(`Interrupted by ${interrupted}`);
     if (result.code !== 0) throw new Error(`Process exited with ${result.code ?? result.signal}`);
   } catch (error) {
-    if (onInterrupt) {
-      process.removeListener('SIGINT', onInterrupt);
-      process.removeListener('SIGTERM', onInterrupt);
+    cleanup(interrupted
+      ? `✗ ${label} (cancelled after ${elapsed()})`
+      : `✗ ${label} (${elapsed()})`);
+    if (!interrupted) {
+      const stdout = Buffer.concat(captured.stdout).toString();
+      const stderr = Buffer.concat(captured.stderr).toString();
+      if (stdout) output.write(stdout);
+      if (stderr) errorOutput.write(stderr);
     }
-    cleanup();
-    output.write(`✗ ${label} (${elapsed()})\n`);
-    const stdout = Buffer.concat(captured.stdout).toString();
-    const stderr = Buffer.concat(captured.stderr).toString();
-    if (stdout) output.write(stdout);
-    if (stderr) errorOutput.write(stderr);
     throw new Error(`${label} failed: ${error.message}`, { cause: error });
-  } finally {
-    if (onInterrupt) {
-      process.removeListener('SIGINT', onInterrupt);
-      process.removeListener('SIGTERM', onInterrupt);
-    }
-    cleanup();
   }
-  output.write(`✓ ${label} (${elapsed()})\n`);
+  cleanup(`✓ ${label} (${elapsed()})`);
 }
 
 async function recordSyncBase(root) {
@@ -1209,7 +1305,10 @@ export async function main(argv = process.argv.slice(2), cwd = process.cwd(), st
     : [npm, args];
   for (const args of [['ci'], ['run', 'check'], ['run', 'web:build'], ['run', 'admin:build']]) {
     const [command, commandArgs] = npmInvocation(args);
-    await runTransientStep(`npm ${args.join(' ')}`, command, commandArgs, { cwd: worktree });
+    const env = args[0] === 'ci' && process.stdout.isTTY && process.env.TERM !== 'dumb'
+      ? { ...process.env, npm_config_loglevel: 'info' }
+      : process.env;
+    await runTransientStep(`npm ${args.join(' ')}`, command, commandArgs, { cwd: worktree, env });
   }
   const after = git(worktree, 'diff', '--name-only', '-z').toString().split('\0').filter(Boolean);
   const staged = git(worktree, 'diff', '--cached', '--name-only', '-z').toString().split('\0').filter(Boolean);
@@ -1229,14 +1328,16 @@ export async function main(argv = process.argv.slice(2), cwd = process.cwd(), st
     if (publishOnly) {
       console.log(`Pushed ${branch} for review.\nIn the template checkout, merge this exact branch into main:\ngit fetch origin\ngit switch main\ngit merge --ff-only origin/${branch}\ngit push origin main\ngit push origin --delete ${branch}\nThen in this project:\nnpm run template:sync-base`);
       if (!options['--keep-worktree']) {
-        deleteWorktree(root, worktree);
+        await runTransientTask('Removing worktree', () => deleteWorktree(root, worktree), {
+          successLabel: 'Removed worktree',
+        });
         console.log(`Removed worktree at ${worktree}.`);
       } else {
         console.log(`Worktree retained at ${worktree} for review.`);
       }
       return;
     }
-    const recovery = { projectPushRequired: pushOrigin };
+    const recovery = { projectPushRequired: pushOrigin, worktree, worktreeRemoved: false, worktreeKept: false };
     try {
       git(templateDir, 'fetch', 'origin', '--prune');
       recovery.templateFetched = true;
@@ -1253,8 +1354,15 @@ export async function main(argv = process.argv.slice(2), cwd = process.cwd(), st
       recovery.templateBranchDeleted = true;
       await recordSyncBase(root);
       recovery.syncBaseRecorded = true;
-      if (options['--keep-worktree']) git(worktree, 'switch', '--detach');
-      else deleteWorktree(root, worktree);
+      if (options['--keep-worktree']) {
+        git(worktree, 'switch', '--detach');
+        recovery.worktreeKept = true;
+      } else {
+        await runTransientTask('Removing worktree', () => deleteWorktree(root, worktree), {
+          successLabel: 'Removed worktree',
+        });
+        recovery.worktreeRemoved = true;
+      }
       git(root, 'branch', '-D', branch);
       recovery.localPushBranchDeleted = true;
       if (pushOrigin) git(root, 'push', 'origin', startingBranch);
