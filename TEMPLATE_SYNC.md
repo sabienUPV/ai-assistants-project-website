@@ -197,26 +197,41 @@ Commit your changes on the project's `main` branch first, then run:
   $PSNativeCommandUseErrorActionPreference = $true
 
   $projectDir = (Get-Location).Path
-  $templateDir = Resolve-Path (Join-Path $projectDir "..\sabien-astro-template")
+  $templatePath = Join-Path $projectDir "..\sabien-astro-template"
+  if (-not (Test-Path -LiteralPath $templatePath -PathType Container)) { throw "Template checkout not found: $templatePath" }
+  $templateDir = (Resolve-Path -LiteralPath $templatePath).Path
+
+  if ((git branch --show-current).Trim() -ne "main") { throw "Run this recipe from the project's main branch" }
+  if ((git remote) -notcontains "template") { throw "The template remote is not configured" }
+  if (git -C $templateDir status --porcelain) { throw "The template checkout has uncommitted changes" }
+  git fetch origin
+  if ([int](git rev-list --count main..origin/main) -gt 0) { throw "Local main is behind origin/main; update it first" }
 
   # 1. Validate, commit, and publish template-owned changes to a new template-push-* branch
+  # For multiple project commits, use: npm run template:push -- --publish -m "Describe the improvement"
   npm run template:push -- --publish
 
   # 2. Merge the published branch into template main and delete the remote branch
-  Set-Location $templateDir
-  git fetch origin --prune
-  $pushedBranch = (git branch -r --list "origin/template-push-*" --sort=-committerdate | Select-Object -First 1).Trim() -replace '^origin/', ''
-  if (-not $pushedBranch) { throw "No template-push-* branch found on origin" }
-  git switch main
-  git merge --ff-only origin/main
-  git merge --ff-only "origin/$pushedBranch"
-  git push origin main
-  git push origin --delete $pushedBranch
+  try {
+    Set-Location $templateDir
+    git fetch origin --prune
+    $pushedRef = git branch -r --list "origin/template-push-*" --sort=-committerdate | Select-Object -First 1
+    if (-not $pushedRef) { throw "No template-push-* branch found on origin" }
+    $pushedBranch = $pushedRef.Trim() -replace '^origin/', ''
+    git switch main
+    git merge --ff-only origin/main
+    git merge --ff-only "origin/$pushedBranch"
+    git push origin main
+    git push origin --delete $pushedBranch
+  } finally {
+    Set-Location $projectDir
+  }
 
   # 3. Return to the project repository, record the new merge base, and remove local push branches
-  Set-Location $projectDir
   npm run template:sync-base
+  git push
   git branch --format="%(refname:short)" --list "template-push-*" | Where-Object { $_ } | ForEach-Object { git branch -D $_ }
+  git status -sb
 }
 ```
 
@@ -233,8 +248,10 @@ Commit your changes on the project's `main` branch first, then run:
 }
 ```
 
-After reviewing the staged changes on the generated `template-pull-*` branch,
-commit, merge into `main`, and remove the temporary branch:
+Review the staged changes on the generated `template-pull-*` branch and commit
+them; this records `template/main` as a parent even when the staged diff is
+empty. Use `git merge --abort` to cancel the in-progress merge. Then merge the
+branch into `main` and remove it:
 
 ```powershell
 & {
