@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { registerHooks } from 'node:module';
@@ -570,6 +570,11 @@ const usage = 'Usage: init [--url URL] [--features all|none|KEYS] [--without-fea
 export function parseArgs(args) {
   const command = args.shift();
   const options = {};
+  const knownOptions = new Set([
+    '-m', '-y', '--url', '--branch', '--worktree', '--template-dir', '--features',
+    '--without-features', '--message', '--no-examples', '--yes', '--no-apply',
+    '--no-publish', '--no-merge-template', '--no-push-origin', '--keep-worktree',
+  ]);
   while (args.length) {
     const argument = args.shift();
     const key = argument === '-m' ? '--message' : argument === '-y' ? '--yes' : argument;
@@ -579,7 +584,9 @@ export function parseArgs(args) {
       continue;
     }
     if (!['--url', '--branch', '--worktree', '--template-dir', '--features', '--without-features', '--message'].includes(key) ||
-        !args.length || args[0].startsWith('-') || options[key] !== undefined || !args[0].trim()) {
+        !args.length || (key !== '--message' && args[0].startsWith('-')) ||
+        (key === '--message' && (knownOptions.has(args[0]) || args[0].startsWith('--'))) ||
+        options[key] !== undefined || !args[0].trim()) {
       throw new Error(`Invalid option: ${argument}`);
     }
     options[key] = args.shift();
@@ -736,7 +743,11 @@ function validateTemplateCheckout(directory, expectedUrl) {
     throw new Error(`Template checkout does not exist: ${directory}`);
   }
   const checkout = gitTry(directory, 'rev-parse', '--show-toplevel');
-  if (checkout.status !== 0 || path.resolve(checkout.stdout.trim()) !== path.resolve(directory)) {
+  const checkoutPath = path.resolve(checkout.stdout.trim());
+  const directoryPath = path.resolve(directory);
+  if (checkout.status !== 0 || (process.platform === 'win32'
+    ? checkoutPath.toLowerCase() !== directoryPath.toLowerCase()
+    : checkoutPath !== directoryPath)) {
     throw new Error(`Not a Git checkout: ${directory}`);
   }
   const originResult = gitTry(directory, 'remote', 'get-url', '--all', 'origin');
@@ -799,6 +810,7 @@ function preflightTemplateCheckout(directory) {
     const counts = git(directory, 'rev-list', '--left-right', '--count', 'main...origin/main').toString().trim().split(/\s+/).map(Number);
     if (counts[1] > 0 && counts[0] > 0) throw new Error('Template checkout main has diverged from origin/main; reconcile it first');
     if (counts[1] > 0) throw new Error('Template checkout main is behind origin/main; update it first');
+    if (counts[0] > 0) throw new Error('Template checkout main is ahead of origin/main; publish or reconcile it first');
   }
 }
 
@@ -818,20 +830,161 @@ function preflightOriginPush(cwd, branch) {
 }
 
 function deleteWorktree(root, worktree) {
-  rmSync(worktree, { recursive: true, force: true });
+  rmSync(worktree, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
   git(root, 'worktree', 'prune');
 }
 
-function printPushRecovery(templateDir, branch, projectBranch) {
-  console.error(`Template branch ${branch} was published, but a later step failed. Recover manually; do not force-push or rebase:\n` +
-    `git -C "${templateDir}" fetch origin --prune\n` +
-    `git -C "${templateDir}" switch main\n` +
-    `git -C "${templateDir}" merge --ff-only origin/main\n` +
-    `git -C "${templateDir}" merge --ff-only origin/${branch}\n` +
-    `git -C "${templateDir}" push origin main\n` +
-    `git -C "${templateDir}" push origin --delete ${branch}\n` +
-    `npm run template:sync-base\n` +
-    `git push origin ${projectBranch}`);
+export function printPushRecovery(templateDir, branch, projectBranch, completed = {}) {
+  const commands = [];
+  if (!completed.templateBranchDeleted) {
+    if (!completed.templateFetched) commands.push(`git -C "${templateDir}" fetch origin --prune`);
+    if (!completed.templateMainCheckedOut) commands.push(`git -C "${templateDir}" switch main`);
+    if (!completed.templateMainUpdated) commands.push(`git -C "${templateDir}" merge --ff-only origin/main`);
+    if (!completed.templateBranchMerged) commands.push(`git -C "${templateDir}" merge --ff-only origin/${branch}`);
+    if (!completed.templateMainPushed) commands.push(`git -C "${templateDir}" push origin main`);
+    commands.push(`git -C "${templateDir}" push origin --delete ${branch}`);
+  }
+  if (!completed.syncBaseRecorded) commands.push('npm run template:sync-base');
+  if (!completed.localPushBranchDeleted) commands.push(`git branch -D ${branch}`);
+  if (completed.projectPushRequired !== false && !completed.projectBranchPushed) commands.push(`git push origin ${projectBranch}`);
+  if (commands.length) {
+    console.error(`Template branch ${branch} was published, but a later step failed. Complete only the remaining recovery steps; do not force-push or rebase:\n${commands.join('\n')}`);
+  }
+}
+
+const ansiSequence = /\x1B(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1B\\)|[@-_])|\x9B[0-?]*[ -/]*[@-~]/g;
+
+export async function runTransientStep(label, command, args, {
+  cwd,
+  output = process.stdout,
+  errorOutput = process.stderr,
+  env = process.env,
+} = {}) {
+  const start = Date.now();
+  const tty = Boolean(output.isTTY && process.env.TERM !== 'dumb');
+  const colorPreview = tty && env.NO_COLOR === undefined;
+  const captured = { stdout: [], stderr: [] };
+  const preview = [];
+  let currentLine = '';
+  let pendingCarriageReturn = false;
+  let renderedRows = 0;
+  let repaintTimer;
+  let elapsedTimer;
+  let child;
+  let interrupted;
+  let onInterrupt;
+  let cleaned = false;
+
+  const elapsed = () => `${((Date.now() - start) / 1000).toFixed(1)}s`;
+  const addPreviewLine = line => {
+    const clean = line.replace(ansiSequence, '').trimEnd();
+    if (!clean.trim()) return;
+    preview.push(clean);
+    if (preview.length > 5) preview.shift();
+  };
+  const clearBlock = () => {
+    if (renderedRows) output.write(`\x1B[${renderedRows}A\r\x1B[0J`);
+    renderedRows = 0;
+  };
+  const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
+    clearTimeout(repaintTimer);
+    clearInterval(elapsedTimer);
+    clearBlock();
+    if (tty) output.write('\x1B[0m');
+  };
+  const paint = () => {
+    if (!tty) return;
+    clearBlock();
+    const header = `Running ${label}... (${Math.floor((Date.now() - start) / 1000)}s)`;
+    const width = Math.max(0, (output.columns || 80) - 4);
+    const lines = preview.map(line => {
+      const text = [...line.replace(ansiSequence, '').replace(/\t/g, '    ')].slice(0, width).join('');
+      return `  ${colorPreview ? `\x1B[2m${text}\x1B[0m` : text}`;
+    });
+    output.write(`${[header, ...lines].join('\n')}\n`);
+    renderedRows = 1 + lines.length;
+  };
+  const schedulePaint = () => {
+    if (!tty || cleaned || interrupted || repaintTimer) return;
+    repaintTimer = setTimeout(() => {
+      repaintTimer = undefined;
+      paint();
+    }, 90);
+    repaintTimer.unref?.();
+  };
+  const consume = chunk => {
+    for (const character of chunk) {
+      if (character === '\n') {
+        addPreviewLine(currentLine);
+        currentLine = '';
+        pendingCarriageReturn = false;
+      } else {
+        if (pendingCarriageReturn) currentLine = '';
+        pendingCarriageReturn = character === '\r';
+        if (character !== '\r') currentLine += character;
+      }
+    }
+    schedulePaint();
+  };
+
+  if (tty) {
+    paint();
+    elapsedTimer = setInterval(paint, 1000);
+    elapsedTimer.unref?.();
+  } else {
+    output.write(`Running ${label}...\n`);
+  }
+
+  try {
+    const result = await new Promise((resolve, reject) => {
+      child = spawn(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+      child.stdout.on('data', chunk => {
+        captured.stdout.push(Buffer.from(chunk));
+        consume(chunk.toString());
+      });
+      child.stderr.on('data', chunk => {
+        captured.stderr.push(Buffer.from(chunk));
+        consume(chunk.toString());
+      });
+      child.once('error', reject);
+      child.once('close', (code, signal) => resolve({ code, signal }));
+      onInterrupt = signal => {
+        interrupted = signal;
+        cleanup();
+        child.kill(signal);
+      };
+      process.once('SIGINT', onInterrupt);
+      process.once('SIGTERM', onInterrupt);
+      child.once('close', () => {
+        process.removeListener('SIGINT', onInterrupt);
+        process.removeListener('SIGTERM', onInterrupt);
+      });
+    });
+    if (pendingCarriageReturn || currentLine) addPreviewLine(currentLine);
+    if (interrupted) throw new Error(`Interrupted by ${interrupted}`);
+    if (result.code !== 0) throw new Error(`Process exited with ${result.code ?? result.signal}`);
+  } catch (error) {
+    if (onInterrupt) {
+      process.removeListener('SIGINT', onInterrupt);
+      process.removeListener('SIGTERM', onInterrupt);
+    }
+    cleanup();
+    output.write(`✗ ${label} (${elapsed()})\n`);
+    const stdout = Buffer.concat(captured.stdout).toString();
+    const stderr = Buffer.concat(captured.stderr).toString();
+    if (stdout) output.write(stdout);
+    if (stderr) errorOutput.write(stderr);
+    throw new Error(`${label} failed: ${error.message}`, { cause: error });
+  } finally {
+    if (onInterrupt) {
+      process.removeListener('SIGINT', onInterrupt);
+      process.removeListener('SIGTERM', onInterrupt);
+    }
+    cleanup();
+  }
+  output.write(`✓ ${label} (${elapsed()})\n`);
 }
 
 async function recordSyncBase(root) {
@@ -1051,12 +1204,13 @@ export async function main(argv = process.argv.slice(2), cwd = process.cwd(), st
   const worktreeManifest = manifestInWorktree(worktree);
   bootstrap(worktree, worktreeManifest, true, await loadFeatures(worktree, worktreeManifest));
   const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-  // On Windows spawnSync needs cmd.exe to execute npm.cmd.
-  const npmRun = args => process.platform === 'win32'
-    ? run(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', ['npm', ...args].join(' ')], { cwd: worktree })
-    : run(npm, args, { cwd: worktree });
-  npmRun(['ci']);
-  for (const script of ['check', 'web:build', 'admin:build']) npmRun(['run', script]);
+  const npmInvocation = args => process.platform === 'win32'
+    ? [process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', ['npm', ...args].join(' ')]]
+    : [npm, args];
+  for (const args of [['ci'], ['run', 'check'], ['run', 'web:build'], ['run', 'admin:build']]) {
+    const [command, commandArgs] = npmInvocation(args);
+    await runTransientStep(`npm ${args.join(' ')}`, command, commandArgs, { cwd: worktree });
+  }
   const after = git(worktree, 'diff', '--name-only', '-z').toString().split('\0').filter(Boolean);
   const staged = git(worktree, 'diff', '--cached', '--name-only', '-z').toString().split('\0').filter(Boolean);
   if (after.length || staged.some(name => !changes.has(name) ||
@@ -1082,25 +1236,35 @@ export async function main(argv = process.argv.slice(2), cwd = process.cwd(), st
       }
       return;
     }
+    const recovery = { projectPushRequired: pushOrigin };
     try {
       git(templateDir, 'fetch', 'origin', '--prune');
+      recovery.templateFetched = true;
       if (localBranchExists(templateDir, 'main')) git(templateDir, 'switch', 'main');
       else git(templateDir, 'switch', '--track', '-c', 'main', 'origin/main');
+      recovery.templateMainCheckedOut = true;
       git(templateDir, 'merge', '--ff-only', 'origin/main');
+      recovery.templateMainUpdated = true;
       git(templateDir, 'merge', '--ff-only', `origin/${branch}`);
+      recovery.templateBranchMerged = true;
       git(templateDir, 'push', 'origin', 'main');
+      recovery.templateMainPushed = true;
       git(templateDir, 'push', 'origin', '--delete', branch);
+      recovery.templateBranchDeleted = true;
       await recordSyncBase(root);
+      recovery.syncBaseRecorded = true;
       if (options['--keep-worktree']) git(worktree, 'switch', '--detach');
       else deleteWorktree(root, worktree);
       git(root, 'branch', '-D', branch);
+      recovery.localPushBranchDeleted = true;
       if (pushOrigin) git(root, 'push', 'origin', startingBranch);
+      if (pushOrigin) recovery.projectBranchPushed = true;
       if (options['--keep-worktree']) {
         console.log(`Worktree retained at ${worktree} for review.`);
       } else console.log(`Removed worktree at ${worktree}.`);
       console.log(`Published and merged ${branch} into template main; synchronized project branch ${startingBranch}${pushOrigin ? ' to origin' : ''}.`);
     } catch (error) {
-      printPushRecovery(templateDir, branch, startingBranch);
+      printPushRecovery(templateDir, branch, startingBranch, recovery);
       throw error;
     }
   } else {

@@ -1,5 +1,5 @@
 import * as h from './helpers.mjs';
-const { test, assert, spawnSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync, randomUUID, PassThrough, Writable, os, path, Ajv, mergeProjectManifest, owner, parseManifest, parseArgs, runInteractive, main, root, cli, syntheticManifest, run, git, sync, put, configure, commit, fixture, withFixture, publish, schemaValidators, configureFeature, setupShowcase, setupReadme } = h;
+const { test, assert, spawnSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync, randomUUID, PassThrough, Writable, os, path, Ajv, mergeProjectManifest, owner, parseManifest, parseArgs, runInteractive, main, root, cli, syntheticManifest, run, git, sync, put, configure, commit, fixture, withFixture, publish, schemaValidators, configureFeature, setupShowcase, setupReadme, waitForPrompt, printPushRecovery } = h;
 
 test('push derives messages only from unique non-merge commits touching enabled template files', () => withFixture(f => {
   configureFeature(f);
@@ -168,7 +168,7 @@ test('push, sync-base and pull advance the merge base without false conflicts', 
 }));
 
 for (const defaultOwner of ['template', 'project']) {
-test(`push validates and commits template-owned changes for review without publishing by default (${defaultOwner})`, () => withFixture(f => {
+test(`push validates and commits template-owned changes for review with --no-publish (${defaultOwner})`, () => withFixture(f => {
   put(f.project, 'private/data.txt', 'secret project\n');
   put(f.project, 'site.config.ts', 'secret settings\n');
   put(f.project, 'shared.txt', 'improvement\n');
@@ -205,16 +205,26 @@ test('push can publish a branch without merging template main', () => withFixtur
   assert.equal(existsSync(worktree), false);
 }));
 
+test('push rejects a template checkout main that is ahead of origin before creating a worktree', () => withFixture(f => {
+  put(f.templateCheckout, 'shared.txt', 'unpushed template change\n');
+  commit(f.templateCheckout, 'unpushed template change');
+  const worktree = path.join(f.dir, 'should-not-exist');
+  const result = sync(f.project, 'push', '--branch', 'rejected-ahead', '--worktree', worktree, '--no-push-origin');
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /main is ahead of origin\/main/);
+  assert.equal(existsSync(worktree), false);
+  assert.equal(git(f.project, 'branch', '--list', 'rejected-ahead').stdout.trim(), '');
+}));
+
 for (const [label, args, retained] of [
   ['publishes and cleans up', ['--no-merge-template'], false],
   ['publishes and keeps the worktree', ['--no-merge-template', '--keep-worktree'], true],
-  ['retains the worktree without publishing', [], true],
+  ['retains the worktree with --no-publish', ['--no-publish'], true],
 ]) {
   test(`push with a default temporary path ${label}`, () => withFixture(f => {
     put(f.project, 'shared.txt', 'improved\n');
     commit(f.project, 'project work');
-    const flags = args.includes('--no-merge-template') ? [] : ['--no-publish'];
-    const result = sync(f.project, 'push', ...flags, '--branch', 'automatic-path', ...args);
+    const result = sync(f.project, 'push', '--branch', 'automatic-path', ...args);
     const created = /^Worktree created at (.+)\.$/m.exec(result.stdout);
     const worktree = created?.[1];
     try {
@@ -230,7 +240,8 @@ for (const [label, args, retained] of [
         assert.match(result.stdout, /npm run template:sync-base/);
       }
     } finally {
-      if (worktree && existsSync(worktree)) rmSync(worktree, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      if (worktree && existsSync(worktree)) rmSync(worktree, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
+      git(f.project, 'worktree', 'prune');
     }
   }));
 }
@@ -385,9 +396,9 @@ test('TTY push confirms the matching checkout and publication with Y/n prompts',
   output.isTTY = true;
   try {
     const operation = main(['push', '--branch', 'tty-confirmed', '--no-push-origin'], f.project, { input, output });
-    while (!promptText.includes('Use template checkout at')) await new Promise(resolve => setTimeout(resolve, 10));
+    await waitForPrompt(() => promptText, 'Use template checkout at', operation);
     input.write('y\n');
-    while (!promptText.includes('Publish tty-confirmed to template?')) await new Promise(resolve => setTimeout(resolve, 10));
+    await waitForPrompt(() => promptText, 'Publish tty-confirmed to template?', operation);
     input.write('y\n');
     await operation;
     assert.match(promptText, /Use template checkout at .+\? \(Y\/n\)/);
@@ -415,9 +426,9 @@ test('TTY push can fall back to publish-only when the sibling checkout is missin
   output.isTTY = true;
   try {
     const operation = main(['push', '--branch', 'fallback-publish-only'], f.project, { input, output });
-    while (!promptText.includes('Template checkout path')) await new Promise(resolve => setTimeout(resolve, 10));
+    await waitForPrompt(() => promptText, 'Template checkout path', operation);
     input.write('\n');
-    while (!promptText.includes('Publish fallback-publish-only to template?')) await new Promise(resolve => setTimeout(resolve, 10));
+    await waitForPrompt(() => promptText, 'Publish fallback-publish-only to template?', operation);
     input.write('y\n');
     await operation;
     assert.match(promptText, /Template checkout path \(empty publishes branch for a PR only\)/);
@@ -429,3 +440,26 @@ test('TTY push can fall back to publish-only when the sibling checkout is missin
     input.end();
   }
 }));
+
+test('push recovery omits template merge and deletion already completed before failure', () => {
+  let recoveryText = '';
+  const originalError = console.error;
+  console.error = message => { recoveryText += message; };
+  try {
+    printPushRecovery('C:\\template', 'published-branch', 'main', {
+      templateFetched: true,
+      templateMainCheckedOut: true,
+      templateMainUpdated: true,
+      templateBranchMerged: true,
+      templateMainPushed: true,
+      templateBranchDeleted: true,
+      syncBaseRecorded: false,
+      localPushBranchDeleted: true,
+      projectPushRequired: false,
+    });
+  } finally {
+    console.error = originalError;
+  }
+  assert.match(recoveryText, /npm run template:sync-base/);
+  assert.doesNotMatch(recoveryText, /fetch origin|switch main|merge --ff-only|push origin --delete/);
+});

@@ -262,6 +262,10 @@ Commit your changes on the project's `main` branch first, then run:
 }
 ```
 
+If `git worktree remove --force $worktree` hits Windows `MAX_PATH` inside
+`node_modules`, remove the directory with `cmd /c "rmdir /s /q \\?\$worktree"`
+and then run `git worktree prune`.
+
 #### Pull upstream template updates and review
 
 ```powershell
@@ -375,7 +379,7 @@ node scripts/template-sync.mjs pull [-y|--yes] [--branch NAME] [--no-apply] [--n
 node scripts/template-sync.mjs push [-y|--yes] [-m|--message TEXT] [--template-dir PATH] [--branch NAME] [--worktree PATH] [--no-publish] [--no-merge-template] [--no-push-origin] [--keep-worktree]
 node scripts/template-sync.mjs sync-base
 node scripts/template-sync.mjs [--interactive]
-node --test scripts/template-sync-tests
+node --test scripts/template-sync-tests/*.test.mjs
 ```
 
 Running `npm run template` (or invoking the CLI without arguments in a

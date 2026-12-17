@@ -1,5 +1,5 @@
 import * as h from './helpers.mjs';
-const { test, assert, spawnSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync, randomUUID, PassThrough, Writable, os, path, Ajv, mergeProjectManifest, owner, parseManifest, parseArgs, runInteractive, main, root, cli, syntheticManifest, run, git, sync, put, configure, commit, fixture, withFixture, publish, schemaValidators, configureFeature, setupShowcase, setupReadme } = h;
+const { test, assert, spawnSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync, randomUUID, PassThrough, Writable, os, path, Ajv, mergeProjectManifest, owner, parseManifest, parseArgs, runInteractive, main, root, cli, syntheticManifest, run, git, sync, put, configure, commit, fixture, withFixture, publish, schemaValidators, configureFeature, setupShowcase, setupReadme, waitForPrompt } = h;
 
 test('interactive wizard runs init with the default answers on simulated streams', async () => withFixture(async f => {
   let promptOutput = '';
@@ -11,9 +11,15 @@ test('interactive wizard runs init with the default answers on simulated streams
     },
   });
   const wizard = runInteractive(f.project, input, output);
-  for (const answer of ['\n', '\n', '\n', '\n', '\n']) {
-    input.write(answer);
-    await new Promise(resolve => setTimeout(resolve, 20));
+  for (const prompt of [
+    'Choose an action (1/2/3/4)',
+    'Template remote URL (optional)',
+    'Features (all, none, comma-separated keys; Enter keeps current settings):',
+    'Features to disable (comma-separated keys; Enter keeps defaults):',
+    'Remove showcase examples? (Y/n):',
+  ]) {
+    await waitForPrompt(() => promptOutput, prompt, wizard);
+    input.write('\n');
   }
   await wizard;
   input.end();
@@ -37,9 +43,15 @@ test('interactive wizard passes a push message and offers sync-base', async () =
   });
   try {
     const wizard = runInteractive(f.project, input, output);
-    for (const answer of ['3\n', 'wizard-push\n', 'Wizard commit message\n', 'n\n', 'y\n']) {
+    for (const [prompt, answer] of [
+      ['Choose an action (1/2/3/4)', '3\n'],
+      ['Branch name', 'wizard-push\n'],
+      ['Commit message (Enter generates one):', 'Wizard commit message\n'],
+      ['Publish, merge into template main, sync-base, and push project origin? (Y/n):', 'n\n'],
+      ['Publish branch for a PR without merging locally? (Y/n):', 'y\n'],
+    ]) {
+      await waitForPrompt(() => promptOutput, prompt, wizard);
       input.write(answer);
-      await new Promise(resolve => setTimeout(resolve, 20));
     }
     await wizard;
     assert.match(promptOutput, /4\. sync-base/);
@@ -68,6 +80,7 @@ test('interactive wizard runs sync-base without prompting for a branch', async (
   });
   try {
     const wizard = runInteractive(f.project, input, output);
+    await waitForPrompt(() => promptOutput, 'Choose an action (1/2/3/4)', wizard);
     input.write('4\n');
     await wizard;
     assert.doesNotMatch(promptOutput, /Branch name/);
@@ -83,10 +96,16 @@ test('no-argument invocation in a non-TTY environment reports usage', () => with
   assert.match(result.stderr, /template-sync: Usage:/);
 }));
 
-test('parseArgs rejects invalid, empty, duplicate, missing, and contradictory push/pull options', () => {
+test('parseArgs accepts dash-leading messages and rejects invalid, empty, duplicate, missing, and contradictory options', () => {
+  assert.deepEqual(parseArgs(['push', '-m', '- fix']), {
+    command: 'push', options: { '--message': '- fix' },
+  });
   for (const args of [
     ['push', '-m', ''],
     ['push', '--message', '   '],
+    ['push', '-m', '--no-publish'],
+    ['push', '-m', '--branch'],
+    ['push', '-m', '--not-an-option'],
     ['push', '-m', 'one', '--message', 'two'],
     ['push', '--message'],
     ['push', '--publish'],
@@ -101,6 +120,11 @@ test('parseArgs rejects invalid, empty, duplicate, missing, and contradictory pu
     ['sync-base', '--yes'],
     ['init', '-y'],
   ]) assert.throws(() => parseArgs(args), /invalid option|cannot be combined|usage:/i, args.join(' '));
+});
+
+test('prompt wait rejects immediately when the interactive operation fails early', async () => {
+  const failure = new Error('wizard failed early');
+  await assert.rejects(waitForPrompt(() => '', 'missing prompt', Promise.reject(failure)), error => error === failure);
 });
 
 test('CLI reports invalid message and contradictory option combinations', () => withFixture(f => {
