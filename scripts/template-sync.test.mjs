@@ -40,8 +40,7 @@ function commit(cwd, message) {
   git(cwd, 'commit', '-m', message);
 }
 
-function fixture(defaultOwner = 'template') {
-  const dir = path.join(root, 'scripts', `.template-sync-test-${randomUUID()}`);
+function fixture(dir, defaultOwner = 'template') {
   const upstream = path.join(dir, 'upstream');
   const bare = path.join(dir, 'remote.git');
   const project = path.join(dir, 'project');
@@ -79,8 +78,12 @@ function fixture(defaultOwner = 'template') {
   return { dir, upstream, bare, project };
 }
 async function withFixture(fn, defaultOwner) {
-  const f = fixture(defaultOwner);
-  try { await fn(f); } finally { rmSync(f.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
+  const dir = path.join(root, 'scripts', `.template-sync-test-${randomUUID()}`);
+  try {
+    await fn(fixture(dir, defaultOwner));
+  } finally {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
+  }
 }
 function publish(f) {
   git(f.upstream, 'push', f.bare, 'main');
@@ -448,6 +451,50 @@ for (const [spec, enabled] of [
   }));
 }
 
+test('push derives messages only from unique non-merge commits touching enabled template files', () => withFixture(f => {
+  git(f.project, 'switch', '-c', 'topic');
+  put(f.project, 'shared.txt', 'first\n');
+  commit(f.project, 'improve shared file');
+  put(f.project, 'added.txt', 'second\n');
+  commit(f.project, 'improve shared file');
+  git(f.project, 'switch', 'main');
+  put(f.project, 'private/data.txt', 'project only\n');
+  commit(f.project, 'private project subject');
+  git(f.project, 'merge', '--no-ff', 'topic', '-m', 'Merge topic');
+  put(f.project, 'new.txt', 'third\n');
+  commit(f.project, 'add shared file');
+  const worktree = path.join(f.dir, 'review');
+  const result = sync(f.project, 'push', '--branch', 'descriptive', '--worktree', worktree);
+  assert.equal(result.status, 0, result.stderr);
+  const message = git(worktree, 'log', '-1', '--format=%B').stdout;
+  assert.equal((message.match(/improve shared file/g) ?? []).length, 1);
+  assert.match(message, /add shared file/);
+  assert.doesNotMatch(message, /private project subject|Merge topic/);
+}));
+
+for (const option of ['-m', '--message']) {
+  test(`push accepts ${option} for an explicit commit message`, () => withFixture(f => {
+    put(f.project, 'shared.txt', 'improved\n');
+    commit(f.project, 'original subject');
+    const worktree = path.join(f.dir, 'review');
+    const result = sync(f.project, 'push', '--branch', 'explicit', '--worktree', worktree, option, 'Explicit template message');
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(git(worktree, 'log', '-1', '--format=%s').stdout.trim(), 'Explicit template message');
+  }));
+}
+
+test('push falls back when no local commits touched template files', () => withFixture(f => {
+  put(f.project, 'private/data.txt', 'local project data\n');
+  commit(f.project, 'project only');
+  put(f.upstream, 'shared.txt', 'upstream change\n');
+  commit(f.upstream, 'upstream');
+  publish(f);
+  const worktree = path.join(f.dir, 'review');
+  const result = sync(f.project, 'push', '--branch', 'fallback', '--worktree', worktree);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(git(worktree, 'log', '-1', '--format=%s').stdout.trim(), 'Sync template changes');
+}));
+
 test('init rejects unknown features without modifying the configuration', () => withFixture(f => {
   setupShowcase(f);
   const name = path.join(f.project, 'packages/core/src/site.config.ts');
@@ -808,6 +855,7 @@ test(`pull stages upstream additions and deletions but preserves project files (
   publish(f);
   const result = sync(f.project, 'pull', '--branch', 'sync-test');
   assert.equal(result.status, 0, result.stderr);
+  assert.equal(git(f.project, 'rev-parse', 'MERGE_HEAD').stdout.trim(), git(f.project, 'rev-parse', 'template/main').stdout.trim());
   assert.equal(readFileSync(path.join(f.project, 'shared.txt'), 'utf8'), 'upstream\n');
   assert.equal(readFileSync(path.join(f.project, 'private/data.txt'), 'utf8'), 'my project\n');
   assert.equal(readFileSync(path.join(f.project, 'site.config.ts'), 'utf8'), 'my settings\n');
@@ -816,8 +864,128 @@ test(`pull stages upstream additions and deletions but preserves project files (
   assert.equal(existsSync(path.join(f.project, 'unlisted/new.txt')), defaultOwner === 'template');
   assert.equal(existsSync(path.join(f.project, 'removed.txt')), false);
   assert.match(git(f.project, 'diff', '--cached', '--name-status').stdout, /D\s+removed\.txt/);
+  commit(f.project, 'pull template');
+  assert.equal(git(f.project, 'merge-base', 'HEAD', 'template/main').stdout.trim(), git(f.project, 'rev-parse', 'template/main').stdout.trim());
 }, defaultOwner));
 }
+
+test('push, sync-base and pull advance the merge base without false conflicts', () => withFixture(f => {
+  put(f.project, 'shared.txt', 'project improvement\n');
+  put(f.project, 'private/data.txt', 'private project data\n');
+  commit(f.project, 'improve shared file');
+  let result = sync(f.project, 'push', '--branch', 'round-trip', '--publish');
+  assert.equal(result.status, 0, result.stderr);
+  git(f.upstream, 'fetch', f.bare, 'round-trip');
+  git(f.upstream, 'merge', '--ff-only', 'FETCH_HEAD');
+  publish(f);
+  result = sync(f.project, 'sync-base');
+  assert.equal(result.status, 0, result.stderr);
+  const base = git(f.project, 'rev-parse', 'template/main').stdout.trim();
+  assert.equal(git(f.project, 'rev-parse', 'HEAD^2').stdout.trim(), base);
+  assert.equal(readFileSync(path.join(f.project, 'private/data.txt'), 'utf8'), 'private project data\n');
+  assert.equal(git(f.project, 'status', '--porcelain').stdout, '');
+  const head = git(f.project, 'rev-parse', 'HEAD').stdout.trim();
+  result = sync(f.project, 'sync-base');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(git(f.project, 'rev-parse', 'HEAD').stdout.trim(), head);
+  put(f.upstream, 'shared.txt', 'subsequent upstream edit\n');
+  put(f.upstream, 'private/data.txt', 'upstream private data\n');
+  commit(f.upstream, 'subsequent template edit');
+  publish(f);
+  result = sync(f.project, 'pull', '--branch', 'round-trip-pull');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(git(f.project, 'diff', '--cached', '--name-only').stdout.trim(), 'shared.txt');
+  assert.equal(git(f.project, 'rev-parse', 'MERGE_HEAD').stdout.trim(), git(f.project, 'rev-parse', 'template/main').stdout.trim());
+  assert.equal(readFileSync(path.join(f.project, 'shared.txt'), 'utf8'), 'subsequent upstream edit\n');
+  assert.equal(readFileSync(path.join(f.project, 'private/data.txt'), 'utf8'), 'private project data\n');
+  commit(f.project, 'pull subsequent template edit');
+  assert.equal(git(f.project, 'merge-base', 'HEAD', 'template/main').stdout.trim(), git(f.project, 'rev-parse', 'template/main').stdout.trim());
+}));
+
+test('sync-base rejects unpulled additions, deletions and edits without creating a merge', () => withFixture(f => {
+  put(f.upstream, 'shared.txt', 'upstream edit\n');
+  put(f.upstream, 'new.txt', 'upstream addition\n');
+  rmSync(path.join(f.upstream, 'removed.txt'));
+  commit(f.upstream, 'unpulled upstream changes');
+  publish(f);
+  const head = git(f.project, 'rev-parse', 'HEAD').stdout.trim();
+  let result = sync(f.project, 'sync-base');
+  assert.notEqual(result.status, 0);
+  for (const name of ['shared.txt', 'new.txt', 'removed.txt']) assert.ok(result.stderr.includes(name), result.stderr);
+  assert.equal(git(f.project, 'rev-parse', 'HEAD').stdout.trim(), head);
+  assert.notEqual(run(f.project, 'git', ['rev-parse', '--verify', 'MERGE_HEAD'], false).status, 0);
+  put(f.project, 'untracked.txt', 'dirty\n');
+  result = sync(f.project, 'sync-base');
+  assert.match(result.stderr, /clean/);
+}));
+
+test('sync-base checks mapped README and ignores disabled feature changes', () => withFixture(f => {
+  configureFeature(f);
+  setupReadme(f);
+  assert.equal(sync(f.project, 'init').status, 0);
+  commit(f.project, 'initialize');
+  put(f.upstream, 'feature.txt', 'disabled upstream change\n');
+  put(f.upstream, 'README.md', 'changed template readme\n');
+  commit(f.upstream, 'update disabled feature and readme');
+  publish(f);
+  let result = sync(f.project, 'sync-base');
+  assert.match(result.stderr, /TEMPLATE_README\.md/);
+  assert.doesNotMatch(result.stderr, /feature\.txt/);
+  put(f.project, 'TEMPLATE_README.md', 'changed template readme\n');
+  commit(f.project, 'update mapped readme');
+  result = sync(f.project, 'sync-base');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(git(f.project, 'rev-parse', 'HEAD^2').stdout.trim(), git(f.project, 'rev-parse', 'template/main').stdout.trim());
+}));
+
+test('sync-base permits unchanged removed showcase files but rejects unpulled or registered examples', () => withFixture(f => {
+  const showcase = 'packages/admin/src/content/en/example-posts/sample.mdoc';
+  const added = 'packages/admin/src/content/fr/example-posts/new.mdoc';
+  const registered = 'packages/admin/src/content/en/example-posts/registered.example.mdoc';
+  const excluded = 'packages/admin/src/content/en/example-posts/project.mdoc';
+  const manifest = JSON.parse(readFileSync(path.join(f.upstream, 'template.manifest.json'), 'utf8'));
+  manifest.templatePrefixes.push('packages/admin/src/content/*/example-posts/');
+  manifest.features = { optional: { inSiteConfig: false, default: true } };
+  manifest.examples.push({ source: 'site.registered.mdoc', example: registered, feature: 'optional' });
+  put(f.upstream, 'template.manifest.json', JSON.stringify(manifest));
+  put(f.upstream, showcase, 'original showcase\n');
+  put(f.upstream, registered, 'registered example\n');
+  put(f.upstream, excluded, 'template project example\n');
+  commit(f.upstream, 'add showcase');
+  publish(f);
+  git(f.project, 'pull', '--ff-only', 'template', 'main');
+  put(f.project, 'project.manifest.json', JSON.stringify({ projectPaths: [excluded], projectPrefixes: [], bootstrapFiles: [] }));
+  assert.equal(sync(f.project, 'init', '--no-examples').status, 0);
+  assert.equal(existsSync(path.join(f.project, showcase)), false);
+  assert.equal(existsSync(path.join(f.project, registered)), true);
+  assert.equal(existsSync(path.join(f.project, excluded)), true);
+  commit(f.project, 'remove showcase');
+
+  put(f.upstream, showcase, 'changed upstream\n');
+  put(f.upstream, added, 'new upstream example\n');
+  commit(f.upstream, 'change showcase');
+  publish(f);
+  let result = sync(f.project, 'sync-base');
+  assert.match(result.stderr, /sample\.mdoc/);
+  assert.match(result.stderr, /new\.mdoc/);
+
+  put(f.upstream, showcase, 'original showcase\n');
+  rmSync(path.join(f.upstream, added));
+  put(f.upstream, excluded, 'different project example\n');
+  commit(f.upstream, 'restore showcase and update excluded project content');
+  publish(f);
+  rmSync(path.join(f.project, registered));
+  commit(f.project, 'remove registered example');
+  result = sync(f.project, 'sync-base');
+  assert.match(result.stderr, /registered\.example\.mdoc/);
+
+  put(f.project, registered, 'registered example\n');
+  commit(f.project, 'restore registered example');
+  result = sync(f.project, 'sync-base');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(existsSync(path.join(f.project, showcase)), false);
+  assert.equal(git(f.project, 'rev-parse', 'HEAD^2').stdout.trim(), git(f.project, 'rev-parse', 'template/main').stdout.trim());
+}));
 
 test('pull detects divergent edits and deletes before creating a branch', () => withFixture(f => {
   put(f.project, 'shared.txt', 'local\n');
@@ -832,6 +1000,18 @@ test('pull detects divergent edits and deletes before creating a branch', () => 
   assert.match(result.stderr, /conflicts[\s\S]*removed\.txt[\s\S]*shared\.txt/i);
   assert.equal(git(f.project, 'branch', '--show-current').stdout.trim(), 'main');
   assert.equal(readFileSync(path.join(f.project, 'shared.txt'), 'utf8'), 'local\n');
+}));
+
+test('pull records an empty filtered merge without including project-only upstream changes', () => withFixture(f => {
+  put(f.upstream, 'private/data.txt', 'upstream project data\n');
+  commit(f.upstream, 'upstream project-only change');
+  publish(f);
+  const result = sync(f.project, 'pull', '--branch', 'empty-filtered');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(git(f.project, 'diff', '--cached', '--name-only').stdout, '');
+  assert.equal(readFileSync(path.join(f.project, 'private/data.txt'), 'utf8'), 'template private\n');
+  git(f.project, 'commit', '-m', 'record template history');
+  assert.equal(git(f.project, 'rev-parse', 'HEAD^2').stdout.trim(), git(f.project, 'rev-parse', 'template/main').stdout.trim());
 }));
 
 for (const defaultOwner of ['template', 'project']) {
@@ -852,7 +1032,7 @@ test(`push validates and commits template-owned changes for review without publi
   assert.equal(run(worktree, 'git', ['cat-file', '-e', 'HEAD:unlisted/new.txt'], false).status === 0, defaultOwner === 'template');
   assert.equal(git(worktree, 'show', 'HEAD:private/data.txt').stdout, 'template private\n');
   assert.notEqual(run(worktree, 'git', ['cat-file', '-e', 'HEAD:removed.txt'], false).status, 0);
-  assert.match(git(worktree, 'log', '-1', '--format=%B').stdout, /^Sync template changes\s*$/);
+  assert.match(git(worktree, 'log', '-1', '--format=%B').stdout, /^project work\s*$/);
   assert.equal(run(f.dir, 'git', [`--git-dir=${f.bare}`, 'show', 'refs/heads/template-improvement:shared.txt'], false).status, 128);
   assert.equal(git(f.project, 'branch', '--show-current').stdout.trim(), 'main');
 }, defaultOwner));
@@ -890,7 +1070,7 @@ for (const [label, args, retained] of [
       else assert.doesNotMatch(git(f.project, 'worktree', 'list', '--porcelain').stdout, /tpl-push-/);
       if (args.includes('--publish')) {
         assert.equal(git(f.dir, `--git-dir=${f.bare}`, 'show', 'refs/heads/automatic-path:shared.txt').stdout, 'improved\n');
-        assert.match(result.stdout, /git fetch template --prune/);
+        assert.match(result.stdout, /npm run template:sync-base/);
       }
     } finally {
       if (worktree && existsSync(worktree)) rmSync(worktree, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
@@ -988,6 +1168,52 @@ test('interactive wizard runs init with the default answers on simulated streams
   assert.match(promptOutput, /Features to disable/);
   assert.match(promptOutput, /Remove showcase examples\? \(Y\/n\)/);
   assert.equal(existsSync(path.join(f.project, 'private', 'default.ts')), true);
+}));
+
+test('interactive wizard passes a push message and offers sync-base', async () => withFixture(async f => {
+  put(f.project, 'shared.txt', 'improved\n');
+  commit(f.project, 'original subject');
+  let promptOutput = '';
+  const input = new PassThrough();
+  const output = new Writable({
+    write(chunk, encoding, callback) {
+      promptOutput += chunk.toString();
+      callback();
+    },
+  });
+  try {
+    const wizard = runInteractive(f.project, input, output);
+    for (const answer of ['3\n', 'wizard-push\n', 'Wizard commit message\n', 'n\n']) {
+      input.write(answer);
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    await wizard;
+    assert.match(promptOutput, /4\. sync-base/);
+    assert.match(promptOutput, /Commit message/);
+    assert.equal(git(f.project, 'log', '-1', '--format=%s', 'wizard-push').stdout.trim(), 'Wizard commit message');
+  } finally {
+    input.end();
+    const worktreeList = git(f.project, 'worktree', 'list', '--porcelain').stdout;
+    const worktree = /^worktree (.+tpl-push-[a-f0-9]+)$/m.exec(worktreeList)?.[1].trim();
+    if (worktree && existsSync(worktree)) rmSync(worktree, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
+    git(f.project, 'worktree', 'prune');
+  }
+}));
+
+test('interactive wizard runs sync-base without prompting for a branch', async () => withFixture(async f => {
+  let promptOutput = '';
+  const input = new PassThrough();
+  const output = new Writable({
+    write(chunk, encoding, callback) {
+      promptOutput += chunk.toString();
+      callback();
+    },
+  });
+  const wizard = runInteractive(f.project, input, output);
+  input.write('4\n');
+  await wizard;
+  input.end();
+  assert.doesNotMatch(promptOutput, /Branch name/);
 }));
 
 test('no-argument invocation in a non-TTY environment reports usage', () => withFixture(f => {
