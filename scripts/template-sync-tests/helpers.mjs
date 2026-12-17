@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { appendFileSync, cpSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { PassThrough, Writable } from 'node:stream';
 import os from 'node:os';
@@ -49,6 +49,11 @@ export function put(cwd, name, data) {
   writeFileSync(target, data);
 }
 export function configure(cwd) {
+  const configPath = path.join(cwd, '.git', 'config');
+  if (existsSync(configPath)) {
+    appendFileSync(configPath, '\n[user]\n\temail = test@example.com\n\tname = Fixture\n[core]\n\tautocrlf = false\n');
+    return;
+  }
   git(cwd, 'config', 'user.email', 'test@example.com');
   git(cwd, 'config', 'user.name', 'Fixture');
   git(cwd, 'config', 'core.autocrlf', 'false');
@@ -58,7 +63,7 @@ export function commit(cwd, message) {
   git(cwd, 'commit', '-m', message);
 }
 
-export function fixture(dir, defaultOwner = 'template') {
+function buildRawFixture(dir, defaultOwner = 'template') {
   const upstream = path.join(dir, 'upstream');
   const bare = path.join(dir, 'remote.git');
   const projectRemote = path.join(dir, 'project-origin.git');
@@ -103,6 +108,73 @@ export function fixture(dir, defaultOwner = 'template') {
   configure(templateCheckout);
   return { dir, upstream, bare, projectRemote, project, templateCheckout };
 }
+const tempDirsToClean = new Set();
+let cleanupRegistered = false;
+function trackTempDir(dir) {
+  tempDirsToClean.add(dir);
+  if (cleanupRegistered) return;
+  cleanupRegistered = true;
+  process.once('exit', () => {
+    for (const target of tempDirsToClean) {
+      try { rmSync(target, { recursive: true, force: true }); } catch {}
+    }
+  });
+}
+let npmShimDir;
+function ensureNpmShim() {
+  if (npmShimDir && existsSync(npmShimDir)) return npmShimDir;
+  npmShimDir = path.join(os.tmpdir(), `tpl-sync-npm-shim-${process.pid}-${randomUUID().slice(0, 8)}`);
+  trackTempDir(npmShimDir);
+  mkdirSync(npmShimDir, { recursive: true });
+  if (process.platform === 'win32') {
+    writeFileSync(path.join(npmShimDir, 'npm.cmd'), '@echo off\r\nexit /b 0\r\n');
+  } else {
+    writeFileSync(path.join(npmShimDir, 'npm'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  }
+  return npmShimDir;
+}
+function replacePathInsensitive(text, from, to) {
+  const escaped = from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return text.replace(new RegExp(escaped, process.platform === 'win32' ? 'gi' : 'g'), () => to);
+}
+function rewriteGitConfigUrls(configPath, fromDir, toDir) {
+  if (!existsSync(configPath)) return;
+  let text = readFileSync(configPath, 'utf8');
+  text = replacePathInsensitive(text, fromDir.replace(/\\/g, '\\\\'), toDir.replace(/\\/g, '\\\\'));
+  text = replacePathInsensitive(text, fromDir.replace(/\\/g, '/'), toDir.replace(/\\/g, '/'));
+  text = replacePathInsensitive(text, fromDir, toDir);
+  writeFileSync(configPath, text);
+}
+const fixtureCaches = new Map();
+function getFixtureCache(defaultOwner) {
+  let cacheDir = fixtureCaches.get(defaultOwner);
+  if (cacheDir && existsSync(cacheDir)) return cacheDir;
+  cacheDir = path.join(os.tmpdir(), `tpl-sync-base-${process.pid}-${defaultOwner}-${randomUUID().slice(0, 8)}`);
+  trackTempDir(cacheDir);
+  buildRawFixture(cacheDir, defaultOwner);
+  fixtureCaches.set(defaultOwner, cacheDir);
+  return cacheDir;
+}
+export function fixture(dir, defaultOwner = 'template') {
+  const cacheDir = getFixtureCache(defaultOwner);
+  cpSync(cacheDir, dir, { recursive: true });
+  for (const configRel of [
+    ['remote.git', 'config'],
+    ['project-origin.git', 'config'],
+    ['project', '.git', 'config'],
+    ['remote', '.git', 'config'],
+  ]) {
+    rewriteGitConfigUrls(path.join(dir, ...configRel), cacheDir, dir);
+  }
+  return {
+    dir,
+    upstream: path.join(dir, 'upstream'),
+    bare: path.join(dir, 'remote.git'),
+    projectRemote: path.join(dir, 'project-origin.git'),
+    project: path.join(dir, 'project'),
+    templateCheckout: path.join(dir, 'remote'),
+  };
+}
 const retryableRmErrors = new Set(['EPERM', 'EBUSY', 'ENOTEMPTY']);
 async function removeFixture(dir) {
   for (let attempt = 1; ; attempt++) {
@@ -115,11 +187,22 @@ async function removeFixture(dir) {
     }
   }
 }
-export async function withFixture(fn, defaultOwner) {
+export async function withFixture(fn, options = {}) {
+  const opts = typeof options === 'string' ? { defaultOwner: options } : options;
+  const { defaultOwner, realNpm = false } = opts;
   const dir = path.join(root, 'scripts', `.template-sync-test-${randomUUID()}`);
+  const pathKey = Object.keys(process.env).find(key => key.toLowerCase() === 'path') || 'PATH';
+  const previousPath = process.env[pathKey];
+  if (!realNpm) {
+    process.env[pathKey] = previousPath ? `${ensureNpmShim()}${path.delimiter}${previousPath}` : ensureNpmShim();
+  }
   try {
     await fn(fixture(dir, defaultOwner));
   } finally {
+    if (!realNpm) {
+      if (previousPath === undefined) delete process.env[pathKey];
+      else process.env[pathKey] = previousPath;
+    }
     await removeFixture(dir);
   }
 }

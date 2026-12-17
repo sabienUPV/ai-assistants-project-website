@@ -90,11 +90,11 @@ test('interactive wizard runs sync-base without prompting for a branch', async (
   }
 }));
 
-test('no-argument invocation in a non-TTY environment reports usage', () => withFixture(f => {
-  const result = sync(f.project);
+test('no-argument invocation in a non-TTY environment reports usage', () => {
+  const result = sync(os.tmpdir());
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /template-sync: Usage:/);
-}));
+});
 
 test('parseArgs accepts dash-leading messages and rejects invalid, empty, duplicate, missing, and contradictory options', () => {
   assert.deepEqual(parseArgs(['push', '-m', '- fix']), {
@@ -127,14 +127,14 @@ test('prompt wait rejects immediately when the interactive operation fails early
   await assert.rejects(waitForPrompt(() => '', 'missing prompt', Promise.reject(failure)), error => error === failure);
 });
 
-test('CLI reports invalid message and contradictory option combinations', () => withFixture(f => {
-  const emptyMessage = sync(f.project, 'push', '-m', '');
+test('CLI reports invalid message and contradictory option combinations', () => {
+  const emptyMessage = sync(os.tmpdir(), 'push', '-m', '');
   assert.notEqual(emptyMessage.status, 0);
   assert.match(emptyMessage.stderr, /Invalid option: -m/);
-  const conflict = sync(f.project, 'push', '--template-dir', f.templateCheckout, '--no-merge-template');
+  const conflict = sync(os.tmpdir(), 'push', '--template-dir', path.join(os.tmpdir(), 'unused-template'), '--no-merge-template');
   assert.notEqual(conflict.status, 0);
   assert.match(conflict.stderr, /cannot be combined/i);
-}));
+});
 
 test('-y skips prompts but does not bypass clean-worktree safety checks', () => withFixture(f => {
   put(f.project, 'untracked.txt', 'keep this file\n');
