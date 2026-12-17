@@ -5,12 +5,13 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node
 import { randomUUID } from 'node:crypto';
 import { PassThrough, Writable } from 'node:stream';
 import os from 'node:os';
+import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import Ajv from 'ajv';
 import { fileURLToPath } from 'node:url';
-import { mergeProjectManifest, owner, parseManifest, parseArgs, runInteractive, main, printPushRecovery, runTransientStep } from '../template-sync.mjs';
+import { mergeProjectManifest, owner, parseManifest, parseArgs, runInteractive, main, printPushRecovery, runTransientStep, runTransientTask } from '../template-sync.mjs';
 
-export { test, assert, spawnSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync, randomUUID, PassThrough, Writable, os, path, Ajv, mergeProjectManifest, owner, parseManifest, parseArgs, runInteractive, main, printPushRecovery, runTransientStep };
+export { test, assert, spawnSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync, randomUUID, PassThrough, Writable, os, path, Ajv, mergeProjectManifest, owner, parseManifest, parseArgs, runInteractive, main, printPushRecovery, runTransientStep, runTransientTask };
 export const root = path.dirname(path.dirname(path.dirname(fileURLToPath(import.meta.url))));
 export const cli = path.join(root, 'scripts', 'template-sync.mjs');
 export const syntheticManifest = {
@@ -29,13 +30,17 @@ export const sync = (cwd, ...args) => run(cwd, process.execPath, [cli, ...args],
 export async function waitForPrompt(getText, expected, operation, timeoutMs = 10000) {
   const deadline = Date.now() + timeoutMs;
   const rejection = operation.then(() => new Promise(() => {}), error => Promise.reject(error));
-  while (!getText().includes(expected)) {
-    const remaining = deadline - Date.now();
-    if (remaining <= 0) throw new Error(`Timed out waiting for prompt: ${expected}`);
-    await Promise.race([
-      new Promise(resolve => setTimeout(resolve, Math.min(10, remaining))),
-      rejection,
-    ]);
+  try {
+    while (!getText().includes(expected)) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) throw new Error(`Timed out waiting for prompt: ${expected}`);
+      await Promise.race([
+        new Promise(resolve => setTimeout(resolve, Math.min(10, remaining))),
+        rejection,
+      ]);
+    }
+  } finally {
+    rejection.catch(() => {});
   }
 }
 export function put(cwd, name, data) {
@@ -98,12 +103,24 @@ export function fixture(dir, defaultOwner = 'template') {
   configure(templateCheckout);
   return { dir, upstream, bare, projectRemote, project, templateCheckout };
 }
+const retryableRmErrors = new Set(['EPERM', 'EBUSY', 'ENOTEMPTY']);
+async function removeFixture(dir) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await rm(dir, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      if (!retryableRmErrors.has(error?.code) || attempt >= 12) throw error;
+      await new Promise(resolve => setTimeout(resolve, Math.min(1000, attempt * 150)));
+    }
+  }
+}
 export async function withFixture(fn, defaultOwner) {
   const dir = path.join(root, 'scripts', `.template-sync-test-${randomUUID()}`);
   try {
     await fn(fixture(dir, defaultOwner));
   } finally {
-    rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
+    await removeFixture(dir);
   }
 }
 export function publish(f) {
