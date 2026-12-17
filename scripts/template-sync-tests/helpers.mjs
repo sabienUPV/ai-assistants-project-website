@@ -8,9 +8,9 @@ import os from 'node:os';
 import path from 'node:path';
 import Ajv from 'ajv';
 import { fileURLToPath } from 'node:url';
-import { mergeProjectManifest, owner, parseManifest, parseArgs, runInteractive, main } from '../template-sync.mjs';
+import { mergeProjectManifest, owner, parseManifest, parseArgs, runInteractive, main, printPushRecovery, runTransientStep } from '../template-sync.mjs';
 
-export { test, assert, spawnSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync, randomUUID, PassThrough, Writable, os, path, Ajv, mergeProjectManifest, owner, parseManifest, parseArgs, runInteractive, main };
+export { test, assert, spawnSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync, randomUUID, PassThrough, Writable, os, path, Ajv, mergeProjectManifest, owner, parseManifest, parseArgs, runInteractive, main, printPushRecovery, runTransientStep };
 export const root = path.dirname(path.dirname(path.dirname(fileURLToPath(import.meta.url))));
 export const cli = path.join(root, 'scripts', 'template-sync.mjs');
 export const syntheticManifest = {
@@ -26,6 +26,18 @@ export function run(cwd, command, args, success = true) {
 }
 export const git = (cwd, ...args) => run(cwd, 'git', args);
 export const sync = (cwd, ...args) => run(cwd, process.execPath, [cli, ...args], false);
+export async function waitForPrompt(getText, expected, operation, timeoutMs = 10000) {
+  const deadline = Date.now() + timeoutMs;
+  const rejection = operation.then(() => new Promise(() => {}), error => Promise.reject(error));
+  while (!getText().includes(expected)) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw new Error(`Timed out waiting for prompt: ${expected}`);
+    await Promise.race([
+      new Promise(resolve => setTimeout(resolve, Math.min(10, remaining))),
+      rejection,
+    ]);
+  }
+}
 export function put(cwd, name, data) {
   const target = path.join(cwd, name);
   mkdirSync(path.dirname(target), { recursive: true });

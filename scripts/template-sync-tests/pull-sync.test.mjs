@@ -1,5 +1,5 @@
 import * as h from './helpers.mjs';
-const { test, assert, spawnSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync, randomUUID, PassThrough, Writable, os, path, Ajv, mergeProjectManifest, owner, parseManifest, parseArgs, runInteractive, main, root, cli, syntheticManifest, run, git, sync, put, configure, commit, fixture, withFixture, publish, schemaValidators, configureFeature, setupShowcase, setupReadme } = h;
+const { test, assert, spawnSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync, randomUUID, PassThrough, Writable, os, path, Ajv, mergeProjectManifest, owner, parseManifest, parseArgs, runInteractive, main, root, cli, syntheticManifest, run, git, sync, put, configure, commit, fixture, withFixture, publish, schemaValidators, configureFeature, setupShowcase, setupReadme, waitForPrompt } = h;
 
 test('pull filters wildcard feature paths for all locales', () => withFixture(f => {
   const m = JSON.parse(readFileSync(path.join(f.upstream, 'template.manifest.json')));
@@ -420,15 +420,13 @@ test('TTY pull decline leaves template changes staged on its temporary branch', 
   output.isTTY = true;
   try {
     const operation = main(['pull', '--branch', 'declined-pull'], f.project, { input, output });
-    while (!promptText.includes('Apply and commit these template updates?')) {
-      await new Promise(resolve => setTimeout(resolve, 10));
-    }
+    await waitForPrompt(() => promptText, 'Apply and commit these template updates?', operation);
     input.write('n\n');
     await operation;
     assert.match(promptText, /Apply and commit these template updates\? \(Y\/n\)/);
     assert.equal(git(f.project, 'branch', '--show-current').stdout.trim(), 'declined-pull');
     assert.match(git(f.project, 'diff', '--cached', '--name-only').stdout, /shared\.txt/);
-    assert.notEqual(run(f.project, 'git', ['rev-parse', '--verify', 'MERGE_HEAD'], false).status, 128);
+    assert.equal(run(f.project, 'git', ['rev-parse', '--verify', 'MERGE_HEAD'], false).status, 0);
   } finally {
     input.end();
   }
