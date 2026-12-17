@@ -565,24 +565,66 @@ function pruneInitContent(cwd, manifest, features, noExamples) {
  * Parse the supported command options and provide a guided alternative using
  * only Node's built-in readline API. Wizard defaults mirror non-interactive use.
  */
-const usage = 'Usage: init [--url URL] [--features all|none|KEYS] [--without-features KEYS] [--no-examples] | pull [--branch NAME] | push [--branch NAME] [--worktree PATH] [--publish] [--keep-worktree]';
+const usage = 'Usage: init [--url URL] [--features all|none|KEYS] [--without-features KEYS] [--no-examples] | pull [--branch NAME] | push [--branch NAME] [--worktree PATH] [-m|--message TEXT] [--publish] [--keep-worktree] | sync-base';
 
 function parseArgs(args) {
   const command = args.shift();
   const options = {};
   while (args.length) {
-    const key = args.shift();
+    const argument = args.shift();
+    const key = argument === '-m' ? '--message' : argument;
     if (key === '--publish' || key === '--keep-worktree' || key === '--no-examples') {
       if (options[key]) throw new Error(`Invalid option: ${key}`);
       options[key] = true;
       continue;
     }
-    if (!['--url', '--branch', '--worktree', '--features', '--without-features'].includes(key) || !args.length || args[0].startsWith('--') || options[key]) throw new Error(`Invalid option: ${key}`);
+    if (!['--url', '--branch', '--worktree', '--features', '--without-features', '--message'].includes(key) || !args.length || args[0].startsWith('--') || args[0] === '-m' || options[key] !== undefined || !args[0].trim()) throw new Error(`Invalid option: ${argument}`);
     options[key] = args.shift();
   }
-  const allowed = { init: ['--url', '--features', '--without-features', '--no-examples'], pull: ['--branch'], push: ['--branch', '--worktree', '--publish', '--keep-worktree'] };
+  const allowed = { init: ['--url', '--features', '--without-features', '--no-examples'], pull: ['--branch'], push: ['--branch', '--worktree', '--message', '--publish', '--keep-worktree'], 'sync-base': [] };
   if (!allowed[command] || Object.keys(options).some(option => !allowed[command].includes(option))) throw new Error(usage);
   return { command, options };
+}
+
+function templateCommitMessage(cwd, remoteRef, manifests, features, mappedReadme) {
+  const base = gitTry(cwd, 'merge-base', 'HEAD', remoteRef);
+  if (base.status !== 0) {
+    if (base.status === 1) return 'Sync template changes';
+    throw new Error(`Cannot determine merge-base: ${base.error?.message || base.stderr.trim()}`);
+  }
+  const commits = git(cwd, 'rev-list', '--reverse', '--no-merges', `${base.stdout.trim()}..HEAD`).toString().trim().split('\n').filter(Boolean);
+  const subjects = new Set();
+  for (const commit of commits) {
+    const names = git(cwd, 'diff-tree', '--root', '-m', '--first-parent', '--no-commit-id', '--no-renames', '--name-only', '-r', '-z', commit).toString().split('\0').filter(Boolean);
+    if (names.some(name => (name === mappedReadme || (!mappedReadme || name !== 'README.md') &&
+        manifests.every(manifest => owner(manifest, name) === 'template')) &&
+        !featureDisabled(manifests, features, name))) {
+      subjects.add(git(cwd, 'show', '-s', '--format=%s', commit).toString().trim());
+    }
+  }
+  if (!subjects.size) return 'Sync template changes';
+  return subjects.size === 1 ? [...subjects][0] : `Sync template changes\n\n${[...subjects].map(subject => `- ${subject}`).join('\n')}`;
+}
+
+function verifySyncBase(baseTree, currentTree, upstreamTree, manifests, features, mappedReadme) {
+  const differences = [];
+  for (const name of new Set([...currentTree.keys(), ...upstreamTree.keys()])) {
+    if (mappedReadme && (name === 'README.md' || name === mappedReadme)) continue;
+    if (!manifests.every(manifest => owner(manifest, name) === 'template') || featureDisabled(manifests, features, name)) continue;
+    const current = currentTree.get(name), upstream = upstreamTree.get(name);
+    assertRegular(name, current); assertRegular(name, upstream);
+    const base = baseTree.get(name);
+    const showcase = showcaseDirectories.some(prefix => matchesPrefix(prefix, name));
+    const registeredExample = manifests.some(manifest => manifest.examples.some(item => item.example === name));
+    if (!current && base && showcase && !registeredExample && same(base, upstream)) continue;
+    if (!same(current, upstream)) differences.push(name);
+  }
+  if (mappedReadme) {
+    const current = currentTree.get(mappedReadme), upstream = upstreamTree.get('README.md');
+    assertRegular(mappedReadme, current); assertRegular('README.md', upstream);
+    if (!same(current, upstream)) differences.push(mappedReadme);
+  }
+  if (differences.length) throw new Error(`Template files differ from template/main; reconcile or pull before sync-base:\n${differences.sort().join('\n')}`);
 }
 
 function checkExamples(cwd, sourceTree, manifest, manifests, features) {
@@ -617,17 +659,17 @@ async function promptYesNo(readline, label, defaultValue) {
 
 /**
  * Interactive Wizard
- * Collect init/pull/push options from TTY-style streams and invoke the same
+ * Collect synchronization options from TTY-style streams and invoke the same
  * command path as the CLI. The caller owns stream selection and TTY gating.
  */
 export async function runInteractive(cwd = process.cwd(), input = process.stdin, output = process.stdout) {
   const readline = createInterface({ input, output });
   try {
-    output.write('Template synchronization\n  1. init\n  2. pull\n  3. push\n');
-    let action = await promptWithDefault(readline, 'Choose an action (1/2/3)', '1');
-    const actions = { '1': 'init', '2': 'pull', '3': 'push', init: 'init', pull: 'pull', push: 'push' };
+    output.write('Template synchronization\n  1. init\n  2. pull\n  3. push\n  4. sync-base\n');
+    let action = await promptWithDefault(readline, 'Choose an action (1/2/3/4)', '1');
+    const actions = { '1': 'init', '2': 'pull', '3': 'push', '4': 'sync-base', init: 'init', pull: 'pull', push: 'push', 'sync-base': 'sync-base' };
     while (!actions[action.toLowerCase()]) {
-      action = await promptWithDefault(readline, 'Choose an action (1/2/3)', '1');
+      action = await promptWithDefault(readline, 'Choose an action (1/2/3/4)', '1');
     }
     const command = actions[action.toLowerCase()];
     const argumentsList = [command];
@@ -648,11 +690,13 @@ export async function runInteractive(cwd = process.cwd(), input = process.stdin,
       const withoutSpec = await promptWithDefault(readline, 'Features to disable (comma-separated keys; Enter keeps defaults)', '');
       if (withoutSpec) argumentsList.push('--without-features', withoutSpec.split(',').map(key => key.trim()).join(','));
       if (await promptYesNo(readline, 'Remove showcase examples?', true)) argumentsList.push('--no-examples');
-    } else {
+    } else if (command !== 'sync-base') {
       const defaultBranch = resolveDefaultBranch(cwd, command);
       const branch = await promptWithDefault(readline, 'Branch name', defaultBranch);
       argumentsList.push('--branch', branch);
       if (command === 'push') {
+        const message = await promptWithDefault(readline, 'Commit message (Enter generates one)', '');
+        if (message) argumentsList.push('--message', message);
         if (await promptYesNo(readline, 'Publish immediately?', true)) {
           argumentsList.push('--publish');
           if (await promptYesNo(readline, 'Retain the temporary worktree?', false)) argumentsList.push('--keep-worktree');
@@ -707,8 +751,11 @@ export async function main(argv = process.argv.slice(2), cwd = process.cwd()) {
   }
   trackedClean(root);
   const features = await loadFeatures(root, manifest);
-  const branch = options['--branch'] ?? resolveDefaultBranch(root, command);
-  safeBranch(root, branch);
+  let branch;
+  if (command !== 'sync-base') {
+    branch = options['--branch'] ?? resolveDefaultBranch(root, command);
+    safeBranch(root, branch);
+  }
   if (command === 'push' && options['--branch'] !== undefined && remoteBranchExists(root, branch)) {
     throw new Error(`Remote branch already exists: ${branch}`);
   }
@@ -720,6 +767,20 @@ export async function main(argv = process.argv.slice(2), cwd = process.cwd()) {
     throw new Error('Template README mappings differ; reconcile manifests manually');
   }
   const mappedReadme = manifest.templateReadme ?? upstreamManifest.templateReadme;
+  if (command === 'sync-base') {
+    const ancestor = gitTry(root, 'merge-base', '--is-ancestor', remoteRef, 'HEAD');
+    if (ancestor.status === 0) {
+      console.log('template/main is already an ancestor of HEAD.');
+      return;
+    }
+    if (ancestor.status !== 1) throw new Error(`Cannot check template ancestry: ${ancestor.error?.message || ancestor.stderr.trim()}`);
+    const mergeBase = gitTry(root, 'merge-base', 'HEAD', remoteRef);
+    if (mergeBase.status !== 0) throw new Error('No common ancestor with template/main; reconcile histories manually');
+    verifySyncBase(tree(root, mergeBase.stdout.trim()), tree(root, 'HEAD'), tree(root, remoteRef), manifests, features, mappedReadme);
+    git(root, 'merge', '--no-ff', '-s', 'ours', remoteRef, '--no-edit');
+    console.log('Recorded template/main as a merge parent.');
+    return;
+  }
   if (command === 'pull') {
     const mergeBase = gitTry(root, 'merge-base', 'HEAD', remoteRef);
     if (mergeBase.status !== 0) throw new Error('No common ancestor with template/main; reconcile histories manually');
@@ -728,6 +789,9 @@ export async function main(argv = process.argv.slice(2), cwd = process.cwd()) {
     const adoptReadme = !manifest.templateReadme && !baseManifest.templateReadme && Boolean(upstreamManifest.templateReadme);
     const changes = prepareChanges(root, tree(root, baseRef), tree(root, 'HEAD'), tree(root, remoteRef), [...manifests, baseManifest], 'pull', features, mappedReadme, adoptReadme);
     git(root, 'switch', '-c', branch);
+    if (baseRef !== git(root, 'rev-parse', remoteRef).toString().trim()) {
+      git(root, 'merge', '--no-commit', '--no-ff', '-s', 'ours', remoteRef);
+    }
     applyChanges(root, changes);
     console.log(`Created ${branch}; ${changes.size} template changes staged. Review and commit.`);
     return;
@@ -741,6 +805,7 @@ export async function main(argv = process.argv.slice(2), cwd = process.cwd()) {
   const source = tree(root, 'HEAD'), destination = tree(root, remoteRef);
   checkExamples(root, source, manifest, manifests, features);
   const changes = prepareChanges(root, destination, destination, source, manifests, 'push', features, mappedReadme);
+  const commitMessage = options['--message'] ?? templateCommitMessage(root, remoteRef, manifests, features, mappedReadme);
   run('git', ['worktree', 'add', '-b', branch, worktree, remoteRef], { cwd: root });
   console.log(`Worktree created at ${worktree}.`);
   applyChanges(worktree, changes);
@@ -759,11 +824,11 @@ export async function main(argv = process.argv.slice(2), cwd = process.cwd()) {
       !(mappedReadme && (name === 'README.md' || name === mappedReadme)) &&
       !manifests.every(manifest => owner(manifest, name) === 'template'))) throw new Error('Validation modified tracked files or staged unexpected paths; inspect worktree');
   if (!staged.length) throw new Error('No template changes to push');
-  git(worktree, 'commit', '-m', 'Sync template changes');
+  git(worktree, 'commit', '-m', commitMessage);
   const pushCommand = `git -C "${worktree}" push --force-with-lease=refs/heads/${branch}: template HEAD:refs/heads/${branch}`;
   if (options['--publish']) {
     run('git', ['push', '--force-with-lease=refs/heads/' + branch + ':', 'template', `HEAD:refs/heads/${branch}`], { cwd: worktree });
-    console.log(`Pushed ${branch}.\nIn sabien-astro-template, merge the branch into main:\ngit fetch origin\ngit switch main\ngit merge --no-ff origin/${branch}\ngit push origin main\nThen in this project:\ngit fetch template --prune`);
+    console.log(`Pushed ${branch}.\nIn sabien-astro-template, merge the branch into main:\ngit fetch origin\ngit switch main\ngit merge --ff-only origin/${branch}\ngit push origin main\nThen in this project:\nnpm run template:sync-base`);
     if (!options['--keep-worktree']) {
       rmSync(worktree, { recursive: true, force: true });
       git(root, 'worktree', 'prune');

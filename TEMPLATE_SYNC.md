@@ -120,7 +120,11 @@ available numeric suffix (`-2`, `-3`, ...). You can still provide
 `--branch update-template` to choose a name explicitly; an existing local
 branch with that name is an error. Review and merge the branch into your project
 as usual. Resolve any reported conflict manually before retrying; no branch is
-created on a detected conflict.
+created on a detected conflict. When `template/main` is not already an ancestor,
+the staged changes are accompanied by an in-progress `ours` merge. Committing
+records `template/main` as a parent without adding excluded template content;
+even if the staged diff is empty, commit the merge to advance the merge base.
+Use `git merge --abort` to cancel it.
 
 ### Push template improvements
 
@@ -130,6 +134,12 @@ This creates, validates, commits, and publishes a new template branch:
 ```sh
 npm run template:push -- --publish
 ```
+
+Use `-m "Describe the improvement"` (or `--message "..."`) to set the template
+commit message. Otherwise, the command derives it from subjects of project
+commits since the merge base that touched enabled template-owned paths. If no
+such subjects exist, it uses `Sync template changes`. The interactive wizard
+also offers an optional commit message.
 
 Without `--branch`, push uses `template-push-YYYY-MM-DD` with the current UTC
 date, adding `-2`, `-3`, ... until neither a local nor remote `template` branch
@@ -147,8 +157,17 @@ path and exact push command. After publishing, merge the branch into the templat
 repository's `main` (for example via a pull request), then in the project run:
 
 ```sh
-git fetch template --prune
+npm run template:sync-base
 ```
+
+`sync-base` fetches `template/main` and records it as a merge parent only after
+checking enabled template-owned files, including the mapped template README.
+Removed showcase files are allowed when upstream has not changed them since the
+merge base. It requires a clean worktree and does not copy files. If other files
+differ, reconcile them first (pull any unpulled
+upstream changes); it never silently discards them. If `template/main` is
+already an ancestor, the command does nothing. The wizard also offers
+`sync-base`.
 
 The localized `example-courses` and `example-posts` directories and
 `images/example-showcase` assets and `example-ai-solutions` data are template-owned despite their project-owned
@@ -189,13 +208,14 @@ Commit your changes on the project's `main` branch first, then run:
   $pushedBranch = (git branch -r --list "origin/template-push-*" --sort=-committerdate | Select-Object -First 1).Trim() -replace '^origin/', ''
   if (-not $pushedBranch) { throw "No template-push-* branch found on origin" }
   git switch main
-  git merge --no-ff "origin/$pushedBranch" -m "Merge $pushedBranch"
+  git merge --ff-only origin/main
+  git merge --ff-only "origin/$pushedBranch"
   git push origin main
   git push origin --delete $pushedBranch
 
-  # 3. Return to the project repository, refresh template/main, and remove local push branches
+  # 3. Return to the project repository, record the new merge base, and remove local push branches
   Set-Location $projectDir
-  git fetch template --prune
+  npm run template:sync-base
   git branch --format="%(refname:short)" --list "template-push-*" | Where-Object { $_ } | ForEach-Object { git branch -D $_ }
 }
 ```
@@ -308,15 +328,17 @@ Run from the repository root with Node.js 24, Git, and npm:
 ```text
 node scripts/template-sync.mjs init [--url URL] [--features all|none|KEYS] [--without-features KEYS] [--no-examples]
 node scripts/template-sync.mjs pull [--branch NAME]
-node scripts/template-sync.mjs push [--branch NAME] [--worktree PATH] [--publish] [--keep-worktree]
+node scripts/template-sync.mjs push [--branch NAME] [--worktree PATH] [-m|--message TEXT] [--publish] [--keep-worktree]
+node scripts/template-sync.mjs sync-base
 node scripts/template-sync.mjs [--interactive]
 node --test scripts/template-sync.test.mjs
 ```
 
 Running `npm run template` (or invoking the CLI without arguments in a
 terminal) starts the interactive wizard. It guides you through `init`, `pull`,
-or `push`, lists the available feature keys for initialization, and uses the
-same date-based default branch selection as the direct commands. In a
+`push`, or `sync-base`, lists the available feature keys for initialization,
+prompts for an optional push commit message, and uses the same date-based
+default branch selection as the direct commands. In a
 non-interactive environment, invoke an explicit command instead.
 
 `init` uses the existing `template` remote, or creates it from `--url` or
@@ -348,7 +370,20 @@ are accepted; **any** other concurrent change to the same file, including
 modify/delete, is rejected before branch creation. This conservative comparison
 does not automatically merge non-overlapping edits. On success a new local
 branch is created and the changes are staged; review and commit them yourself.
-There must be a common Git ancestor.
+There must be a common Git ancestor. If the upstream is not already an ancestor,
+an `ours` merge is left in progress so the commit has both parents, even when
+the filtered diff is empty.
+
+`sync-base` requires the same clean, attached source state. It fetches
+`template/main`, checks enabled template-owned tracked files in both trees,
+and compares the mapped README against upstream `README.md`. Differences,
+including additions, deletions and file modes, stop the command before the
+merge. Disabled features and project-owned files are ignored. Showcase files
+removed locally by `--no-examples` are also ignored if unchanged upstream since
+the merge base; new or changed upstream showcase files still block the merge.
+Registered examples are always checked unless their feature is disabled. When
+the checks pass, it records an `ours` merge commit without changing project files. If
+`template/main` is already an ancestor, it is a no-op.
 
 `push` requires the same clean source state and an unused local and remote
 branch name. If omitted, `--branch` defaults to `template-push-YYYY-MM-DD`
@@ -370,7 +405,9 @@ the empty AI locale module, without staging those project-owned files. It runs
 `npm ci`, `npm run check`, `npm run web:build`, and `npm run admin:build`.
 These execute dependency lifecycle scripts and repository code; use only a
 trusted template. On success the CLI commits the staged template changes and
-retains the worktree for review when `--publish` is omitted. It prints the exact
+uses the supplied `-m`/`--message` or derives a message from relevant project
+commit subjects since the merge base (falling back to `Sync template changes`).
+It retains the worktree for review when `--publish` is omitted. It prints the exact
 `git -C <worktree> push ...` command and does not contact the push URL. Pass
 `--publish` to push the new branch to `template` using a create-only lease. It
 does not open a pull request. After a successful publish the worktree is removed
@@ -427,7 +464,8 @@ submodules or unusual file modes cannot be synchronized.
 ## npm scripts
 
 The root `package.json` is project-owned and provides `template` (interactive
-wizard), `template:init`, `template:pull`, `template:push`, and `template:test`.
+wizard), `template:init`, `template:pull`, `template:push`, `template:sync-base`,
+and `template:test`.
 The commands forward arguments after npm's `--` separator:
 
 ```text
@@ -438,8 +476,10 @@ npm run template:pull
 npm run template:pull -- --branch NAME
 npm run template:push
 npm run template:push -- --publish
+npm run template:push -- -m "Describe the improvement" --publish
 npm run template:push -- --publish --keep-worktree
 npm run template:push -- --branch NAME --worktree PATH
+npm run template:sync-base
 npm run template:test
 ```
 
