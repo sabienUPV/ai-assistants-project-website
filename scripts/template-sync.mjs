@@ -565,24 +565,38 @@ function pruneInitContent(cwd, manifest, features, noExamples) {
  * Parse the supported command options and provide a guided alternative using
  * only Node's built-in readline API. Wizard defaults mirror non-interactive use.
  */
-const usage = 'Usage: init [--url URL] [--features all|none|KEYS] [--without-features KEYS] [--no-examples] | pull [--branch NAME] | push [--branch NAME] [--worktree PATH] [-m|--message TEXT] [--publish] [--keep-worktree] | sync-base';
+const usage = 'Usage: init [--url URL] [--features all|none|KEYS] [--without-features KEYS] [--no-examples] | pull [-y|--yes] [--branch NAME] [--no-apply] [--no-push-origin] | push [-y|--yes] [-m|--message TEXT] [--template-dir PATH] [--branch NAME] [--worktree PATH] [--no-publish] [--no-merge-template] [--no-push-origin] [--keep-worktree] | sync-base';
 
-function parseArgs(args) {
+export function parseArgs(args) {
   const command = args.shift();
   const options = {};
   while (args.length) {
     const argument = args.shift();
-    const key = argument === '-m' ? '--message' : argument;
-    if (key === '--publish' || key === '--keep-worktree' || key === '--no-examples') {
+    const key = argument === '-m' ? '--message' : argument === '-y' ? '--yes' : argument;
+    if (['--no-examples', '--yes', '--no-apply', '--no-publish', '--no-merge-template', '--no-push-origin', '--keep-worktree'].includes(key)) {
       if (options[key]) throw new Error(`Invalid option: ${key}`);
       options[key] = true;
       continue;
     }
-    if (!['--url', '--branch', '--worktree', '--features', '--without-features', '--message'].includes(key) || !args.length || args[0].startsWith('--') || args[0] === '-m' || options[key] !== undefined || !args[0].trim()) throw new Error(`Invalid option: ${argument}`);
+    if (!['--url', '--branch', '--worktree', '--template-dir', '--features', '--without-features', '--message'].includes(key) ||
+        !args.length || args[0].startsWith('-') || options[key] !== undefined || !args[0].trim()) {
+      throw new Error(`Invalid option: ${argument}`);
+    }
     options[key] = args.shift();
   }
-  const allowed = { init: ['--url', '--features', '--without-features', '--no-examples'], pull: ['--branch'], push: ['--branch', '--worktree', '--message', '--publish', '--keep-worktree'], 'sync-base': [] };
+  const allowed = {
+    init: ['--url', '--features', '--without-features', '--no-examples'],
+    pull: ['--branch', '--yes', '--no-apply', '--no-push-origin'],
+    push: ['--branch', '--worktree', '--template-dir', '--message', '--yes', '--no-publish', '--no-merge-template', '--no-push-origin', '--keep-worktree'],
+    'sync-base': [],
+  };
   if (!allowed[command] || Object.keys(options).some(option => !allowed[command].includes(option))) throw new Error(usage);
+  if (options['--template-dir'] !== undefined && (options['--no-publish'] || options['--no-merge-template'])) {
+    throw new Error('--template-dir cannot be combined with --no-publish or --no-merge-template');
+  }
+  if (options['--no-publish'] && options['--no-merge-template']) {
+    throw new Error('--no-publish cannot be combined with --no-merge-template');
+  }
   return { command, options };
 }
 
@@ -657,6 +671,193 @@ async function promptYesNo(readline, label, defaultValue) {
   }
 }
 
+function interactiveStreams(input, output) {
+  return Boolean(input?.isTTY && output?.isTTY);
+}
+
+async function askOne(input, output, label, defaultValue = '') {
+  const readline = createInterface({ input, output });
+  try {
+    return await promptWithDefault(readline, label, defaultValue);
+  } finally {
+    readline.close();
+  }
+}
+
+async function confirm(input, output, label, defaultValue = true, yes = false) {
+  if (yes || !interactiveStreams(input, output)) return true;
+  const readline = createInterface({ input, output });
+  try {
+    return await promptYesNo(readline, label, defaultValue);
+  } finally {
+    readline.close();
+  }
+}
+
+function normalizedRemoteUrl(url) {
+  let value = url.trim().replace(/\/+$/, '').replace(/\.git$/i, '');
+  if (/^(?:[A-Za-z]:[\\/]|[\\/]{2}|\/)/.test(value)) value = pathToFileURL(path.resolve(value)).href;
+  const scp = /^(?:[^@/]+@)?([^:/]+):(.+)$/.exec(value);
+  if (scp && !value.includes('://')) value = `https://${scp[1]}/${scp[2]}`;
+  try {
+    const parsed = new URL(value);
+    const pathname = parsed.pathname.replace(/\/+$/, '').replace(/\.git$/i, '');
+    return `${parsed.host.toLowerCase()}${pathname}`.toLowerCase();
+  } catch {
+    throw new Error(`Invalid Git remote URL: ${url}`);
+  }
+}
+
+function templateRepoName(url) {
+  let value = url.trim().replace(/\/+$/, '');
+  if (/^(?:[A-Za-z]:[\\/]|[\\/]{2}|\/)/.test(value)) value = path.basename(value.replace(/\.git$/i, ''));
+  else {
+    const scp = /^(?:[^@/]+@)?([^:/]+):(.+)$/.exec(value);
+    if (scp && !value.includes('://')) value = `https://${scp[1]}/${scp[2]}`;
+    try {
+      value = path.posix.basename(new URL(value).pathname.replace(/\/+$/, '').replace(/\.git$/i, ''));
+    } catch {
+      throw new Error(`Cannot derive template repository name from URL: ${url}`);
+    }
+  }
+  const name = value;
+  if (!name || name === '.' || name === '..') throw new Error(`Cannot derive template repository name from URL: ${url}`);
+  return name;
+}
+
+function remoteUrl(cwd, remoteName) {
+  const result = gitTry(cwd, 'remote', 'get-url', remoteName);
+  if (result.status !== 0) throw new Error(`Missing ${remoteName} remote`);
+  return result.stdout.trim();
+}
+
+function validateTemplateCheckout(directory, expectedUrl) {
+  if (!existsSync(directory) || !lstatSync(directory).isDirectory()) {
+    throw new Error(`Template checkout does not exist: ${directory}`);
+  }
+  const checkout = gitTry(directory, 'rev-parse', '--show-toplevel');
+  if (checkout.status !== 0 || path.resolve(checkout.stdout.trim()) !== path.resolve(directory)) {
+    throw new Error(`Not a Git checkout: ${directory}`);
+  }
+  const originResult = gitTry(directory, 'remote', 'get-url', '--all', 'origin');
+  if (originResult.status !== 0) throw new Error(`Missing origin remote in template checkout: ${directory}`);
+  const actualUrls = originResult.stdout.trim().split(/\r?\n/).filter(Boolean);
+  if (actualUrls.length !== 1 || normalizedRemoteUrl(actualUrls[0]) !== normalizedRemoteUrl(expectedUrl)) {
+    throw new Error(`Template checkout origin does not match the project's template remote.\nExpected: ${expectedUrl}\nActual: ${actualUrls.join(', ') || '(none)'}`);
+  }
+  return directory;
+}
+
+async function resolveTemplateCheckout(root, options, streams) {
+  const expectedUrl = remoteUrl(root, 'template');
+  if (options['--template-dir'] !== undefined) {
+    const directory = path.resolve(root, options['--template-dir']);
+    return validateTemplateCheckout(directory, expectedUrl);
+  }
+  const sibling = path.resolve(root, '..', templateRepoName(expectedUrl));
+  if (existsSync(sibling)) {
+    validateTemplateCheckout(sibling, expectedUrl);
+    if (interactiveStreams(streams.input, streams.output) && !options['--yes']) {
+      const readline = createInterface({ input: streams.input, output: streams.output });
+      let accepted;
+      try {
+        accepted = await promptYesNo(readline, `Use template checkout at ${sibling}?`, true);
+      } finally {
+        readline.close();
+      }
+      if (!accepted) {
+        const publishOnly = await confirm(streams.input, streams.output, 'Publish branch for a PR without merging locally?', true, false);
+        if (publishOnly) return null;
+        throw new Error('Template push cancelled.');
+      }
+    }
+    return sibling;
+  }
+  if (!interactiveStreams(streams.input, streams.output)) {
+    throw new Error(`Template checkout not found at ${sibling}; pass --template-dir <path> or use --no-merge-template.`);
+  }
+  while (true) {
+    const entered = await askOne(streams.input, streams.output,
+      'Template checkout path (empty publishes branch for a PR only)', '');
+    if (!entered) return null;
+    const directory = path.resolve(root, entered);
+    try {
+      return validateTemplateCheckout(directory, expectedUrl);
+    } catch (error) {
+      streams.output.write(`${error.message}\n`);
+    }
+  }
+}
+
+function preflightTemplateCheckout(directory) {
+  trackedClean(directory);
+  git(directory, 'fetch', 'origin', '--prune');
+  if (gitTry(directory, 'show-ref', '--verify', '--quiet', 'refs/remotes/origin/main').status !== 0) {
+    throw new Error('Template checkout has no origin/main');
+  }
+  if (localBranchExists(directory, 'main')) {
+    const counts = git(directory, 'rev-list', '--left-right', '--count', 'main...origin/main').toString().trim().split(/\s+/).map(Number);
+    if (counts[1] > 0 && counts[0] > 0) throw new Error('Template checkout main has diverged from origin/main; reconcile it first');
+    if (counts[1] > 0) throw new Error('Template checkout main is behind origin/main; update it first');
+  }
+}
+
+function currentBranch(cwd) {
+  const result = gitTry(cwd, 'symbolic-ref', '--quiet', '--short', 'HEAD');
+  if (result.status !== 0) throw new Error('Detached HEAD is not supported');
+  return result.stdout.trim();
+}
+
+function preflightOriginPush(cwd, branch) {
+  remoteUrl(cwd, 'origin');
+  const upstream = gitTry(cwd, 'rev-parse', '--abbrev-ref', '--symbolic-full-name', `${branch}@{upstream}`);
+  if (upstream.status !== 0) throw new Error(`Branch ${branch} must track an upstream before pushing to origin`);
+  git(cwd, 'fetch', 'origin');
+  const counts = git(cwd, 'rev-list', '--left-right', '--count', `HEAD...${upstream.stdout.trim()}`).toString().trim().split(/\s+/).map(Number);
+  if (counts[1] > 0) throw new Error(`Branch ${branch} is behind its upstream; update it before pushing to origin`);
+}
+
+function deleteWorktree(root, worktree) {
+  rmSync(worktree, { recursive: true, force: true });
+  git(root, 'worktree', 'prune');
+}
+
+function printPushRecovery(templateDir, branch, projectBranch) {
+  console.error(`Template branch ${branch} was published, but a later step failed. Recover manually; do not force-push or rebase:\n` +
+    `git -C "${templateDir}" fetch origin --prune\n` +
+    `git -C "${templateDir}" switch main\n` +
+    `git -C "${templateDir}" merge --ff-only origin/main\n` +
+    `git -C "${templateDir}" merge --ff-only origin/${branch}\n` +
+    `git -C "${templateDir}" push origin main\n` +
+    `git -C "${templateDir}" push origin --delete ${branch}\n` +
+    `npm run template:sync-base\n` +
+    `git push origin ${projectBranch}`);
+}
+
+async function recordSyncBase(root) {
+  const manifest = manifestInWorktree(root);
+  const features = await loadFeatures(root, manifest);
+  fetchTemplate(root);
+  const remoteRef = 'refs/remotes/template/main';
+  const upstreamManifest = manifestAt(root, remoteRef);
+  const manifests = [manifest, upstreamManifest];
+  if (manifest.templateReadme && upstreamManifest.templateReadme && manifest.templateReadme !== upstreamManifest.templateReadme) {
+    throw new Error('Template README mappings differ; reconcile manifests manually');
+  }
+  const mappedReadme = manifest.templateReadme ?? upstreamManifest.templateReadme;
+  const ancestor = gitTry(root, 'merge-base', '--is-ancestor', remoteRef, 'HEAD');
+  if (ancestor.status === 0) {
+    console.log('template/main is already an ancestor of HEAD.');
+    return;
+  }
+  if (ancestor.status !== 1) throw new Error(`Cannot check template ancestry: ${ancestor.error?.message || ancestor.stderr.trim()}`);
+  const mergeBase = gitTry(root, 'merge-base', 'HEAD', remoteRef);
+  if (mergeBase.status !== 0) throw new Error('No common ancestor with template/main; reconcile histories manually');
+  verifySyncBase(tree(root, mergeBase.stdout.trim()), tree(root, 'HEAD'), tree(root, remoteRef), manifests, features, mappedReadme);
+  git(root, 'merge', '--no-ff', '-s', 'ours', remoteRef, '--no-edit');
+  console.log('Recorded template/main as a merge parent.');
+}
+
 /**
  * Interactive Wizard
  * Collect synchronization options from TTY-style streams and invoke the same
@@ -690,20 +891,32 @@ export async function runInteractive(cwd = process.cwd(), input = process.stdin,
       const withoutSpec = await promptWithDefault(readline, 'Features to disable (comma-separated keys; Enter keeps defaults)', '');
       if (withoutSpec) argumentsList.push('--without-features', withoutSpec.split(',').map(key => key.trim()).join(','));
       if (await promptYesNo(readline, 'Remove showcase examples?', true)) argumentsList.push('--no-examples');
-    } else if (command !== 'sync-base') {
+    } else if (command === 'pull') {
       const defaultBranch = resolveDefaultBranch(cwd, command);
       const branch = await promptWithDefault(readline, 'Branch name', defaultBranch);
       argumentsList.push('--branch', branch);
-      if (command === 'push') {
-        const message = await promptWithDefault(readline, 'Commit message (Enter generates one)', '');
-        if (message) argumentsList.push('--message', message);
-        if (await promptYesNo(readline, 'Publish immediately?', true)) {
-          argumentsList.push('--publish');
-          if (await promptYesNo(readline, 'Retain the temporary worktree?', false)) argumentsList.push('--keep-worktree');
-        }
+      if (await promptYesNo(readline, 'Apply and commit template updates?', true)) {
+        argumentsList.push('--yes');
+        if (!await promptYesNo(readline, 'Push project updates to origin?', true)) argumentsList.push('--no-push-origin');
+      } else {
+        argumentsList.push('--no-apply', '--yes');
+      }
+    } else if (command === 'push') {
+      const defaultBranch = resolveDefaultBranch(cwd, command);
+      const branch = await promptWithDefault(readline, 'Branch name', defaultBranch);
+      argumentsList.push('--branch', branch);
+      const message = await promptWithDefault(readline, 'Commit message (Enter generates one)', '');
+      if (message) argumentsList.push('--message', message);
+      if (await promptYesNo(readline, 'Publish, merge into template main, sync-base, and push project origin?', true)) {
+        argumentsList.push('--yes');
+      } else if (await promptYesNo(readline, 'Publish branch for a PR without merging locally?', true)) {
+        argumentsList.push('--no-merge-template', '--yes');
+      } else {
+        argumentsList.push('--no-publish', '--yes');
       }
     }
-    return await main(argumentsList, cwd);
+    readline.close();
+    return await main(argumentsList, cwd, { input, output });
   } finally {
     readline.close();
   }
@@ -716,10 +929,10 @@ export async function runInteractive(cwd = process.cwd(), input = process.stdin,
  * @param {string[]} argv CLI tokens (excluding the executable and script path).
  * @param {string} cwd Working directory, which must be the repository root.
  */
-export async function main(argv = process.argv.slice(2), cwd = process.cwd()) {
+export async function main(argv = process.argv.slice(2), cwd = process.cwd(), streams = { input: process.stdin, output: process.stdout }) {
   if (argv.length === 0 || (argv.length === 1 && argv[0] === '--interactive')) {
-    if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error(usage);
-    return runInteractive(cwd);
+    if (!interactiveStreams(streams.input, streams.output)) throw new Error(usage);
+    return runInteractive(cwd, streams.input, streams.output);
   }
   const { command, options } = parseArgs([...argv]);
   const root = git(cwd, 'rev-parse', '--show-toplevel').toString().trim();
@@ -750,14 +963,20 @@ export async function main(argv = process.argv.slice(2), cwd = process.cwd()) {
     return;
   }
   trackedClean(root);
+  const startingBranch = currentBranch(root);
   const features = await loadFeatures(root, manifest);
   let branch;
-  if (command !== 'sync-base') {
+  if (command === 'pull' && options['--branch'] !== undefined) validBranch(root, options['--branch']);
+  if (command === 'push') {
     branch = options['--branch'] ?? resolveDefaultBranch(root, command);
     safeBranch(root, branch);
   }
   if (command === 'push' && options['--branch'] !== undefined && remoteBranchExists(root, branch)) {
     throw new Error(`Remote branch already exists: ${branch}`);
+  }
+  if (command === 'sync-base') {
+    await recordSyncBase(root);
+    return;
   }
   fetchTemplate(root);
   const remoteRef = 'refs/remotes/template/main';
@@ -767,34 +986,54 @@ export async function main(argv = process.argv.slice(2), cwd = process.cwd()) {
     throw new Error('Template README mappings differ; reconcile manifests manually');
   }
   const mappedReadme = manifest.templateReadme ?? upstreamManifest.templateReadme;
-  if (command === 'sync-base') {
+  if (command === 'pull') {
     const ancestor = gitTry(root, 'merge-base', '--is-ancestor', remoteRef, 'HEAD');
     if (ancestor.status === 0) {
-      console.log('template/main is already an ancestor of HEAD.');
+      console.log('Already up to date with template/main.');
       return;
     }
     if (ancestor.status !== 1) throw new Error(`Cannot check template ancestry: ${ancestor.error?.message || ancestor.stderr.trim()}`);
-    const mergeBase = gitTry(root, 'merge-base', 'HEAD', remoteRef);
-    if (mergeBase.status !== 0) throw new Error('No common ancestor with template/main; reconcile histories manually');
-    verifySyncBase(tree(root, mergeBase.stdout.trim()), tree(root, 'HEAD'), tree(root, remoteRef), manifests, features, mappedReadme);
-    git(root, 'merge', '--no-ff', '-s', 'ours', remoteRef, '--no-edit');
-    console.log('Recorded template/main as a merge parent.');
-    return;
-  }
-  if (command === 'pull') {
+    branch = options['--branch'] ?? resolveDefaultBranch(root, command);
+    safeBranch(root, branch);
     const mergeBase = gitTry(root, 'merge-base', 'HEAD', remoteRef);
     if (mergeBase.status !== 0) throw new Error('No common ancestor with template/main; reconcile histories manually');
     const baseRef = mergeBase.stdout.trim();
     const baseManifest = manifestAt(root, baseRef);
     const adoptReadme = !manifest.templateReadme && !baseManifest.templateReadme && Boolean(upstreamManifest.templateReadme);
     const changes = prepareChanges(root, tree(root, baseRef), tree(root, 'HEAD'), tree(root, remoteRef), [...manifests, baseManifest], 'pull', features, mappedReadme, adoptReadme);
+    if (!options['--no-apply'] && !options['--no-push-origin']) preflightOriginPush(root, startingBranch);
     git(root, 'switch', '-c', branch);
     if (baseRef !== git(root, 'rev-parse', remoteRef).toString().trim()) {
       git(root, 'merge', '--no-commit', '--no-ff', '-s', 'ours', remoteRef);
     }
     applyChanges(root, changes);
-    console.log(`Created ${branch}; ${changes.size} template changes staged. Review and commit.`);
+    console.log(`Created ${branch}; ${changes.size} template changes staged.`);
+    if (options['--no-apply']) {
+      console.log('Review the staged changes and commit when ready.');
+      return;
+    }
+    run('git', ['diff', '--cached', '--stat'], { cwd: root });
+    if (!await confirm(streams.input, streams.output, 'Apply and commit these template updates?', true, options['--yes'])) {
+      console.log(`Changes remain staged on ${branch} for review.`);
+      return;
+    }
+    git(root, 'commit', '-m', 'Sync template updates');
+    git(root, 'switch', startingBranch);
+    git(root, 'merge', '--ff-only', branch);
+    git(root, 'branch', '-d', branch);
+    if (!options['--no-push-origin']) git(root, 'push', 'origin', startingBranch);
+    console.log(`Applied template updates to ${startingBranch}${options['--no-push-origin'] ? '.' : ' and pushed to origin.'}`);
     return;
+  }
+  const mergeTemplate = !options['--no-merge-template'] && !options['--no-publish'];
+  const pushOrigin = mergeTemplate && !options['--no-push-origin'];
+  let templateDir;
+  let publishOnly = !mergeTemplate;
+  if (mergeTemplate) {
+    templateDir = await resolveTemplateCheckout(root, options, streams);
+    if (!templateDir) publishOnly = true;
+    if (pushOrigin && !publishOnly) preflightOriginPush(root, startingBranch);
+    if (templateDir) preflightTemplateCheckout(templateDir);
   }
   const target = options['--worktree'] ?? path.join(os.tmpdir(), `tpl-push-${randomUUID().slice(0, 8)}`);
   const worktree = path.resolve(root, target);
@@ -826,15 +1065,43 @@ export async function main(argv = process.argv.slice(2), cwd = process.cwd()) {
   if (!staged.length) throw new Error('No template changes to push');
   git(worktree, 'commit', '-m', commitMessage);
   const pushCommand = `git -C "${worktree}" push --force-with-lease=refs/heads/${branch}: template HEAD:refs/heads/${branch}`;
-  if (options['--publish']) {
+  if (!options['--no-publish'] &&
+      !await confirm(streams.input, streams.output, `Publish ${branch} to template?`, true, options['--yes'])) {
+    console.log(`Committed ${branch}.\nWorktree retained at ${worktree} for review.\nPublish after review with:\n${pushCommand}`);
+    return;
+  }
+  if (!options['--no-publish']) {
     run('git', ['push', '--force-with-lease=refs/heads/' + branch + ':', 'template', `HEAD:refs/heads/${branch}`], { cwd: worktree });
-    console.log(`Pushed ${branch}.\nIn sabien-astro-template, merge the branch into main:\ngit fetch origin\ngit switch main\ngit merge --ff-only origin/${branch}\ngit push origin main\nThen in this project:\nnpm run template:sync-base`);
-    if (!options['--keep-worktree']) {
-      rmSync(worktree, { recursive: true, force: true });
-      git(root, 'worktree', 'prune');
-      console.log(`Removed worktree at ${worktree}.`);
-    } else {
-      console.log(`Worktree retained at ${worktree} for review.`);
+    if (publishOnly) {
+      console.log(`Pushed ${branch} for review.\nIn the template checkout, merge this exact branch into main:\ngit fetch origin\ngit switch main\ngit merge --ff-only origin/${branch}\ngit push origin main\ngit push origin --delete ${branch}\nThen in this project:\nnpm run template:sync-base`);
+      if (!options['--keep-worktree']) {
+        deleteWorktree(root, worktree);
+        console.log(`Removed worktree at ${worktree}.`);
+      } else {
+        console.log(`Worktree retained at ${worktree} for review.`);
+      }
+      return;
+    }
+    try {
+      git(templateDir, 'fetch', 'origin', '--prune');
+      if (localBranchExists(templateDir, 'main')) git(templateDir, 'switch', 'main');
+      else git(templateDir, 'switch', '--track', '-c', 'main', 'origin/main');
+      git(templateDir, 'merge', '--ff-only', 'origin/main');
+      git(templateDir, 'merge', '--ff-only', `origin/${branch}`);
+      git(templateDir, 'push', 'origin', 'main');
+      git(templateDir, 'push', 'origin', '--delete', branch);
+      await recordSyncBase(root);
+      if (options['--keep-worktree']) git(worktree, 'switch', '--detach');
+      else deleteWorktree(root, worktree);
+      git(root, 'branch', '-D', branch);
+      if (pushOrigin) git(root, 'push', 'origin', startingBranch);
+      if (options['--keep-worktree']) {
+        console.log(`Worktree retained at ${worktree} for review.`);
+      } else console.log(`Removed worktree at ${worktree}.`);
+      console.log(`Published and merged ${branch} into template main; synchronized project branch ${startingBranch}${pushOrigin ? ' to origin' : ''}.`);
+    } catch (error) {
+      printPushRecovery(templateDir, branch, startingBranch);
+      throw error;
     }
   } else {
     console.log(`Committed ${branch}.\nWorktree retained at ${worktree} for review.\nPublish after review with:\n${pushCommand}`);

@@ -1,5 +1,21 @@
 # Template synchronization
 
+## Quick start (daily use)
+
+```sh
+npm run template:push
+npm run template:push -- -m "Describe the improvement"
+npm run template:pull
+npm run template
+```
+
+`template:push` validates and publishes template changes, merges the exact
+published branch into the matching sibling template checkout, records the new
+merge base, and pushes the project branch to `origin`. `template:pull` applies,
+commits, and pushes incoming template updates. Both commands confirm before
+applying/publishing in a terminal; `-y` skips those confirmations, not safety
+checks. See the options below to opt out of individual steps.
+
 ## Ownership
 
 `template.manifest.json` contains template-owned rules, feature paths and core
@@ -105,34 +121,35 @@ git push -u origin main
 ### Pull template updates
 
 Commit or otherwise resolve all changes, including untracked files, first.
-The command creates a new local branch and stages the incoming changes:
+By default, the command stages updates on a temporary branch, commits them
+(including `template/main` as a merge parent), fast-forwards them onto the
+starting branch, deletes the temporary branch, and pushes the starting branch
+to `origin`:
 
 ```sh
 npm run template:pull
-git diff --cached
-git status
-git commit -m "Update template"
 ```
 
-By default, the branch is named `template-pull-YYYY-MM-DD` using the current
-UTC date. If that local branch already exists, the command selects the first
-available numeric suffix (`-2`, `-3`, ...). You can still provide
-`--branch update-template` to choose a name explicitly; an existing local
-branch with that name is an error. Review and merge the branch into your project
-as usual. Resolve any reported conflict manually before retrying; no branch is
-created on a detected conflict. When `template/main` is not already an ancestor,
-the staged changes are accompanied by an in-progress `ours` merge. Committing
-records `template/main` as a parent without adding excluded template content;
-even if the staged diff is empty, commit the merge to advance the merge base.
-Use `git merge --abort` to cancel it.
+In a terminal, confirm the update and the push when prompted; non-TTY runs
+proceed without waiting for input. Use `-y`/`--yes` to skip confirmations.
+`--no-apply` leaves staged changes and the in-progress `ours` merge on the
+`template-pull-*` branch for manual review. `--no-push-origin` applies and
+commits locally but skips the project push. `--branch NAME` chooses the
+temporary branch name. If `template/main` is already an ancestor, pull exits
+without creating a branch. Resolve any reported conflict manually before
+retrying; no branch is created on a detected conflict.
 
 ### Push template improvements
 
 Commit your project changes first and inspect template examples for project data.
-This creates, validates, commits, and publishes a new template branch:
+The default flow validates template changes in a temporary worktree, publishes
+the exact branch with a create-only lease, merges it into the matching sibling
+template checkout, pushes template `main`, deletes the remote branch, records
+the new merge base, deletes the local push branch, and pushes the project's
+starting branch to `origin`:
 
 ```sh
-npm run template:push -- --publish
+npm run template:push
 ```
 
 Use `-m "Describe the improvement"` (or `--message "..."`) to set the template
@@ -141,23 +158,33 @@ commits since the merge base that touched enabled template-owned paths. If no
 such subjects exist, it uses `Sync template changes`. The interactive wizard
 also offers an optional commit message.
 
+For the full flow, the project `origin` must have a tracked upstream and not be
+behind it. A sibling template checkout is derived from the `template` remote's
+repository name and must have a matching `origin`, a clean worktree, and a
+`main` that is not behind or diverged from `origin/main`. In a terminal, confirm
+the sibling checkout before use; non-TTY runs use a matching checkout
+automatically. Use `--template-dir PATH` to select another matching checkout.
+
 Without `--branch`, push uses `template-push-YYYY-MM-DD` with the current UTC
 date, adding `-2`, `-3`, ... until neither a local nor remote `template` branch
 has that name. An explicit `--branch improve-template` remains supported and
 fails if the local or remote branch already exists. The temporary worktree is
 removed after successful publication. To retain it for inspection, add
-`--keep-worktree`:
+`--keep-worktree`.
 
 ```sh
-npm run template:push -- --publish --keep-worktree
+npm run template:push -- --keep-worktree
 ```
 
-Omit `--publish` to review before publishing; the command prints the worktree
-path and exact push command. After publishing, merge the branch into the template
-repository's `main` (for example via a pull request), then in the project run:
+Use `--no-merge-template` to publish the branch for a pull request without
+merging locally, synchronizing the merge base, or pushing the project branch.
+It prints exact merge/deletion instructions and the `template:sync-base`
+reminder. Use `--no-publish` to validate and commit locally without publishing;
+the worktree is retained and the command prints the exact push command.
 
 ```sh
-npm run template:sync-base
+npm run template:push -- --no-merge-template
+npm run template:push -- --no-publish
 ```
 
 `sync-base` fetches `template/main` and records it as a merge parent only after
@@ -184,8 +211,8 @@ template-owned, and normal content conflict checks still apply.
 
 ### PowerShell 7 (Windows) Copy-Paste Recipes
 
-These atomic blocks assume PowerShell 7 (`pwsh`) run from the child project root,
-with a sibling checkout of the template repository at `..\sabien-astro-template`.
+These are manual fallback and recovery recipes for PowerShell 7 (`pwsh`), run
+from the child project root. Prefer the default end-to-end CLI workflows above.
 
 #### Push template changes and merge into `sabien-astro-template/main`
 
@@ -207,30 +234,30 @@ Commit your changes on the project's `main` branch first, then run:
   git fetch origin
   if ([int](git rev-list --count main..origin/main) -gt 0) { throw "Local main is behind origin/main; update it first" }
 
-  # 1. Validate, commit, and publish template-owned changes to a new template-push-* branch
-  # For multiple project commits, use: npm run template:push -- --publish -m "Describe the improvement"
-  npm run template:push -- --publish
+  # 1. Validate and commit template-owned changes locally for manual publication
+  $worktree = Join-Path $projectDir "..\template-push-worktree"
+  npm run template:push -- --no-publish --branch template-push-manual --worktree $worktree
+  git -C $worktree push --force-with-lease=refs/heads/template-push-manual: template HEAD:refs/heads/template-push-manual
 
-  # 2. Merge the published branch into template main and delete the remote branch
+  # 2. Merge the exact published branch into template main and delete it
   try {
     Set-Location $templateDir
     git fetch origin --prune
-    $pushedRef = git branch -r --list "origin/template-push-*" --sort=-committerdate | Select-Object -First 1
-    if (-not $pushedRef) { throw "No template-push-* branch found on origin" }
-    $pushedBranch = $pushedRef.Trim() -replace '^origin/', ''
     git switch main
     git merge --ff-only origin/main
-    git merge --ff-only "origin/$pushedBranch"
+    git merge --ff-only origin/template-push-manual
     git push origin main
-    git push origin --delete $pushedBranch
+    git push origin --delete template-push-manual
   } finally {
     Set-Location $projectDir
   }
 
-  # 3. Return to the project repository, record the new merge base, and remove local push branches
+  # 3. Return to the project repository and record the new merge base
   npm run template:sync-base
-  git push
-  git branch --format="%(refname:short)" --list "template-push-*" | Where-Object { $_ } | ForEach-Object { git branch -D $_ }
+  git push origin main
+  git worktree remove --force $worktree
+  git worktree prune
+  git branch -D template-push-manual
   git status -sb
 }
 ```
@@ -242,7 +269,7 @@ Commit your changes on the project's `main` branch first, then run:
   $ErrorActionPreference = "Stop"
   $PSNativeCommandUseErrorActionPreference = $true
 
-  npm run template:pull
+  npm run template:pull -- --no-apply --no-push-origin
   git diff --cached --stat
   git status -s
 }
@@ -344,11 +371,11 @@ Run from the repository root with Node.js 24, Git, and npm:
 
 ```text
 node scripts/template-sync.mjs init [--url URL] [--features all|none|KEYS] [--without-features KEYS] [--no-examples]
-node scripts/template-sync.mjs pull [--branch NAME]
-node scripts/template-sync.mjs push [--branch NAME] [--worktree PATH] [-m|--message TEXT] [--publish] [--keep-worktree]
+node scripts/template-sync.mjs pull [-y|--yes] [--branch NAME] [--no-apply] [--no-push-origin]
+node scripts/template-sync.mjs push [-y|--yes] [-m|--message TEXT] [--template-dir PATH] [--branch NAME] [--worktree PATH] [--no-publish] [--no-merge-template] [--no-push-origin] [--keep-worktree]
 node scripts/template-sync.mjs sync-base
 node scripts/template-sync.mjs [--interactive]
-node --test scripts/template-sync.test.mjs
+node --test scripts/template-sync-tests
 ```
 
 Running `npm run template` (or invoking the CLI without arguments in a
@@ -386,10 +413,16 @@ unchanged locally are added, updated or deleted. Identical concurrent changes
 are accepted; **any** other concurrent change to the same file, including
 modify/delete, is rejected before branch creation. This conservative comparison
 does not automatically merge non-overlapping edits. On success a new local
-branch is created and the changes are staged; review and commit them yourself.
-There must be a common Git ancestor. If the upstream is not already an ancestor,
-an `ours` merge is left in progress so the commit has both parents, even when
-the filtered diff is empty.
+branch is created and the changes are staged. By default, the CLI commits the
+updates, fast-forwards them onto the starting branch, deletes the temporary
+branch, and pushes to `origin`. Before creating the branch, it verifies the
+starting branch tracks an upstream and is not behind after `git fetch origin`.
+`--no-apply` leaves the staged branch for review; `--no-push-origin` skips the
+push after local application. `-y`/`--yes` skips the terminal confirmation,
+while non-TTY runs proceed automatically. If the upstream is already an
+ancestor, the command prints an up-to-date message and exits without a branch.
+There must be a common Git ancestor. The temporary branch's `ours` merge records
+`template/main` as a parent even when the filtered diff is empty.
 
 `sync-base` requires the same clean, attached source state. It fetches
 `template/main`, checks enabled template-owned tracked files in both trees,
@@ -424,13 +457,26 @@ These execute dependency lifecycle scripts and repository code; use only a
 trusted template. On success the CLI commits the staged template changes and
 uses the supplied `-m`/`--message` or derives a message from relevant project
 commit subjects since the merge base (falling back to `Sync template changes`).
-It retains the worktree for review when `--publish` is omitted. It prints the exact
-`git -C <worktree> push ...` command and does not contact the push URL. Pass
-`--publish` to push the new branch to `template` using a create-only lease. It
-does not open a pull request. After a successful publish the worktree is removed
-and Git's worktree metadata pruned, unless `--keep-worktree` is passed. The
-branch remains. Fetch and push URLs must be identical and singular. Remove a
-retained worktree explicitly with `git worktree remove PATH` after review.
+By default the branch is published to `template` with a create-only lease after
+all validation succeeds. The exact branch is then merged into `main` in the
+verified template checkout with fast-forward-only merges, pushed to its `origin`,
+and deleted remotely. The CLI runs the shared `sync-base` checks, deletes only
+the local push branch created in this run, and pushes the project's starting
+branch to `origin`. Before creating the worktree, it checks that the project
+origin is configured, tracks an upstream, and is not behind; it also validates
+the template checkout URL, clean state, and `main` relationship with
+`origin/main`. If a post-publish operation fails, the error includes exact
+recovery commands for the published branch. No force-push or rebase is used.
+
+`--no-merge-template` publishes the branch but skips template merging,
+`sync-base`, and the project push; it prints exact PR/merge instructions and a
+`template:sync-base` reminder. `--no-publish` commits locally, retains the
+worktree, and prints the exact `git -C <worktree> push ...` command without
+publishing. `--no-push-origin` skips only the project's final push in the full
+flow. `--template-dir PATH` selects a matching local template checkout.
+`--keep-worktree` retains the temporary worktree after publication. `-y`/
+`--yes` skips confirmations but never bypasses safety checks. Fetch and push
+URLs must be identical and singular.
 
 The clean-worktree check excludes ignored files. Git's patch application rejects
 file collisions, but ignored build outputs and concurrent filesystem changes
@@ -491,13 +537,18 @@ npm run template:init -- --url URL
 npm run template:init -- --features courses,glossary --no-examples
 npm run template:pull
 npm run template:pull -- --branch NAME
+npm run template:pull -- --no-apply
+npm run template:pull -- --no-push-origin
+npm run template:pull -- -y
 npm run template:push
-npm run template:push -- --publish
-npm run template:push -- -m "Describe the improvement" --publish
-npm run template:push -- --publish --keep-worktree
+npm run template:push -- -m "Describe the improvement"
+npm run template:push -- --template-dir PATH
+npm run template:push -- --no-merge-template
+npm run template:push -- --no-publish
+npm run template:push -- --no-push-origin
+npm run template:push -- --keep-worktree
+npm run template:push -- -y
 npm run template:push -- --branch NAME --worktree PATH
 npm run template:sync-base
 npm run template:test
 ```
-
-Omit `--publish` when you want to review the committed worktree before pushing.

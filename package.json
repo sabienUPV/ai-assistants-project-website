@@ -22,7 +22,7 @@
     "template:pull": "node scripts/template-sync.mjs pull",
     "template:push": "node scripts/template-sync.mjs push",
     "template:sync-base": "node scripts/template-sync.mjs sync-base",
-    "template:test": "node --test scripts/template-sync.test.mjs",
+    "template:test": "node --test scripts/template-sync-tests/*.test.mjs",
     "web:docker:build": "docker compose build web",
     "web:docker:bg": "docker compose up -d --build web",
     "web:docker:logs": "docker compose logs -f web",
