@@ -36,6 +36,7 @@
     "packages/admin/src/content/*/example-courses/",
     "packages/admin/src/content/*/example-posts/",
     "packages/admin/src/assets/images/example-showcase/",
+    "scripts/template-sync-tests/",
     "packages/web/src/content/example-ai-solutions/"
   ],
   "projectPaths": [
