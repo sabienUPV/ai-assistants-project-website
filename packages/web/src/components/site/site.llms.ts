@@ -1,11 +1,17 @@
 import Markdoc from '@markdoc/markdoc';
-import { markdocTagAttributes, type MarkdocTagDefinition } from '@markdoc-tags';
+import { markdocTagAttributes } from '@markdoc-tags';
 import { siteMarkdocTagAttributes } from '@site-markdoc-tags';
 import { siteConfig } from '@site-config';
 
 const tagAttributes = siteConfig.features.arasaac
 	? { ...markdocTagAttributes, ...siteMarkdocTagAttributes }
 	: markdocTagAttributes;
+
+function serializeAttribute(attribute: unknown): unknown {
+	if (typeof attribute !== 'object' || attribute === null) return attribute;
+	const type = 'type' in attribute ? attribute.type : undefined;
+	return { ...attribute, type: typeof type === 'function' ? type.name : type };
+}
 
 export async function GET() {
 	const mdocFiles = import.meta.glob('/../admin/src/content/**/*.mdoc', {
@@ -58,11 +64,14 @@ export async function GET() {
 		}
 	}
 
-	const tagsSchema = Object.entries<MarkdocTagDefinition>(tagAttributes).map(([tag, config]) => ({
+	const tagsSchema = Object.entries(tagAttributes).map(([tag, config]) => ({
 		tag,
 		description: config.description,
-		contextForLLM: config.contextForLLM,
-		attributes: 'attributes' in config ? config.attributes : undefined,
+		contextForLLM: 'contextForLLM' in config ? config.contextForLLM : undefined,
+		children: 'children' in config ? config.children : undefined,
+		attributes: 'attributes' in config && config.attributes
+			? Object.fromEntries(Object.entries(config.attributes).map(([name, attribute]) => [name, serializeAttribute(attribute)]))
+			: undefined,
 	}));
 
 	let markdownContent = `

@@ -1,1 +1,1 @@
-export * from './arasaac-markdoc-tags.js';
+export * from './arasaac-markdoc-tags.ts';

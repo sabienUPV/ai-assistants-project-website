@@ -1,7 +1,7 @@
-import { defineSiteConfig } from './types/site.js';
-import type { SiteConfig, SiteLegalEntity, SitePartner } from './types/site.js';
+import { defineSiteConfig } from './types/site.ts';
+import type { SiteConfig, SiteLegalEntity, SitePartner } from './types/site.ts';
 
-export type { SiteConfig, SiteConfigInput, SiteLegalEntity, SiteNavItem, SitePartner } from './types/site.js';
+export type { SiteConfig, SiteConfigInput, SiteLegalEntity, SiteNavItem, SitePartner } from './types/site.ts';
 
 const partners: SitePartner[] = [
   {
