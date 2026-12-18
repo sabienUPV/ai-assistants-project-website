@@ -17,6 +17,7 @@
     "web:content-import-excel": "npm run -w @sabien-astro-template/web content:import-excel",
     "web:extract-and-convert-eu-logos": "npm run -w @sabien-astro-template/web extract-and-convert-eu-logos",
     "web:generate-icons": "npm run -w @sabien-astro-template/web generate-icons",
+    "template": "node scripts/template-sync.mjs",
     "template:init": "node scripts/template-sync.mjs init",
     "template:pull": "node scripts/template-sync.mjs pull",
     "template:push": "node scripts/template-sync.mjs push",
