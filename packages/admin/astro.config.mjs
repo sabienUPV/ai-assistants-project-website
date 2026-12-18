@@ -7,6 +7,7 @@ import icon from 'astro-icon';
 
 // https://astro.build/config
 export default defineConfig({
+  compressHTML: true,
   output: 'server',
   adapter: node({ mode: 'standalone' }),
   integrations: [react(), markdoc(), keystatic(), icon()],

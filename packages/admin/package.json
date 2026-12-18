@@ -2,22 +2,22 @@
   "name": "@sabien-astro-template/admin",
   "version": "0.0.0",
   "dependencies": {
-    "@astrojs/markdoc": "^1.0.3",
-    "@astrojs/node": "^10.0.5",
-    "@astrojs/react": "^5.0.3",
-    "@iconify-json/circle-flags": "^1.2.10",
-    "@keystatic/astro": "^5.1.0",
-    "@keystatic/core": "^0.5.50",
-    "@markdoc/markdoc": "^0.5.7",
+    "@astrojs/markdoc": "^2.1.7",
+    "@astrojs/node": "^11.2.1",
+    "@astrojs/react": "^7.1.10",
+    "@iconify-json/circle-flags": "^1.2.15",
+    "@keystatic/astro": "^6.0.0",
+    "@keystatic/core": "^0.6.10",
+    "@markdoc/markdoc": "^0.7.0",
     "@sabien-astro-template/core": "0.0.0",
-    "@types/react": "^19.0.8",
-    "@types/react-dom": "^19.0.3",
-    "astro": "^6.1.8",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "astro": "^7.5.2",
     "astro-icon": "^1.1.5",
     "gray-matter": "^4.0.3",
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0",
-    "sharp": "^0.34.5"
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "sharp": "^0.35.6"
   },
   "scripts": {
     "dev": "astro dev",
@@ -29,8 +29,8 @@
   },
   "devDependencies": {
     "@astrojs/check": "^0.9.12",
-    "@types/node": "^26.0.1",
-    "tsx": "^4.22.4",
+    "@types/node": "^26.6.12",
+    "tsx": "^4.23.16",
     "typescript": "^6.0.3"
   }
 }

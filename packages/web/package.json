@@ -13,22 +13,22 @@
     "sync:arasaac": "node scripts/sync-arasaac.mjs"
   },
   "dependencies": {
-    "@astrojs/markdoc": "^1.0.6",
-    "@astrojs/sitemap": "^3.7.4",
-    "@astrojs/svelte": "^8.1.2",
-    "@iconify-json/circle-flags": "^1.2.10",
-    "@markdoc/markdoc": "^0.5.7",
+    "@astrojs/markdoc": "^2.1.7",
+    "@astrojs/sitemap": "^3.7.8",
+    "@astrojs/svelte": "^9.1.7",
+    "@iconify-json/circle-flags": "^1.2.15",
+    "@markdoc/markdoc": "^0.7.0",
     "@sabien-astro-template/core": "0.0.0",
-    "astro": "^6.0.4",
+    "astro": "^7.5.2",
     "astro-icon": "^1.1.5",
-    "csv-parse": "^6.1.0",
-    "lite-youtube-embed": "^0.3.4",
-    "sass": "^1.102.0",
-    "svelte": "^5.56.4"
+    "csv-parse": "^7.0.3",
+    "lite-youtube-embed": "^0.4.0",
+    "sass": "^1.109.0",
+    "svelte": "^5.61.1"
   },
   "devDependencies": {
     "@astrojs/check": "^0.9.12",
-    "adm-zip": "^0.5.16",
+    "adm-zip": "^0.6.1",
     "svgo": "^4.0.0",
     "typescript": "^6.0.3",
     "xlsx": "^0.18.5"
