@@ -1,6 +1,5 @@
 // @ts-check
 import { defineConfig, fontProviders } from 'astro/config';
-import { fileURLToPath } from 'node:url';
 import { defaultLocale, localeRegionCodes, locales } from '../core/src/languages';
 import { siteConfig } from '../core/src/site.config';
 
@@ -27,8 +26,6 @@ const remotePatterns = [
     hostname: 'i.ytimg.com',
   },
 ];
-
-const globalSassVariables = fileURLToPath(new URL('./src/styles/_variables.scss', import.meta.url));
 
 // https://astro.build/config
 export default defineConfig({
@@ -85,7 +82,8 @@ export default defineConfig({
         scss: {
           // Import the SCSS variables file globally for all SCSS files
           // (we use "@use" instead of the deprecated "@import", and we use "as *" to make all variables available globally without a namespace)
-          additionalData: `@use '${globalSassVariables}' as *;`
+          loadPaths: ['./src/styles'],
+          additionalData: `@use '_variables.scss' as *;`
         }
       }
     },

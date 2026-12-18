@@ -4,6 +4,11 @@
   "type": "module",
   "main": "./src/index.ts",
   "private": true,
+  "exports": {
+    ".": "./src/index.ts",
+    "./markdoc-tags": "./src/markdoc-tags.ts",
+    "./site-markdoc-tags": "./src/site.markdoc-tags.ts"
+  },
   "scripts": {
     "translate": "tsx src/utils/llm-translator/cli.ts",
     "test": "tsx test/translation-pipeline.test.ts"
