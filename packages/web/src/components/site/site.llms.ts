@@ -1,4 +1,14 @@
-import { markdocTagAttributes, type MarkdocTagDefinition } from '@markdoc-tags';
+import { markdocTagAttributes } from '@markdoc-tags';
+
+function serializeAttribute(attribute: unknown): unknown {
+	if (typeof attribute !== 'object' || attribute === null) return attribute;
+
+	const type = 'type' in attribute ? attribute.type : undefined;
+	return {
+		...attribute,
+		type: typeof type === 'function' ? type.name : type,
+	};
+}
 
 export function GET() {
 	const examples = import.meta.glob('/../admin/src/content/en/example-courses/*.mdoc', {
@@ -6,16 +16,16 @@ export function GET() {
 		import: 'default',
 		eager: true,
 	}) as Record<string, string>;
-	const tagsSchema = Object.entries<MarkdocTagDefinition>(markdocTagAttributes).map(
+	const tagsSchema = Object.entries(markdocTagAttributes).map(
 		([tag, config]) => ({
 			tag,
 			description: config.description,
-			contextForLLM: config.contextForLLM,
+			contextForLLM: 'contextForLLM' in config ? config.contextForLLM : undefined,
 			children: 'children' in config ? config.children : undefined,
 			attributes: 'attributes' in config && config.attributes
 				? Object.fromEntries(Object.entries(config.attributes).map(([name, attribute]) => [
 					name,
-					{ ...attribute, type: typeof attribute.type === 'function' ? attribute.type.name : attribute.type },
+					serializeAttribute(attribute),
 				]))
 				: undefined,
 		}),
