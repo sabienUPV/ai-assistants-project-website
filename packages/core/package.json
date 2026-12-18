@@ -4,19 +4,25 @@
   "type": "module",
   "main": "./src/index.ts",
   "private": true,
+  "exports": {
+    ".": "./src/index.ts",
+    "./markdoc-tags": "./src/markdoc-tags.ts",
+    "./site-markdoc-tags": "./src/site.markdoc-tags.ts"
+  },
   "scripts": {
     "translate": "tsx src/utils/llm-translator/cli.ts",
     "test": "tsx test/translation-pipeline.test.ts"
   },
   "dependencies": {
-    "@markdoc/markdoc": "^0.5.7",
-    "astro": "^6.0.4",
-    "commander": "^11.1.0",
-    "csv-parse": "^6.1.0",
+    "@astrojs/markdoc": "^2.1.7",
+    "@markdoc/markdoc": "^0.7.0",
+    "astro": "^7.5.2",
+    "commander": "^15.1.0",
+    "csv-parse": "^7.0.3",
     "csv-stringify": "^6.5.2",
     "gray-matter": "^4.0.3"
   },
   "devDependencies": {
-    "tsx": "^4.22.4"
+    "tsx": "^4.23.16"
   }
 }

@@ -1,7 +1,7 @@
 import { component, Markdoc, type AstroMarkdocConfig } from "@astrojs/markdoc/config";
 import type { SchemaAttribute } from "@markdoc/markdoc";
-import { slideAlignValues, type SlideSchema } from "./schemas/slide";
-import type { ImageContainerSchema } from "./schemas/image";
+import { slideAlignValues, type SlideSchema } from "./schemas/slide.ts";
+import type { ImageContainerSchema } from "./schemas/image.ts";
 import type { Question } from "@core-types/quiz";
 import type { MatchingGameSchema, OrderGameSchema } from "@schemas/games";
 import type { ActivitySchema, DecisionButtonSchema, FlagSchema, TextInputSchema, YouTubeVideoSchema } from "@schemas/common";

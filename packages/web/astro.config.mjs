@@ -29,6 +29,7 @@ const remotePatterns = [
 
 // https://astro.build/config
 export default defineConfig({
+  compressHTML: true,
   fonts: [
     {
       name: 'Roboto',
@@ -81,7 +82,8 @@ export default defineConfig({
         scss: {
           // Import the SCSS variables file globally for all SCSS files
           // (we use "@use" instead of the deprecated "@import", and we use "as *" to make all variables available globally without a namespace)
-          additionalData: `@use '@styles/_variables.scss' as *;`
+          loadPaths: ['./src/styles'],
+          additionalData: `@use '_variables.scss' as *;`
         }
       }
     },

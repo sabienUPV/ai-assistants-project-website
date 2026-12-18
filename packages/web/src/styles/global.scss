@@ -24,7 +24,7 @@
 }
 
 @function contrast-ratio($bg, $fg) {
-  $composited-fg: color.mix(color.change($fg, $alpha: 1), $bg, color.alpha($fg) * 100%);
+  $composited-fg: color.mix(color.change($fg, $alpha: 1), $bg, color.channel($fg, 'alpha') * 100%);
   $bg-luminance: luminance($bg);
   $fg-luminance: luminance($composited-fg);
 
