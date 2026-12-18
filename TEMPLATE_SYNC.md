@@ -95,14 +95,35 @@ synchronizing.
 
 ### Start a project
 
-Create an empty project repository and replace `YOUR_PROJECT_URL` with its URL:
+Use a fresh clone, not the shared template checkout used for `template:push`.
+Cloning preserves the common Git history needed for `pull` and `sync-base`;
+GitHub's "Use this template" creates unrelated history.
 
 ```sh
 git clone https://github.com/sabienUPV/sabien-astro-template.git my-project
 cd my-project
 git remote rename origin template
-git remote add origin YOUR_PROJECT_URL
-npm install
+```
+
+Create a new **empty** GitHub repository (no README, `.gitignore`, or license)
+and set `origin`, either with the GitHub CLI:
+
+```sh
+gh repo create <owner>/<new-project> --private --source=. --remote=origin --push
+```
+
+Use `--public` instead if desired. Alternatively, create the empty repository
+on GitHub, then run:
+
+```sh
+git remote add origin <new-repo-url>
+git push -u origin main
+```
+
+Install dependencies and initialize the new project:
+
+```sh
+npm ci
 npm run template:init -- --features courses,glossary --no-examples
 ```
 
@@ -391,8 +412,17 @@ prompts for an optional push commit message, and uses the same date-based
 default branch selection as the direct commands. In a
 non-interactive environment, invoke an explicit command instead.
 
-`init` uses the existing `template` remote, or creates it from `--url` or
-`TEMPLATE_REMOTE_URL`; it never guesses a URL or overwrites a different remote.
+The optional `templateUrl` in `template.manifest.json` supplies the Git URL for
+a missing `template` remote. `pull`, `push`, and `sync-base` add that remote
+automatically after checking for a clean worktree; existing remotes are never
+changed. If `templateUrl` is absent, use `git remote add template <url>`.
+They refuse to auto-add a remote when any `origin` URL matches `templateUrl`,
+because that checkout is the template itself.
+
+`init` uses the existing `template` remote, or creates it from `--url`,
+`TEMPLATE_REMOTE_URL`, or `templateUrl` (in that order). Explicit URLs must
+match an existing remote; the manifest fallback does not override one. It
+refuses to run when `origin` matches the target template repository.
 Pass `--features all`, `--features none`, or a comma-separated list such as
 `--features courses,glossary` to set every feature explicitly. The config must
 contain a literal `features` object with boolean literal properties for
@@ -403,8 +433,17 @@ Without these options, site-config values are retained and infrastructure
 features use their manifest `default`. Pass `--no-examples` to remove the
 template-owned example courses, posts, showcase images and AI-solutions dataset.
 It does not remove enabled feature-scoped examples; disabled features are still
-pruned. Project extension files remain in place. Review the working tree before
-running initialization because these removals affect existing showcase content.
+pruned. Project extension files remain in place. If `project.manifest.json`
+already exists, initialization lists files it would remove or reset and asks
+for confirmation in a terminal (default No). In non-TTY runs, it rejects any
+pruning caused by an implicitly disabled feature if it affects an example source
+or a template file that differs from `template/main` (or cannot be compared).
+Unchanged template-owned files can still be pruned implicitly. Explicitly select
+the feature with `--features` or `--without-features` after reviewing the files.
+`--features` explicitly selects all features, `--without-features` selects only
+the named features, and `--no-examples` explicitly selects showcase removal.
+Initialization may create missing bootstrap files or update feature settings
+before this check; review the working tree even if pruning is cancelled.
 `all` also enables services such as analytics: configure their required
 project settings before building or publishing.
 For each configured pair it copies the existing file to the missing one, never

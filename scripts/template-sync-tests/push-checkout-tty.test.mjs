@@ -7,7 +7,8 @@ test('push honors explicit template directory and can skip project origin push',
   configure(alternate);
   put(f.project, 'shared.txt', 'explicit checkout improvement\n');
   commit(f.project, 'explicit checkout improvement');
-  const result = sync(f.project, 'push', '--branch', 'explicit-template-dir', '--template-dir', alternate, '--no-push-origin');
+  const result = sync(f.project, 'push', '--branch', 'explicit-template-dir', '--template-dir', alternate, '--no-push-origin',
+    '--message', 'Template checkout improvement');
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
   assert.equal(git(alternate, 'show', 'main:shared.txt').stdout, 'explicit checkout improvement\n');
   assert.notEqual(git(f.dir, `--git-dir=${f.projectRemote}`, 'rev-parse', 'refs/heads/main').stdout.trim(),

@@ -1,6 +1,65 @@
 import * as h from './helpers.mjs';
 const { test, assert, spawnSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync, randomUUID, PassThrough, Writable, os, path, Ajv, mergeProjectManifest, owner, parseManifest, parseArgs, runInteractive, main, root, cli, syntheticManifest, run, git, sync, put, configure, commit, fixture, withFixture, publish, schemaValidators, configureFeature, addInfrastructureExample, setupShowcase, setupReadme, waitForPrompt } = h;
 
+for (const command of ['pull', 'push', 'sync-base']) {
+  test(`${command} configures a missing template remote from the manifest`, () => withFixture(f => {
+    const manifest = JSON.parse(readFileSync(path.join(f.project, 'template.manifest.json'), 'utf8'));
+    manifest.templateUrl = f.bare;
+    put(f.project, 'template.manifest.json', JSON.stringify(manifest));
+    if (command === 'push') put(f.project, 'shared.txt', 'improvement\n');
+    commit(f.project, 'configure template URL');
+    git(f.project, 'remote', 'remove', 'template');
+    const args = command === 'push' ? ['--template-dir', f.templateCheckout, '--no-push-origin'] :
+      command === 'pull' ? ['--no-apply'] : [];
+    const result = sync(f.project, command, ...args);
+    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+    assert.match(result.stdout, /Added template remote:/);
+    assert.equal(git(f.project, 'remote', 'get-url', 'template').stdout.trim(), f.bare);
+    if (command === 'push') assert.equal(git(f.templateCheckout, 'show', 'main:shared.txt').stdout, 'improvement\n');
+  }));
+
+  test(`${command} reports manual remote setup when no URL is configured`, () => withFixture(f => {
+    git(f.project, 'remote', 'remove', 'template');
+    const result = sync(f.project, command);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /git remote add template <url>/);
+    assert.match(result.stderr, /init only.*brand-new project/i);
+    assert.doesNotMatch(result.stderr, /run init first/i);
+  }));
+
+  test(`${command} preserves an existing remote even when manifest URL differs`, () => withFixture(f => {
+    const manifest = JSON.parse(readFileSync(path.join(f.project, 'template.manifest.json'), 'utf8'));
+    manifest.templateUrl = 'https://example.com/different.git';
+    put(f.project, 'template.manifest.json', JSON.stringify(manifest));
+    if (command === 'push') put(f.project, 'shared.txt', 'improvement\n');
+    commit(f.project, 'different manifest URL');
+    const args = command === 'push' ? ['--no-publish'] : command === 'pull' ? ['--no-apply'] : [];
+    const result = sync(f.project, command, ...args);
+    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+    assert.doesNotMatch(result.stdout, /Added template remote:/);
+    assert.equal(git(f.project, 'remote', 'get-url', 'template').stdout.trim(), f.bare);
+  }));
+}
+
+for (const command of ['pull', 'push', 'sync-base', 'init']) {
+  test(`${command} refuses to initialize or auto-add a template checkout`, () => withFixture(f => {
+    const manifest = JSON.parse(readFileSync(path.join(f.project, 'template.manifest.json'), 'utf8'));
+    manifest.templateUrl = 'https://github.com/example/template.git';
+    put(f.project, 'template.manifest.json', JSON.stringify(manifest));
+    commit(f.project, 'set template URL');
+    git(f.project, 'remote', 'remove', 'template');
+    git(f.project, 'remote', 'set-url', 'origin', 'not-a-parseable-url');
+    git(f.project, 'remote', 'set-url', '--add', 'origin', 'git@github.com:example/template.git');
+    const result = sync(f.project, command);
+    assert.notEqual(result.status, 0);
+    for (const expected of ['origin matches the template', 'shared template checkout', 'git clone https://github.com/example/template.git',
+      'git remote rename origin template', 'gh repo create', 'git remote add origin', 'git push -u origin main', 'npm run template:init']) {
+      assert.ok(result.stderr.includes(expected), `${expected}: ${result.stderr}`);
+    }
+    assert.notEqual(run(f.project, 'git', ['remote', 'get-url', 'template'], false).status, 0);
+  }));
+}
+
 test('pull accepts an existing infrastructure example and preserves the project workflow', () => withFixture(f => {
   addInfrastructureExample(f, false);
   const manifest = JSON.parse(readFileSync(path.join(f.project, 'template.manifest.json'), 'utf8'));

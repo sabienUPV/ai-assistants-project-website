@@ -2,6 +2,7 @@
   "$schema": "./scripts/schemas/template-manifest.schema.json",
   "version": 1,
   "defaultOwner": "project",
+  "templateUrl": "https://github.com/sabienUPV/sabien-astro-template.git",
   "siteConfigPath": "packages/core/src/site.config.ts",
   "templateReadme": "TEMPLATE_README.md",
   "templatePaths": [
