@@ -1,5 +1,5 @@
 import * as h from './helpers.mjs';
-const { test, assert, spawnSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync, randomUUID, PassThrough, Writable, os, path, Ajv, mergeProjectManifest, owner, parseManifest, parseArgs, runInteractive, main, root, cli, syntheticManifest, run, git, sync, put, configure, commit, fixture, withFixture, publish, schemaValidators, configureFeature, addInfrastructureExample, setupShowcase, setupReadme } = h;
+const { test, assert, spawnSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync, randomUUID, PassThrough, Writable, os, path, Ajv, mergeProjectManifest, owner, parseManifest, parseArgs, runInteractive, main, root, cli, syntheticManifest, run, git, sync, put, configure, commit, fixture, withFixture, publish, schemaValidators, configureFeature, addInfrastructureExample, setupShowcase, setupReadme, waitForPrompt } = h;
 
 test('init bootstraps the project manifest and skips disabled feature defaults', () => withFixture(f => {
   configureFeature(f);
@@ -166,4 +166,123 @@ test('init uses explicit remote and bootstraps only missing examples', () => wit
   assert.equal(sync(f.project, 'init').status, 0);
   assert.equal(readFileSync(path.join(f.project, 'site.config.example.ts'), 'utf8'), 'edited\n');
   assert.notEqual(sync(f.project, 'init', '--url', 'different').status, 0);
+}));
+
+test('init falls back to manifest URL only when the template remote is missing', () => withFixture(f => {
+  const manifest = JSON.parse(readFileSync(path.join(f.project, 'template.manifest.json'), 'utf8'));
+  manifest.templateUrl = 'https://example.com/other/template.git';
+  put(f.project, 'template.manifest.json', JSON.stringify(manifest));
+  assert.equal(sync(f.project, 'init').status, 0);
+  assert.equal(git(f.project, 'remote', 'get-url', 'template').stdout.trim(), f.bare);
+  git(f.project, 'remote', 'remove', 'template');
+  manifest.templateUrl = f.bare;
+  put(f.project, 'template.manifest.json', JSON.stringify(manifest));
+  const result = sync(f.project, 'init');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(git(f.project, 'remote', 'get-url', 'template').stdout.trim(), f.bare);
+}));
+
+for (const source of ['--url', 'environment']) {
+  test(`init rejects an origin matching the ${source} URL before modifying the checkout`, () => withFixture(f => {
+    const url = 'https://github.com/example/template.git';
+    git(f.project, 'remote', 'remove', 'template');
+    git(f.project, 'remote', 'set-url', 'origin', 'git@github.com:example/template.git');
+    const args = [cli, 'init', ...(source === '--url' ? ['--url', url] : [])];
+    const result = spawnSync(process.execPath, args, {
+      cwd: f.project, encoding: 'utf8',
+      env: { ...process.env, TEMPLATE_REMOTE_URL: source === 'environment' ? url : '' },
+    });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /git remote rename origin template/);
+    assert.match(result.stderr, /gh repo create/);
+    assert.notEqual(run(f.project, 'git', ['remote', 'get-url', 'template'], false).status, 0);
+  }));
+}
+
+test('init blocks implicit pruning in initialized non-TTY projects but permits explicit selections', () => withFixture(f => {
+  addInfrastructureExample(f, false);
+  put(f.project, 'project.manifest.json', JSON.stringify({ projectPaths: [], projectPrefixes: [], bootstrapFiles: [] }));
+  put(f.project, '.github/workflows/astro.yml', 'project workflow\n');
+  const csv = 'packages/web/src/content/example-ai-solutions/github-pages.csv';
+  put(f.project, csv, 'id,name\n1,project\n');
+  let result = sync(f.project, 'init');
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Remove \.github\/workflows\/astro\.yml/);
+  assert.match(result.stderr, /Reset packages\/web\/src\/content\/example-ai-solutions\/github-pages\.csv/);
+  assert.match(result.stderr, /Non-interactive.*implicit pruning/);
+  assert.equal(readFileSync(path.join(f.project, '.github/workflows/astro.yml'), 'utf8'), 'project workflow\n');
+  assert.equal(readFileSync(path.join(f.project, csv), 'utf8'), 'id,name\n1,project\n');
+  const manifestPath = path.join(f.project, 'template.manifest.json');
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  manifest.features.other = { inSiteConfig: false };
+  put(f.project, 'template.manifest.json', JSON.stringify(manifest));
+  result = sync(f.project, 'init', '--without-features', 'other');
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /implicit pruning/);
+  result = sync(f.project, 'init', '--without-features', 'githubPages');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(existsSync(path.join(f.project, '.github/workflows/astro.yml')), false);
+  assert.equal(readFileSync(path.join(f.project, csv), 'utf8'), 'id,name\n');
+}));
+
+test('implicit feature pruning preserves modified template files and fails closed without a comparison ref', () => withFixture(f => {
+  configureFeature(f);
+  put(f.project, 'project.manifest.json', JSON.stringify({ projectPaths: [], projectPrefixes: [], bootstrapFiles: [] }));
+  put(f.project, 'feature.txt', 'modified feature\n');
+  let result = sync(f.project, 'init');
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Remove feature\.txt/);
+  assert.match(result.stderr, /Remove feature\/nested\.txt/);
+  assert.equal(readFileSync(path.join(f.project, 'feature.txt'), 'utf8'), 'modified feature\n');
+  put(f.project, 'feature.txt', 'feature base\n');
+  git(f.project, 'update-ref', '-d', 'refs/remotes/template/main');
+  result = sync(f.project, 'init');
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /implicit pruning/);
+  assert.equal(readFileSync(path.join(f.project, 'feature.txt'), 'utf8'), 'feature base\n');
+}));
+
+for (const [answer, accepted] of [['\n', false], ['n\n', false], ['y\n', true]]) {
+  test(`TTY init pruning confirmation ${JSON.stringify(answer)} ${accepted ? 'accepts' : 'declines'}`, async () => withFixture(async f => {
+    addInfrastructureExample(f, false);
+    put(f.project, 'project.manifest.json', JSON.stringify({ projectPaths: [], projectPrefixes: [], bootstrapFiles: [] }));
+    put(f.project, '.github/workflows/astro.yml', 'project workflow\n');
+    const input = new PassThrough();
+    input.isTTY = true;
+    let text = '';
+    const output = new Writable({ write(chunk, encoding, callback) { text += chunk.toString(); callback(); } });
+    output.isTTY = true;
+    try {
+      const operation = main(['init'], f.project, { input, output });
+      await waitForPrompt(() => text, 'Proceed with pruning?', operation);
+      input.write(answer);
+      if (accepted) await operation;
+      else await assert.rejects(operation, /cancelled.*no files were removed or reset/i);
+      assert.match(text, /Remove \.github\/workflows\/astro\.yml/);
+      assert.match(text, /Proceed with pruning\? \(y\/N\)/);
+      assert.equal(existsSync(path.join(f.project, '.github/workflows/astro.yml')), !accepted);
+    } finally {
+      input.end();
+    }
+
+  }));
+}
+
+test('TTY init lists explicitly removed showcase files and preserves them on decline', async () => withFixture(async f => {
+  const [sample] = setupShowcase(f);
+  const input = new PassThrough();
+  input.isTTY = true;
+  let text = '';
+  const output = new Writable({ write(chunk, encoding, callback) { text += chunk.toString(); callback(); } });
+  output.isTTY = true;
+  try {
+    const operation = main(['init', '--no-examples'], f.project, { input, output });
+    await waitForPrompt(() => text, 'Proceed with pruning?', operation);
+    input.write('\n');
+    await assert.rejects(operation, /cancelled/i);
+    assert.ok(text.includes(`Remove ${sample}`), text);
+    assert.equal(existsSync(path.join(f.project, sample)), true);
+  } finally {
+    input.end();
+  }
 }));

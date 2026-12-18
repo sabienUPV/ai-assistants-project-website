@@ -121,6 +121,20 @@ test('manifest schemas and parsers accept valid and reject malformed rules', () 
   }
 });
 
+test('templateUrl is optional and validates Git URL forms in schema and parser', () => {
+  const { validateTemplate } = schemaValidators();
+  for (const templateUrl of ['https://github.com/example/template.git', 'git@github.com:example/template.git', '/tmp/template.git']) {
+    const value = { ...syntheticManifest, templateUrl };
+    assert.equal(validateTemplate(value), true, JSON.stringify(validateTemplate.errors));
+    assert.equal(parseManifest(JSON.stringify(value)).templateUrl, templateUrl);
+  }
+  for (const templateUrl of ['', '-bad', 'not-a-url', 'https://', 'https://[bad', '   ', null, 42]) {
+    const value = { ...syntheticManifest, templateUrl };
+    assert.equal(validateTemplate(value), false, String(templateUrl));
+    assert.throws(() => parseManifest(JSON.stringify(value)), /invalid/i);
+  }
+});
+
 test('wildcards are whole prefix segments only in both schemas and parsers', () => {
   const { validateTemplate, validateProject } = schemaValidators();
   for (const prefix of ['content/*/examples/', '*/nested/*/']) {

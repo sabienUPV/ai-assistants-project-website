@@ -91,17 +91,29 @@ const validPrefix = candidatePrefix => validRelativePath(candidatePrefix) && can
   candidatePrefix.slice(0, -1).split('/').every(part => part.length > 0 && (!part.includes('*') || part === '*'));
 const validBootstrap = entry => entry && Object.keys(entry).every(key => ['path', 'content'].includes(key)) &&
   validPath(entry.path) && typeof entry.content === 'string';
+const remoteUrlPattern = /^(?!-)(?:[A-Za-z][A-Za-z0-9+.-]*:\/\/(?:[^\s/@]+@)?(?:\[(?=[0-9A-Fa-f:.]*:)[0-9A-Fa-f:.]+\]|[^\s/\[\]:]+)(?::[0-9]+)?(?:\/[^\s]*)?|(?:[^\s@/:]+@)?[^\s/:]+:(?!\/\/)[^\s]+|\/[^\s]*|[A-Za-z]:[\\/][^\s]*)$/;
+
+function validRemoteUrl(value) {
+  if (typeof value !== 'string' || !remoteUrlPattern.test(value)) return false;
+  try {
+    normalizedRemoteUrl(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export function parseManifest(data) {
   const manifest = JSON.parse(data);
-  const keys = ['$schema', 'version', 'defaultOwner', 'siteConfigPath', 'templateReadme', 'templatePaths', 'templatePrefixes',
+  const keys = ['$schema', 'version', 'defaultOwner', 'siteConfigPath', 'templateUrl', 'templateReadme', 'templatePaths', 'templatePrefixes',
     'projectPaths', 'projectPrefixes', 'projectBasenamePrefixes', 'examples', 'bootstrapFiles', 'features'];
   if (manifest.version !== 1 || !['template', 'project'].includes(manifest.defaultOwner) ||
       Object.keys(manifest).some(key => !keys.includes(key)) || (manifest.$schema !== undefined && typeof manifest.$schema !== 'string') ||
       !['templatePaths', 'templatePrefixes', 'projectPaths', 'projectPrefixes', 'projectBasenamePrefixes', 'examples', 'bootstrapFiles'].every(key => Array.isArray(manifest[key]))) {
     throw new Error('Unsupported or invalid template manifest');
   }
-  if ((manifest.siteConfigPath !== undefined && !validPath(manifest.siteConfigPath)) ||
+  if ((manifest.templateUrl !== undefined && !validRemoteUrl(manifest.templateUrl)) ||
+      (manifest.siteConfigPath !== undefined && !validPath(manifest.siteConfigPath)) ||
       (manifest.templateReadme !== undefined && (!validPath(manifest.templateReadme) || manifest.templateReadme.includes('/') || manifest.templateReadme.toLowerCase() === 'readme.md')) ||
       !manifest.templatePaths.every(validPath) || !manifest.templatePrefixes.every(validPrefix) ||
       !manifest.projectPaths.every(validPath) || !manifest.projectPrefixes.every(validPrefix) ||
@@ -277,8 +289,55 @@ function remote(cwd, url) {
   git(cwd, 'remote', 'add', 'template', url);
 }
 
+function formatTemplateRepoSetupHint(url) {
+  return `This checkout's origin matches the template repository. Neither automatically adding a template remote nor running init is allowed here.
+Do not modify the shared template checkout used for template:push; use a fresh clone for a new project.
+Preserve the common Git history (merge-base):
+1. Clone into a new folder (unless already in a dedicated clone):
+   git clone ${url} <new-project>
+   cd <new-project>
+2. Rename the template remote:
+   git remote rename origin template
+3. Create an empty GitHub repository (no README, .gitignore, or license) and set origin:
+   gh repo create <owner>/<new-project> --private --source=. --remote=origin --push
+   Use --public instead of --private if desired. Or, after creating the empty repository manually:
+   git remote add origin <new-repo-url>
+   git push -u origin main
+4. Initialize the project:
+   npm run template:init
+   Optionally add -- --features ... and/or -- --no-examples.`;
+}
+
+function originMatches(cwd, url) {
+  const origin = gitTry(cwd, 'remote', 'get-url', '--all', 'origin');
+  if (origin.status !== 0) return false;
+  let expected;
+  try {
+    expected = normalizedRemoteUrl(url);
+  } catch {
+    return false;
+  }
+  return origin.stdout.split(/\r?\n/).filter(Boolean).some(value => {
+    try {
+      return normalizedRemoteUrl(value) === expected;
+    } catch {
+      return false;
+    }
+  });
+}
+
+const missingTemplateRemote = 'No template remote; run git remote add template <url>. Use init only to set up a brand-new project from the template.';
+
+function ensureTemplateRemote(cwd, manifest) {
+  if (gitTry(cwd, 'remote', 'get-url', 'template').status === 0) return;
+  if (!manifest.templateUrl) throw new Error(missingTemplateRemote);
+  if (originMatches(cwd, manifest.templateUrl)) throw new Error(formatTemplateRepoSetupHint(manifest.templateUrl));
+  git(cwd, 'remote', 'add', 'template', manifest.templateUrl);
+  console.log(`Added template remote: ${manifest.templateUrl}`);
+}
+
 function fetchTemplate(cwd) {
-  if (gitTry(cwd, 'remote', 'get-url', 'template').status !== 0) throw new Error('No template remote; run init first');
+  if (gitTry(cwd, 'remote', 'get-url', 'template').status !== 0) throw new Error(missingTemplateRemote);
   run('git', ['fetch', '--no-tags', 'template', '+refs/heads/main:refs/remotes/template/main'], { cwd });
 }
 
@@ -502,18 +561,25 @@ const showcaseDirectories = [
  * Remove only template-owned showcase and disabled-feature content selected
  * during initialization; project extensions inside those trees are preserved.
  */
-function removeTemplateContent(cwd, manifest, name, preserve = []) {
+function removeTemplateContent(cwd, manifest, name, preserve = [], plan, explicit) {
   const normalized = name.replace(/\/$/, '');
   if (preserve.includes(normalized)) return;
   const target = safePath(cwd, normalized);
   if (!existsSync(target)) return;
   const stat = lstatSync(target);
   if (stat.isDirectory()) {
-    for (const entry of readdirSync(target)) removeTemplateContent(cwd, manifest, `${normalized}/${entry}`, preserve);
-    if (!readdirSync(target).length) rmdirSync(target);
+    for (const entry of readdirSync(target)) removeTemplateContent(cwd, manifest, `${normalized}/${entry}`, preserve, plan, explicit);
+    if (!plan && !readdirSync(target).length) rmdirSync(target);
   } else if (stat.isFile() && owner(manifest, normalized) === 'template') {
-    unlinkSync(target);
-    console.log(`Removed ${normalized}.`);
+    if (plan) {
+      const previous = plan.get(normalized);
+      if (!previous || previous.action !== 'remove') {
+        plan.set(normalized, { action: 'remove', explicit: explicit && (previous?.explicit ?? true) });
+      }
+    } else {
+      unlinkSync(target);
+      console.log(`Removed ${normalized}.`);
+    }
   } else if (!stat.isFile()) {
     throw new Error(`Unsupported file in feature path: ${normalized}`);
   }
@@ -534,24 +600,36 @@ function expandPrefix(cwd, prefix) {
   return paths;
 }
 
-function pruneInitContent(cwd, manifest, features, noExamples) {
+function pruneInitContent(cwd, manifest, features, noExamples, plan, options = {}) {
   for (const [feature, rules] of Object.entries(manifest.features ?? {})) {
     if (features?.[feature] !== false) continue;
-    for (const name of rules.paths ?? []) removeTemplateContent(cwd, manifest, name);
+    const explicit = options['--features'] !== undefined ||
+      (options['--without-features'] ?? '').split(',').map(name => name.trim()).includes(feature);
+    for (const name of rules.paths ?? []) removeTemplateContent(cwd, manifest, name, [], plan, explicit);
     for (const prefix of rules.prefixes ?? []) {
-      for (const name of expandPrefix(cwd, prefix)) removeTemplateContent(cwd, manifest, name);
+      for (const name of expandPrefix(cwd, prefix)) removeTemplateContent(cwd, manifest, name, [], plan, explicit);
     }
     for (const item of manifest.examples.filter(example => example.feature === feature)) {
       const source = safePath(cwd, item.source);
-      if (!existsSync(source)) continue;
+      if (!existsSync(source) || plan?.get(item.source)?.action === 'remove') continue;
       if (!lstatSync(source).isFile()) throw new Error(`Unsupported feature example source: ${item.source}`);
       if (item.source.endsWith('.csv')) {
         const header = readFileSync(source, 'utf8').split(/\r?\n/, 1)[0];
-        writeFileSync(source, `${header}\n`);
-        console.log(`Reset ${item.source} to its header.`);
+        if (plan) {
+          if (readFileSync(source, 'utf8') !== `${header}\n` && !plan.has(item.source)) {
+            plan.set(item.source, { action: 'reset', explicit });
+          }
+        } else {
+          writeFileSync(source, `${header}\n`);
+          console.log(`Reset ${item.source} to its header.`);
+        }
       } else {
-        unlinkSync(source);
-        console.log(`Removed ${item.source}.`);
+        if (plan) {
+          if (!plan.has(item.source)) plan.set(item.source, { action: 'remove', explicit });
+        } else {
+          unlinkSync(source);
+          console.log(`Removed ${item.source}.`);
+        }
       }
     }
   }
@@ -560,9 +638,23 @@ function pruneInitContent(cwd, manifest, features, noExamples) {
       .filter(item => item.feature && features?.[item.feature] !== false)
       .flatMap(item => [item.source, item.example]);
     for (const prefix of showcaseDirectories) {
-      for (const name of expandPrefix(cwd, prefix)) removeTemplateContent(cwd, manifest, name, preserve);
+      for (const name of expandPrefix(cwd, prefix)) removeTemplateContent(cwd, manifest, name, preserve, plan, true);
     }
   }
+}
+
+function implicitPruningIsUnsafe(cwd, manifest, features, plan) {
+  const sourcePaths = new Set(manifest.examples.filter(item => item.feature && features?.[item.feature] === false)
+    .map(item => item.source));
+  const ref = gitTry(cwd, 'rev-parse', '--verify', 'refs/remotes/template/main');
+  const upstream = ref.status === 0 ? tree(cwd, ref.stdout.trim()) : new Map();
+  return [...plan].some(([name, item]) => {
+    if (item.explicit) return false;
+    if (sourcePaths.has(name)) return true;
+    const entry = upstream.get(name);
+    return !entry || entry.type !== 'blob' || !['100644', '100755'].includes(entry.mode) ||
+      !readFileSync(safePath(cwd, name)).equals(git(cwd, 'cat-file', 'blob', entry.hash));
+  });
 }
 
 /**
@@ -1128,12 +1220,12 @@ export async function runInteractive(cwd = process.cwd(), input = process.stdin,
     const argumentsList = [command];
 
     if (command === 'init') {
+      const manifest = manifestInWorktree(cwd);
       const currentRemote = gitTry(cwd, 'remote', 'get-url', 'template');
-      const remoteDefault = currentRemote.status === 0 ? currentRemote.stdout.trim() : process.env.TEMPLATE_REMOTE_URL ?? '';
+      const remoteDefault = currentRemote.status === 0 ? currentRemote.stdout.trim() : process.env.TEMPLATE_REMOTE_URL ?? manifest.templateUrl ?? '';
       const remoteUrl = await promptWithDefault(readline, 'Template remote URL (optional)', remoteDefault);
       if (remoteUrl) argumentsList.push('--url', remoteUrl);
 
-      const manifest = manifestInWorktree(cwd);
       const featureKeys = Object.keys(manifest.features ?? {});
       output.write(`Available features: ${featureKeys.join(', ') || '(none)'}\n`);
       const featureSpec = await promptWithDefault(readline, 'Features (all, none, comma-separated keys; Enter keeps current settings)', '');
@@ -1154,6 +1246,8 @@ export async function runInteractive(cwd = process.cwd(), input = process.stdin,
         argumentsList.push('--no-apply', '--yes');
       }
     } else if (command === 'push') {
+      trackedClean(cwd);
+      ensureTemplateRemote(cwd, manifestInWorktree(cwd));
       const defaultBranch = resolveDefaultBranch(cwd, command);
       const branch = await promptWithDefault(readline, 'Branch name', defaultBranch);
       argumentsList.push('--branch', branch);
@@ -1191,7 +1285,15 @@ export async function main(argv = process.argv.slice(2), cwd = process.cwd(), st
   if (path.resolve(cwd) !== path.resolve(root)) throw new Error('Run from the repository root');
   let manifest = manifestInWorktree(root);
   if (command === 'init') {
-    remote(root, options['--url'] || process.env.TEMPLATE_REMOTE_URL);
+    const initialized = existsSync(safePath(root, projectManifestName));
+    const existingRemote = gitTry(root, 'remote', 'get-url', 'template');
+    const suppliedUrl = options['--url'] || process.env.TEMPLATE_REMOTE_URL;
+    const targetUrl = suppliedUrl || manifest.templateUrl || (existingRemote.status === 0 ? existingRemote.stdout.trim() : undefined);
+    if (targetUrl && originMatches(root, targetUrl)) throw new Error(formatTemplateRepoSetupHint(targetUrl));
+    if (!suppliedUrl && existingRemote.status === 0 && originMatches(root, existingRemote.stdout.trim())) {
+      throw new Error(formatTemplateRepoSetupHint(existingRemote.stdout.trim()));
+    }
+    remote(root, suppliedUrl || (existingRemote.status === 0 ? undefined : manifest.templateUrl));
     if (manifest.templateReadme) {
       const source = safePath(root, 'README.md'), target = safePath(root, manifest.templateReadme);
       if (existsSync(source) && !existsSync(target)) {
@@ -1211,10 +1313,25 @@ export async function main(argv = process.argv.slice(2), cwd = process.cwd(), st
     bootstrap(root, manifest, false, features);
     manifest = manifestInWorktree(root);
     bootstrap(root, { ...manifest, examples: [] }, false, features);
+    const plan = new Map();
+    pruneInitContent(root, manifest, features, options['--no-examples'], plan, options);
+    if (initialized && plan.size) {
+      const files = [...plan].sort(([left], [right]) => left.localeCompare(right))
+        .map(([name, item]) => `  ${item.action === 'reset' ? 'Reset' : 'Remove'} ${name}`).join('\n');
+      if (interactiveStreams(streams.input, streams.output)) {
+        streams.output.write(`Initialization would modify these files:\n${files}\n`);
+        if (!await confirm(streams.input, streams.output, 'Proceed with pruning?', false)) {
+          throw new Error('Initialization cancelled; no files were removed or reset.');
+        }
+      } else if (implicitPruningIsUnsafe(root, manifest, features, plan)) {
+        throw new Error(`Initialization would modify these files:\n${files}\nNon-interactive initialization refuses implicit pruning. Explicitly select features with --features or --without-features after reviewing these files.`);
+      }
+    }
     pruneInitContent(root, manifest, features, options['--no-examples']);
     return;
   }
   trackedClean(root);
+  ensureTemplateRemote(root, manifest);
   const startingBranch = currentBranch(root);
   const features = await loadFeatures(root, manifest);
   let branch;

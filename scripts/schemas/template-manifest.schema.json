@@ -9,6 +9,7 @@
     "version": { "const": 1, "description": "Manifest format version." },
     "defaultOwner": { "enum": ["template", "project"], "description": "Owner of paths not matched by another rule." },
     "siteConfigPath": { "$ref": "project-manifest.schema.json#/definitions/path", "description": "Path to the child site's TypeScript configuration." },
+    "templateUrl": { "type": "string", "minLength": 1, "pattern": "^(?!-)(?:[A-Za-z][A-Za-z0-9+.-]*://(?:[^\\s/@]+@)?(?:\\[(?=[0-9A-Fa-f:.]*:)[0-9A-Fa-f:.]+\\]|[^\\s/\\[\\]:]+)(?::[0-9]+)?(?:/[^\\s]*)?|(?:[^\\s@/:]+@)?[^\\s/:]+:(?!//)[^\\s]+|/[^\\s]*|[A-Za-z]:[\\\\/][^\\s]*)$", "description": "Optional Git remote URL used to configure a missing template remote." },
     "templateReadme": { "type": "string", "pattern": "^(?!\\.{1,2}$)(?![Rr][Ee][Aa][Dd][Mm][Ee]\\.[Mm][Dd]$)[^/\\\\]+$", "description": "Root-level project filename mapped to the template's README.md." },
     "templatePaths": { "type": "array", "items": { "$ref": "project-manifest.schema.json#/definitions/path" }, "uniqueItems": true, "description": "Exact template-owned paths, overriding project rules." },
     "templatePrefixes": { "type": "array", "items": { "$ref": "project-manifest.schema.json#/definitions/prefix" }, "uniqueItems": true, "description": "Directory prefixes; deeper matches win, then more literal segments, then project ownership." },

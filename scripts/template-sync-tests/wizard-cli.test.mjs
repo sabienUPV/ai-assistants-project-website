@@ -30,6 +30,31 @@ test('interactive wizard runs init with the default answers on simulated streams
   assert.equal(existsSync(path.join(f.project, 'private', 'default.ts')), true);
 }));
 
+test('interactive init offers the manifest URL when the remote is missing', async () => withFixture(async f => {
+  const manifest = JSON.parse(readFileSync(path.join(f.project, 'template.manifest.json'), 'utf8'));
+  manifest.templateUrl = f.bare;
+  put(f.project, 'template.manifest.json', JSON.stringify(manifest));
+  git(f.project, 'remote', 'remove', 'template');
+  let text = '';
+  const input = new PassThrough();
+  const output = new Writable({ write(chunk, encoding, callback) { text += chunk.toString(); callback(); } });
+  try {
+    const operation = runInteractive(f.project, input, output);
+    for (const prompt of [
+      'Choose an action (1/2/3/4)', `Template remote URL (optional) [${f.bare}]`,
+      'Features (all, none, comma-separated keys; Enter keeps current settings):',
+      'Features to disable (comma-separated keys; Enter keeps defaults):', 'Remove showcase examples? (Y/n):',
+    ]) {
+      await waitForPrompt(() => text, prompt, operation);
+      input.write('\n');
+    }
+    await operation;
+    assert.equal(git(f.project, 'remote', 'get-url', 'template').stdout.trim(), f.bare);
+  } finally {
+    input.end();
+  }
+}));
+
 test('interactive wizard passes a push message and offers sync-base', async () => withFixture(async f => {
   put(f.project, 'shared.txt', 'improved\n');
   commit(f.project, 'original subject');
