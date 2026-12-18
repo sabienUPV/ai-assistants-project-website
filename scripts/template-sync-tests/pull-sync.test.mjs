@@ -1,5 +1,62 @@
 import * as h from './helpers.mjs';
-const { test, assert, spawnSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync, randomUUID, PassThrough, Writable, os, path, Ajv, mergeProjectManifest, owner, parseManifest, parseArgs, runInteractive, main, root, cli, syntheticManifest, run, git, sync, put, configure, commit, fixture, withFixture, publish, schemaValidators, configureFeature, setupShowcase, setupReadme, waitForPrompt } = h;
+const { test, assert, spawnSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync, randomUUID, PassThrough, Writable, os, path, Ajv, mergeProjectManifest, owner, parseManifest, parseArgs, runInteractive, main, root, cli, syntheticManifest, run, git, sync, put, configure, commit, fixture, withFixture, publish, schemaValidators, configureFeature, addInfrastructureExample, setupShowcase, setupReadme, waitForPrompt } = h;
+
+test('pull accepts an existing infrastructure example and preserves the project workflow', () => withFixture(f => {
+  addInfrastructureExample(f, false);
+  const manifest = JSON.parse(readFileSync(path.join(f.project, 'template.manifest.json'), 'utf8'));
+  manifest.siteConfigPath = 'config.ts';
+  manifest.projectPaths.push('config.ts');
+  manifest.features.optional = {};
+  put(f.project, 'template.manifest.json', JSON.stringify(manifest));
+  put(f.project, 'config.ts', 'export const siteConfig = { features: { optional: false, githubPages: false } };\n');
+  put(f.project, '.github/workflows/astro.yml', 'project workflow\n');
+  commit(f.project, 'add project workflow and example');
+  addInfrastructureExample({ ...f, project: f.upstream }, false);
+  put(f.upstream, 'template.manifest.json', JSON.stringify(manifest));
+  put(f.upstream, '.github/workflows/astro.yml', 'upstream workflow\n');
+  commit(f.upstream, 'add infrastructure example');
+  publish(f);
+
+  const result = sync(f.project, 'pull', '--no-apply', '--no-push-origin', '--branch', 'infrastructure-existing');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(path.join(f.project, '.github/workflow-templates/astro.yml'), 'utf8'), 'generic workflow\n');
+  assert.equal(readFileSync(path.join(f.project, '.github/workflows/astro.yml'), 'utf8'), 'project workflow\n');
+}, 'project'));
+
+test('pull adds a new infrastructure example without creating a project workflow', () => withFixture(f => {
+  addInfrastructureExample({ ...f, project: f.upstream }, false);
+  rmSync(path.join(f.upstream, '.github/workflow-templates/astro.yml'));
+  commit(f.upstream, 'register infrastructure example');
+  publish(f);
+  git(f.project, 'pull', '--ff-only', 'template', 'main');
+  put(f.upstream, '.github/workflow-templates/astro.yml', 'generic workflow\n');
+  put(f.upstream, '.github/workflows/astro.yml', 'upstream workflow\n');
+  commit(f.upstream, 'add infrastructure example');
+  publish(f);
+
+  const result = sync(f.project, 'pull', '--no-apply', '--no-push-origin', '--branch', 'infrastructure-new');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(path.join(f.project, '.github/workflow-templates/astro.yml'), 'utf8'), 'generic workflow\n');
+  assert.equal(existsSync(path.join(f.project, '.github/workflows/astro.yml')), false);
+}, 'project'));
+
+test('pull restores a missing infrastructure example unchanged upstream without touching the workflow', () => withFixture(f => {
+  addInfrastructureExample({ ...f, project: f.upstream }, false);
+  commit(f.upstream, 'add infrastructure example');
+  publish(f);
+  git(f.project, 'pull', '--ff-only', 'template', 'main');
+  rmSync(path.join(f.project, '.github/workflow-templates/astro.yml'));
+  put(f.project, '.github/workflows/astro.yml', 'project workflow\n');
+  commit(f.project, 'remove example and customize workflow');
+  put(f.upstream, 'shared.txt', 'advance upstream\n');
+  commit(f.upstream, 'advance upstream');
+  publish(f);
+
+  const result = sync(f.project, 'pull', '--no-apply', '--no-push-origin', '--branch', 'infrastructure-missing');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(path.join(f.project, '.github/workflow-templates/astro.yml'), 'utf8'), 'generic workflow\n');
+  assert.equal(readFileSync(path.join(f.project, '.github/workflows/astro.yml'), 'utf8'), 'project workflow\n');
+}, 'project'));
 
 test('pull filters wildcard feature paths for all locales', () => withFixture(f => {
   const m = JSON.parse(readFileSync(path.join(f.upstream, 'template.manifest.json')));
