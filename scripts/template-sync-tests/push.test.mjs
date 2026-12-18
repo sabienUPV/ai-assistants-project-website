@@ -1,5 +1,29 @@
 import * as h from './helpers.mjs';
-const { test, assert, spawnSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync, randomUUID, PassThrough, Writable, os, path, Ajv, mergeProjectManifest, owner, parseManifest, parseArgs, runInteractive, main, root, cli, syntheticManifest, run, git, sync, put, configure, commit, fixture, withFixture, publish, schemaValidators, configureFeature, setupShowcase, setupReadme, waitForPrompt, printPushRecovery } = h;
+const { test, assert, spawnSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync, randomUUID, PassThrough, Writable, os, path, Ajv, mergeProjectManifest, owner, parseManifest, parseArgs, runInteractive, main, root, cli, syntheticManifest, run, git, sync, put, configure, commit, fixture, withFixture, publish, schemaValidators, configureFeature, addInfrastructureExample, setupShowcase, setupReadme, waitForPrompt, printPushRecovery } = h;
+
+test('push requires and includes a default-disabled infrastructure example without bootstrapping its workflow', () => withFixture(f => {
+  addInfrastructureExample({ ...f, project: f.upstream }, false);
+  rmSync(path.join(f.upstream, '.github/workflow-templates/astro.yml'));
+  commit(f.upstream, 'register infrastructure example');
+  publish(f);
+  git(f.project, 'pull', '--ff-only', 'template', 'main');
+  put(f.project, '.github/workflows/astro.yml', 'project workflow\n');
+  put(f.project, 'shared.txt', 'improvement\n');
+  commit(f.project, 'customize workflow');
+  const worktree = path.join(f.dir, 'review');
+  let result = sync(f.project, 'push', '--no-publish', '--branch', 'infrastructure-push', '--worktree', worktree);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Missing tracked example \.github\/workflow-templates\/astro\.yml/);
+  assert.equal(existsSync(worktree), false);
+
+  put(f.project, '.github/workflow-templates/astro.yml', 'generic workflow\n');
+  commit(f.project, 'add infrastructure example');
+  result = sync(f.project, 'push', '--no-publish', '--branch', 'infrastructure-push', '--worktree', worktree);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(git(worktree, 'show', 'HEAD:.github/workflow-templates/astro.yml').stdout, 'generic workflow\n');
+  assert.equal(existsSync(path.join(worktree, '.github/workflows/astro.yml')), false);
+  assert.equal(readFileSync(path.join(f.project, '.github/workflows/astro.yml'), 'utf8'), 'project workflow\n');
+}, 'project'));
 
 test('push derives messages only from unique non-merge commits touching enabled template files', () => withFixture(f => {
   configureFeature(f);

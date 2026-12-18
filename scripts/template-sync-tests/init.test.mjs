@@ -55,6 +55,9 @@ test('init prunes disabled infrastructure examples selected by --features, --wit
 
 test('init explicitly enables an infrastructure feature disabled by default', () => withFixture(f => {
   addInfrastructureExample(f, false);
+  const defaultResult = sync(f.project, 'init');
+  assert.equal(defaultResult.status, 0, defaultResult.stderr);
+  assert.equal(existsSync(path.join(f.project, '.github/workflows/astro.yml')), false);
   const result = sync(f.project, 'init', '--features', 'githubPages');
   assert.equal(result.status, 0, result.stderr);
   assert.equal(readFileSync(path.join(f.project, '.github/workflows/astro.yml'), 'utf8'), 'generic workflow\n');

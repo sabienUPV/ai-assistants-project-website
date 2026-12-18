@@ -1,6 +1,6 @@
 import { component, type AstroMarkdocConfig } from '@astrojs/markdoc/config';
-import { siteConfig } from './site.config.js';
-import { type TagAttributes, type MarkdocTagDefinition } from './markdoc-tags.js';
+import { siteConfig } from './site.config.ts';
+import type { TagAttributes, MarkdocTagDefinition } from './markdoc-tags.ts';
 
 type Project = 'web' | 'admin';
 

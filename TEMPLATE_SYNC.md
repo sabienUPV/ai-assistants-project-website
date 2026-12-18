@@ -357,7 +357,9 @@ default. Opt in during initialization with `--features githubPages` (or include
 it in a comma-separated selection) or `--features all`. Its workflow example at
 `.github/workflow-templates/astro.yml` initializes `.github/workflows/astro.yml`.
 Infrastructure feature selections apply only to that initialization; subsequent
-pulls and pushes use the manifest default.
+pulls, pushes, and sync-base do not filter infrastructure features. The manifest
+default still controls infrastructure bootstrapping in the push worktree, so a
+default-disabled workflow is not created there.
 
 ARASAAC's optional renderer, logo and sync script can be omitted. Its Markdoc
 tag definition remains shared because the project extension is loaded by Astro's

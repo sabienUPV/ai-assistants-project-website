@@ -155,10 +155,10 @@ function featureDisabled(manifests, features, name) {
       manifest.examples.some(item => item.feature === feature && (item.source === name || item.example === name)))));
 }
 
-async function loadFeatures(cwd, manifest) {
+async function loadFeatures(cwd, manifest, includeInfrastructureDefaults = false) {
   const siteFeatures = Object.keys(manifest.features ?? {}).filter(name => manifest.features[name].inSiteConfig !== false);
   const infrastructureFeatures = Object.fromEntries(Object.entries(manifest.features ?? {})
-    .filter(([, rules]) => rules.inSiteConfig === false)
+    .filter(([, rules]) => includeInfrastructureDefaults && rules.inSiteConfig === false)
     .map(([name, rules]) => [name, rules.default ?? true]));
   if (!siteFeatures.length) return Object.keys(infrastructureFeatures).length ? infrastructureFeatures : undefined;
   if (!manifest.siteConfigPath) return Object.keys(infrastructureFeatures).length ? infrastructureFeatures : undefined;
@@ -183,7 +183,9 @@ async function loadFeatures(cwd, manifest) {
         Object.values(siteConfig.features).some(value => typeof value !== 'boolean')) {
       throw new Error(`Invalid siteConfig.features in ${manifest.siteConfigPath}`);
     }
-    return { ...siteConfig.features, ...infrastructureFeatures };
+    const configuredFeatures = Object.fromEntries(Object.entries(siteConfig.features)
+      .filter(([name]) => manifest.features?.[name]?.inSiteConfig !== false));
+    return { ...configuredFeatures, ...infrastructureFeatures };
   } finally {
     hooks.deregister();
   }
@@ -297,8 +299,9 @@ function prepareChanges(cwd, baseTree, currentTree, incomingTree, manifests, mod
   const conflicts = [];
   for (const name of [...names].sort()) {
     if (mappedReadme && (name === 'README.md' || name === mappedReadme)) continue;
-    const featurePath = manifests.some(manifest => Object.values(manifest.features ?? {}).some(rules =>
-      (rules.paths ?? []).includes(name) || (rules.prefixes ?? []).some(prefix => matchesPrefix(prefix, name))));
+    const featurePath = manifests.some(manifest => Object.entries(manifest.features ?? {}).some(([feature, rules]) =>
+      (rules.paths ?? []).includes(name) || (rules.prefixes ?? []).some(prefix => matchesPrefix(prefix, name)) ||
+      manifest.examples.some(item => item.feature === feature && item.example === name)));
     const currentOwners = mode === 'pull' ? manifests.slice(0, 2) : manifests;
     if (!currentOwners.every(manifest => owner(manifest, name) === 'template') ||
         (!featurePath && !manifests.every(manifest => owner(manifest, name) === 'template'))) continue;
@@ -1201,7 +1204,7 @@ export async function main(argv = process.argv.slice(2), cwd = process.cwd(), st
     if (configExample && !existsSync(safePath(root, configExample.source))) {
       bootstrap(root, { ...manifest, examples: [configExample], bootstrapFiles: [] });
     }
-    let features = await loadFeatures(root, manifest);
+    let features = await loadFeatures(root, manifest, true);
     if (options['--features'] !== undefined || options['--without-features'] !== undefined) {
       features = selectFeatures(root, manifest, features, options['--features'], options['--without-features']);
     }
@@ -1298,7 +1301,7 @@ export async function main(argv = process.argv.slice(2), cwd = process.cwd(), st
   console.log(`Worktree created at ${worktree}.`);
   applyChanges(worktree, changes);
   const worktreeManifest = manifestInWorktree(worktree);
-  bootstrap(worktree, worktreeManifest, true, await loadFeatures(worktree, worktreeManifest));
+  bootstrap(worktree, worktreeManifest, true, await loadFeatures(worktree, worktreeManifest, true));
   const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
   const npmInvocation = args => process.platform === 'win32'
     ? [process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', ['npm', ...args].join(' ')]]

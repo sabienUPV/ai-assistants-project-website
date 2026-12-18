@@ -1,5 +1,27 @@
 import * as h from './helpers.mjs';
-const { test, assert, spawnSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync, randomUUID, PassThrough, Writable, os, path, Ajv, mergeProjectManifest, owner, parseManifest, parseArgs, runInteractive, main, root, cli, syntheticManifest, run, git, sync, put, configure, commit, fixture, withFixture, publish, schemaValidators, configureFeature, setupShowcase, setupReadme, waitForPrompt } = h;
+const { test, assert, spawnSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync, randomUUID, PassThrough, Writable, os, path, Ajv, mergeProjectManifest, owner, parseManifest, parseArgs, runInteractive, main, root, cli, syntheticManifest, run, git, sync, put, configure, commit, fixture, withFixture, publish, schemaValidators, configureFeature, addInfrastructureExample, setupShowcase, setupReadme, waitForPrompt } = h;
+
+test('sync-base verifies infrastructure examples while preserving the project workflow', () => withFixture(f => {
+  addInfrastructureExample({ ...f, project: f.upstream }, false);
+  commit(f.upstream, 'add infrastructure example');
+  publish(f);
+  git(f.project, 'pull', '--ff-only', 'template', 'main');
+  put(f.project, '.github/workflows/astro.yml', 'project workflow\n');
+  commit(f.project, 'customize workflow');
+  put(f.upstream, '.github/workflow-templates/astro.yml', 'updated workflow example\n');
+  commit(f.upstream, 'update infrastructure example');
+  publish(f);
+
+  let result = sync(f.project, 'sync-base');
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /\.github\/workflow-templates\/astro\.yml/);
+  put(f.project, '.github/workflow-templates/astro.yml', 'updated workflow example\n');
+  commit(f.project, 'reconcile infrastructure example');
+  result = sync(f.project, 'sync-base');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(git(f.project, 'rev-parse', 'HEAD^2').stdout.trim(), git(f.project, 'rev-parse', 'template/main').stdout.trim());
+  assert.equal(readFileSync(path.join(f.project, '.github/workflows/astro.yml'), 'utf8'), 'project workflow\n');
+}, 'project'));
 
 for (const defaultOwner of ['template', 'project']) {
 test(`pull stages upstream additions and deletions but preserves project files (${defaultOwner})`, () => withFixture(f => {
