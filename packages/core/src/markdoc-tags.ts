@@ -97,7 +97,7 @@ export const markdocTagAttributes = {
   },
   quiz: {
     description: "Render a quiz component with the provided questions.",
-    contextForLLM: "Place quiz directly inside slideshow (never nested inside a slide tag, because each question renders its own locked slide). When consecutive slides form a quiz, merge each question and answer slide pair into one question inside a single quiz block.",
+    contextForLLM: "Place quizzes directly inside a slideshow, not inside a slide. Use one quiz for consecutive evaluation question/answer slides and sequential multiple-choice or reflection questions. Omit cover=true when the slideshow already has an opening title slide. For open-ended, no-wrong-answer sequences, strip A)/B)-style prefixes when appropriate, set isCorrect=true on every option, and give each a brief supportive explanation in the content language. Map each question's main illustration, excluding header logos, to image. Only set answers[].image when every option has a matching choice pictogram; never attach an Answer-slide image to only one option.",
     children: ['question'],
     attributes: {
       cover: {
@@ -177,7 +177,6 @@ export const markdocTagAttributes = {
   },
   textInput: {
     description: "A multiline text input for an answer or reflection.",
-    contextForLLM: "Place a full-width textInput after each visible written-answer prompt. Give each input a concise accessible label in the content language. Wrap related prompts and inputs in one activity for shared feedback.",
     attributes: {
       label: {
         type: String,
@@ -192,7 +191,7 @@ export const markdocTagAttributes = {
   },
   activity: {
     description: "Group written prompts and inputs for shared AI feedback.",
-    contextForLLM: "Wrap an interactive exercise's visible prompts and one or more textInput blocks in one full-width activity at the slide root. Provide English contextForAI guidance for evaluating all learner inputs together, accepting personal answers when appropriate.",
+    contextForLLM: "Wrap related visible written prompts and one or more textInput blocks in one full-width activity at the slide root, outside columns. Give each input a concise accessible label in the content language, and provide English contextForAI guidance for evaluating all inputs together while accepting personal answers when appropriate.",
     attributes: {
       contextForAI: {
         type: String,
@@ -202,7 +201,7 @@ export const markdocTagAttributes = {
     } satisfies TagAttributes<ActivitySchema>,
   },
   flashcard: {
-    description: "Render a flashcard component with an icon and a color. The content inside the flashcard can be any valid Markdoc content.",
+    description: "Render a printable, cuttable physical classroom game card with an icon and a color.",
     contextForLLM: "Use flashcards exclusively for sets of printable, cuttable physical classroom game cards that learners hold up or select, such as 2–4 cards showing actions, feelings, needs, or scenarios. A title containing 'card', a visual frame, instructions, tips, or callouts alone do not justify a flashcard.",
     attributes: {
       icon: {

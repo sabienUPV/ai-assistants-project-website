@@ -33,10 +33,9 @@ export function GET() {
 
 	const content = `# Markdoc authoring guide
 
-Write standard Markdown in .mdoc files. Use the generic tags below with the listed
-attributes and allowed children. Keep image paths and alternative text meaningful.
-Put quiz blocks directly inside a slideshow, not inside a slide. An imageContainer
-accepts one image. Use English contextForAI instructions for activities.
+Write standard Markdown in .mdoc files. The tag definitions below specify the
+available attributes, defaults, allowed children, and authoring context. The
+complete units illustrate their use.
 
 \`\`\`json
 ${JSON.stringify(tagsSchema, null, 2)}
