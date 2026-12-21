@@ -5,6 +5,8 @@
   "templateUrl": "https://github.com/sabienUPV/sabien-astro-template.git",
   "siteConfigPath": "packages/core/src/site.config.ts",
   "templateReadme": "TEMPLATE_README.md",
+  "skipChecksPrefixes": [".vscode/"],
+  "skipChecksPaths": ["README.md", "TEMPLATE_README.md", "TEMPLATE_SYNC.md"],
   "templatePaths": [
     ".dockerignore",
     ".gitattributes",

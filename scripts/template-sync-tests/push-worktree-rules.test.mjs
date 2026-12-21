@@ -40,6 +40,7 @@ test('dirty worktrees, branch collisions and unsanitized examples are rejected',
   commit(f.upstream, 'advance before branch collision');
   publish(f);
   assert.match(sync(f.project, 'pull', '--no-apply', '--no-push-origin', '--branch', 'sync').stderr, /already exists/);
+  put(f.project, 'shared.txt', 'advance before branch collision\n');
   put(f.project, 'site.config.example.ts', readFileSync(path.join(f.project, 'site.config.ts')));
   commit(f.project, 'unsanitized');
   const result = sync(f.project, 'push', '--no-publish', '--branch', 'bad', '--worktree', path.join(f.dir, 'review'));

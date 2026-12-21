@@ -20,8 +20,9 @@ checks. See the options below to opt out of individual steps.
 
 `template.manifest.json` contains template-owned rules, feature paths and core
 bootstrap defaults. `project.manifest.json` contains this site's additional
-`projectPaths`, `projectPrefixes`, and `bootstrapFiles`; it is never synchronized
-to the template. The sanitized `project.manifest.example.json` is template-owned
+`projectPaths`, `projectPrefixes`, `bootstrapFiles`, and optional check-skipping
+whitelists; it is not synchronized to the template unless explicitly included.
+The sanitized `project.manifest.example.json` is template-owned
 and initializes a missing project manifest. Both manifests use repository-relative
 Git paths with `/` separators. Their `$schema` properties point to the documented
 JSON Schemas in `scripts/schemas/`, providing editor completion and validation.
@@ -29,17 +30,21 @@ Keep schema definitions and runtime validation aligned when changing the format.
 
 Ownership is resolved in this order:
 
-1. `project.manifest.json` is always project-owned. When `templateReadme` is
-   configured, the README mapping described below is handled separately.
-2. Registered example paths are template-owned, including inside project directories.
-3. Exact `templatePaths`, then exact `projectPaths`, take precedence over directory rules.
-4. The matching `templatePrefixes` or `projectPrefixes` with the most directory
+1. Any `projectPaths` or `projectPrefixes` in `project.manifest.json` wins over
+   every ownership rule in `template.manifest.json`, including exact paths and
+   registered examples. `project.manifest.json` itself is always project-owned.
+2. Among rules in `template.manifest.json`, registered example paths are
+   template-owned, including inside project directories.
+3. Its exact `templatePaths`, then exact `projectPaths`, precede directory rules.
+4. Its matching `templatePrefixes` or `projectPrefixes` with the most directory
    segments wins. At equal depth, the prefix with more literal segments wins;
    project ownership wins ties.
 5. A basename starting with a `projectBasenamePrefixes` value is project-owned.
 6. Otherwise, `defaultOwner` determines ownership.
 
-Only registered examples or explicit template rules override `site.*` ownership;
+The `templateReadme` mapping described below is handled separately from ownership.
+Only registered examples or explicit template rules override `site.*` ownership
+within the template manifest, never project-manifest rules;
 an unregistered `.example.` filename has no special status. Basename rules apply
 only when no directory prefix matches, so explicitly protect project extensions
 inside template directories with exact paths or more specific project prefixes.
@@ -175,8 +180,8 @@ npm run template:push
 
 Use `-m "Describe the improvement"` (or `--message "..."`) to set the template
 commit message. Otherwise, the command derives it from subjects of project
-commits since the merge base that touched enabled template-owned paths. If no
-such subjects exist, it uses `Sync template changes`. The interactive wizard
+commits since the merge base that touched enabled template-owned or explicitly
+included paths. If no such subjects exist, it uses `Sync template changes`. The interactive wizard
 also offers an optional commit message.
 
 For the full flow, the project `origin` must have a tracked upstream and not be
@@ -226,9 +231,10 @@ All seven default locales have examples; missing localized content falls back to
 The current and upstream manifests must both classify a path as template-owned.
 Pull additionally consults the merge-base manifest. Ownership changes are
 conservative: any project classification keeps that path untouched. The manifest
-itself is template-owned. Feature paths are an exception to the merge-base
-ownership check during migration: both current manifests must classify them as
-template-owned, and normal content conflict checks still apply.
+itself is template-owned unless the project manifest protects it. Feature paths
+are an exception to the merge-base ownership check during migration: both current
+manifests must classify them as template-owned, and normal content conflict checks
+still apply.
 
 ### PowerShell 7 (Windows) Copy-Paste Recipes
 
@@ -399,7 +405,7 @@ Run from the repository root with Node.js 24, Git, and npm:
 ```text
 node scripts/template-sync.mjs init [--url URL] [--features all|none|KEYS] [--without-features KEYS] [--no-examples]
 node scripts/template-sync.mjs pull [-y|--yes] [--branch NAME] [--no-apply] [--no-push-origin]
-node scripts/template-sync.mjs push [-y|--yes] [-m|--message TEXT] [--template-dir PATH] [--branch NAME] [--worktree PATH] [--no-publish] [--no-merge-template] [--no-push-origin] [--keep-worktree]
+node scripts/template-sync.mjs push [-y|--yes] [-m|--message TEXT] [--include PATHS] [--skip-checks|--no-skip-checks] [--template-dir PATH] [--branch NAME] [--worktree PATH] [--no-publish] [--no-merge-template] [--no-push-origin] [--keep-worktree]
 node scripts/template-sync.mjs sync-base
 node scripts/template-sync.mjs [--interactive]
 node --test scripts/template-sync-tests/*.test.mjs
@@ -486,22 +492,46 @@ using the current UTC date, and auto-increments a numeric suffix until both the
 local branch and remote `template` branch are free. An explicitly supplied
 branch name is never changed; collisions fail. `pull` similarly defaults to
 `template-pull-YYYY-MM-DD` and auto-increments when the local name is occupied.
+After fetching, push checks upstream changes to enabled template-owned files
+and explicitly included paths against HEAD. If any differ, it lists them and
+asks you to run `npm run template:pull` first; unrelated project-owned upstream
+changes are ignored. A common Git ancestor is required. If `template/main` is
+not an ancestor but all eligible files already match and nothing remains to
+push, it offers to run `sync-base` instead (default Yes, automatic with `-y`
+or non-TTY input). Declining leaves history unchanged and prints the manual
+`npm run template:sync-base` command.
 It creates a separate worktree based on `template/main`, using a short
 temporary path by default. An optional `--worktree PATH` must name a
 **nonexistent path outside the source repository**. Template-owned
 tracked files from the source HEAD are copied there, including deletions. Project
 paths remain as they were on `template/main`; they are not copied from the source.
-Every configured example must be tracked and must not exactly match any tracked
-project-owned blob. This simple check cannot detect partial copies, sensitive
-strings, renamed content, or other leaks: inspect the entire outgoing diff.
+Use `--include path[,path...]` (repeatable) to include specific tracked
+project-owned or template-owned files, including additions, edits and deletions,
+for this push only. Paths must be concrete repository-relative files. With a
+README mapping, include the mapped project filename, not `README.md`. Included
+paths do not change ownership, and `sync-base` still checks template-owned files
+only. Review included files carefully for project-specific or sensitive data.
+Every enabled template-owned or explicitly included example must be tracked and
+must not exactly match another tracked project-owned blob. This simple check
+cannot detect partial copies, sensitive strings, renamed content, or other leaks:
+inspect the entire outgoing diff.
 
 The worktree bootstraps missing project extension files from examples and creates
-the empty AI locale module, without staging those project-owned files. It runs
+the empty AI locale module, without staging those project-owned files. Normally it runs
 `npm ci`, `npm run check`, `npm run web:build`, and `npm run admin:build`.
+Both manifests may add `skipChecksPaths` and `skipChecksPrefixes` arrays using
+the same path and prefix syntax as ownership rules; their entries are combined
+additively. If every pushed path is whitelisted, these commands are skipped
+automatically. Both sides of a mapped README must be whitelisted. The template
+defaults allow `.vscode/`, `README.md`, `TEMPLATE_README.md`, and
+`TEMPLATE_SYNC.md`; other files, including manifests and scripts, require checks
+unless separately whitelisted. `--skip-checks` explicitly skips all four commands;
+`--no-skip-checks` forces them even for whitelisted paths. The flags conflict.
 These execute dependency lifecycle scripts and repository code; use only a
 trusted template. On success the CLI commits the staged template changes and
 uses the supplied `-m`/`--message` or derives a message from relevant project
-commit subjects since the merge base (falling back to `Sync template changes`).
+commit subjects touching eligible or explicitly included files since the merge
+base (falling back to `Sync template changes`).
 By default the branch is published to `template` with a create-only lease after
 all validation succeeds. The exact branch is then merged into `main` in the
 verified template checkout with fast-forward-only merges, pushed to its `origin`,

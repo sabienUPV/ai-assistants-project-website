@@ -60,7 +60,7 @@ for (const option of ['-m', '--message']) {
   }));
 }
 
-test('push falls back when no local commits touched template files', () => withFixture(f => {
+test('push refuses to overwrite an unpulled template change even without local template commits', () => withFixture(f => {
   put(f.project, 'private/data.txt', 'local project data\n');
   commit(f.project, 'project only');
   put(f.upstream, 'shared.txt', 'upstream change\n');
@@ -68,8 +68,9 @@ test('push falls back when no local commits touched template files', () => withF
   publish(f);
   const worktree = path.join(f.dir, 'review');
   const result = sync(f.project, 'push', '--no-publish', '--branch', 'fallback', '--worktree', worktree);
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(git(worktree, 'log', '-1', '--format=%s').stdout.trim(), 'Sync template changes');
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /shared\.txt[\s\S]*npm run template:pull/);
+  assert.equal(existsSync(worktree), false);
 }));
 
 test('push never deletes disabled feature files or copies project manifest rules', () => withFixture(f => {

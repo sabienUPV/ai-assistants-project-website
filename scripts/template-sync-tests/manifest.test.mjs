@@ -59,6 +59,49 @@ for (const defaultOwner of ['template', 'project']) {
   });
 }
 
+test('project manifest ownership overrides every template rule without changing template-internal precedence', () => {
+  const template = {
+    ...syntheticManifest,
+    templatePaths: ['scripts/template-sync.mjs', 'template.manifest.json', 'nested/exact.txt', 'both.txt'],
+    projectPaths: ['both.txt'],
+    templatePrefixes: ['nested/deeper/'],
+    examples: [{ source: 'source', example: 'nested/example.txt' }],
+  };
+  const project = {
+    projectPaths: ['scripts/template-sync.mjs', 'template.manifest.json'],
+    projectPrefixes: ['nested/'],
+    bootstrapFiles: [],
+  };
+  const combined = mergeProjectManifest(template, JSON.stringify(project));
+  for (const name of [...project.projectPaths, 'nested/exact.txt', 'nested/deeper/file.txt', 'nested/example.txt']) {
+    assert.equal(owner(combined, name), 'project', name);
+  }
+  assert.equal(owner(combined, 'both.txt'), 'template');
+  assert.equal(owner(template, 'nested/example.txt'), 'template');
+});
+
+test('both manifests validate optional check-skipping whitelists', () => {
+  const { validateTemplate, validateProject } = schemaValidators();
+  const project = { projectPaths: [], projectPrefixes: [], bootstrapFiles: [] };
+  for (const [field, valid, invalid] of [
+    ['skipChecksPaths', ['README.md', 'docs/file.md'], [['../escape'], ['a/*'], ['README.md', 'README.md'], 'README.md']],
+    ['skipChecksPrefixes', ['.vscode/', 'docs/*/'], [['../escape/'], ['docs/**/'], ['docs/','docs/'], 'docs/']],
+  ]) {
+    const templateValue = { ...syntheticManifest, [field]: valid };
+    const projectValue = { ...project, [field]: valid };
+    assert.equal(validateTemplate(templateValue), true, JSON.stringify(validateTemplate.errors));
+    assert.equal(validateProject(projectValue), true, JSON.stringify(validateProject.errors));
+    assert.deepEqual(parseManifest(JSON.stringify(templateValue))[field], valid);
+    assert.deepEqual(mergeProjectManifest(syntheticManifest, JSON.stringify(projectValue))[field], valid);
+    for (const value of invalid) {
+      assert.equal(validateTemplate({ ...syntheticManifest, [field]: value }), false);
+      assert.equal(validateProject({ ...project, [field]: value }), false);
+      assert.throws(() => parseManifest(JSON.stringify({ ...syntheticManifest, [field]: value })), /invalid/i);
+      assert.throws(() => mergeProjectManifest(syntheticManifest, JSON.stringify({ ...project, [field]: value })), /invalid/i);
+    }
+  }
+});
+
 test('repository manifests conform to their schemas', () => {
   const { validateTemplate, validateProject } = schemaValidators();
   const template = JSON.parse(readFileSync(path.join(root, 'template.manifest.json')));
