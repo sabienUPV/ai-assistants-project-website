@@ -146,6 +146,135 @@ class ExtractTests(unittest.TestCase):
             self.assertFalse((root / "content").exists())
             self.assertFalse((root / "assets").exists())
 
+    def test_matching_filename_needs_no_inference(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            path = root / "1.2 - Example.pptx"
+            presentation = Presentation()
+            presentation.slides.add_slide(presentation.slide_layouts[6])
+            presentation.save(path)
+            with patch.object(extract, "LOCAL_IMG_DIR", str(root / "images")), \
+                    patch.object(extract, "CONTENT_DIR", str(root / "content")), \
+                    patch.object(extract, "ASSETS_DIR", str(root / "assets")), \
+                    patch.object(extract, "get_llms_schema_context", return_value=("schema", True)), \
+                    patch.object(extract, "infer_unit_and_title") as infer, \
+                    patch.object(extract, "call_llm_api", return_value="Markdoc") as api, \
+                    contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(extract.extract_pptx_data("api", False, {}, str(path), no_prompt=True), 0)
+            infer.assert_not_called()
+            self.assertEqual(api.call_count, 1)
+            self.assertTrue((root / "content" / "1-2.mdoc").is_file())
+
+    def test_infers_metadata_from_first_non_skipped_slide(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            path = root / "TA 10 Step 2.pptx"
+            presentation = Presentation()
+            for text in ("Consortium", "Topic 10 Step 2: People's choices", "Later slide"):
+                slide = presentation.slides.add_slide(presentation.slide_layouts[6])
+                slide.shapes.add_textbox(100000, 100000, 3000000, 500000).text = text
+            presentation.save(path)
+            client = Mock()
+            client.chat.completions.create.side_effect = [
+                SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(
+                    content='<think>reasoning</think>\n```json\n'
+                            '{"unit":"10.2","title":"  People\'s   choices  "}\n```'
+                ))]),
+                SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="Markdoc"))]),
+            ]
+            config = {"api_key": "key", "base_url": None, "model": "model"}
+            with patch.object(extract, "LOCAL_IMG_DIR", str(root / "images")), \
+                    patch.object(extract, "CONTENT_DIR", str(root / "content")), \
+                    patch.object(extract, "ASSETS_DIR", str(root / "assets")), \
+                    patch.object(extract, "get_llms_schema_context", return_value=("schema", True)), \
+                    patch.object(extract, "OpenAI", return_value=client), \
+                    contextlib.redirect_stderr(io.StringIO()) as stderr:
+                self.assertEqual(extract.extract_pptx_data("api", False, config, str(path), no_prompt=True), 0)
+            self.assertEqual(client.chat.completions.create.call_count, 2)
+            prompt = client.chat.completions.create.call_args_list[0].kwargs["messages"][0]["content"]
+            self.assertIn("TA 10 Step 2.pptx", prompt)
+            self.assertIn("Topic 10 Step 2: People's choices", prompt)
+            self.assertNotIn("Consortium", prompt)
+            self.assertNotIn("Later slide", prompt)
+            self.assertIn('unit "10.2"', prompt)
+            self.assertTrue(path.is_file())
+            output = (root / "content" / "10-2.mdoc").read_text(encoding="utf-8")
+            self.assertTrue(output.startswith("---\nunit: '10.2'\ntitle: 'People''s choices'\n---\n"))
+            self.assertIn("unit 10.2, title People's choices", stderr.getvalue())
+
+    def test_invalid_inference_skips_file_and_continues_batch(self):
+        cases = [
+            (json.dumps({"unit": unit, "title": "Title"}), "inferred unit is missing or invalid")
+            for unit in (None, "10.2x", 10)
+        ] + [
+            ('{"unit":"1.2","title":null}', "inferred title is missing or invalid"),
+            ('{"unit":"1.2","title":"  "}', "inferred title is missing or invalid"),
+            ("not JSON", "invalid inference response"),
+        ]
+        for response, message in cases:
+            with self.subTest(response=response), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                files = [root / "unknown.pptx", root / "3 - Valid.pptx"]
+                for path in files:
+                    presentation = Presentation()
+                    presentation.slides.add_slide(presentation.slide_layouts[6])
+                    presentation.save(path)
+                with patch.object(extract, "LOCAL_IMG_DIR", str(root / "images")), \
+                        patch.object(extract, "CONTENT_DIR", str(root / "content")), \
+                        patch.object(extract, "ASSETS_DIR", str(root / "assets")), \
+                        patch.object(extract.glob, "glob", return_value=list(map(str, files))), \
+                        patch.object(extract, "get_llms_schema_context", return_value=("schema", True)), \
+                        patch.object(extract, "call_llm_api", side_effect=[
+                            response, "Markdoc"
+                        ]) as api, \
+                        contextlib.redirect_stderr(io.StringIO()) as stderr:
+                    self.assertEqual(extract.extract_pptx_data("api", False, {}, no_prompt=True), 0)
+                self.assertEqual(api.call_count, 2)
+                self.assertIn(message, stderr.getvalue())
+                self.assertTrue((root / "content" / "3.mdoc").is_file())
+
+    def test_conflicting_inferred_and_named_units_are_both_skipped(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            files = [root / "10.2 - Named.pptx", root / "TA 10 Step 2.pptx", root / "3 - Valid.pptx"]
+            for path in files:
+                presentation = Presentation()
+                presentation.slides.add_slide(presentation.slide_layouts[6])
+                presentation.save(path)
+            (root / "content").mkdir()
+            existing = root / "content" / "10-2.mdoc"
+            existing.write_text("existing", encoding="utf-8")
+            with patch.object(extract, "LOCAL_IMG_DIR", str(root / "images")), \
+                    patch.object(extract, "CONTENT_DIR", str(root / "content")), \
+                    patch.object(extract, "ASSETS_DIR", str(root / "assets")), \
+                    patch.object(extract.glob, "glob", return_value=list(map(str, files))), \
+                    patch.object(extract, "get_llms_schema_context", return_value=("schema", True)), \
+                    patch.object(extract, "call_llm_api", side_effect=[
+                        '{"unit":"10.2","title":"Inferred"}', "Markdoc"
+                    ]) as api, \
+                    contextlib.redirect_stderr(io.StringIO()) as stderr:
+                self.assertEqual(extract.extract_pptx_data("api", False, {}, no_prompt=True), 0)
+            self.assertEqual(api.call_count, 2)
+            self.assertIn("Conflicting unit folder '10-2'", stderr.getvalue())
+            self.assertIn(files[0].name, stderr.getvalue())
+            self.assertIn(files[1].name, stderr.getvalue())
+            self.assertFalse((root / "images" / "10-2").exists())
+            self.assertEqual(existing.read_text(encoding="utf-8"), "existing")
+            self.assertTrue((root / "content" / "3.mdoc").is_file())
+
+    def test_nonmatching_filenames_never_infer_in_manual_or_dry_run(self):
+        for mode, dry_run in (("manual", False), ("manual", True), ("api", True)):
+            with self.subTest(mode=mode, dry_run=dry_run), tempfile.TemporaryDirectory() as temp:
+                path = Path(temp) / "unknown.pptx"
+                path.touch()
+                with patch.object(extract, "call_llm_api") as api, \
+                        patch.object(extract, "Presentation") as presentation, \
+                        contextlib.redirect_stderr(io.StringIO()) as stderr:
+                    self.assertEqual(extract.extract_pptx_data(mode, dry_run, {}, str(path)), 0)
+                api.assert_not_called()
+                presentation.assert_not_called()
+                self.assertIn("inference requires --api without --dry-run", stderr.getvalue())
+
     def test_api_response_fences(self):
         config = {"api_key": "key", "base_url": "https://example.test/v1", "model": "model"}
         client = Mock()

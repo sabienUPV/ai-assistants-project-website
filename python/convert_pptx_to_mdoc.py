@@ -452,7 +452,7 @@ def call_llm_api(prompt_text, config):
         content,
         flags=re.IGNORECASE | re.DOTALL,
     )
-    content = re.sub(r"\A```(?:markdoc|markdown)?[ \t]*\r?\n", "", content, flags=re.IGNORECASE)
+    content = re.sub(r"\A```(?:markdoc|markdown|json)?[ \t]*\r?\n", "", content, flags=re.IGNORECASE)
     content = re.sub(r"\r?\n?```[ \t]*\Z", "", content)
     content = content.strip()
     if not content:
@@ -657,7 +657,8 @@ def postprocess_and_save(llm_output, unit_str, title_str, unit_folder, output_im
     processed_mdoc = re.sub(slide_pattern, clean_slide, processed_mdoc, flags=re.DOTALL)
 
     # 3. Append Frontmatter
-    frontmatter = f"---\nunit: '{unit_str}'\ntitle: '{title_str}'\n---\n\n"
+    yaml_title = title_str.replace("'", "''")
+    frontmatter = f"---\nunit: '{unit_str}'\ntitle: '{yaml_title}'\n---\n\n"
     final_mdoc = re.sub(r"\u00a0|&nbsp;", " ", frontmatter + processed_mdoc, flags=re.IGNORECASE)
 
     # Copy assets before publishing the Markdoc that references them.
@@ -731,6 +732,58 @@ def extract_rich_text(shape):
     return " \\n ".join(paragraphs_text)
 
 
+def get_full_slide_text(shape):
+    if getattr(shape, "shape_type", None) == MSO_SHAPE_TYPE.GROUP:
+        return "".join(get_full_slide_text(child) for child in shape.shapes)
+    if getattr(shape, "has_text_frame", False) and shape.has_text_frame:
+        return " ".join(p.text.strip() for p in shape.text_frame.paragraphs) + " "
+    return ""
+
+
+def infer_unit_and_title(pptx_path, config):
+    filename = os.path.basename(pptx_path)
+    try:
+        prs = Presentation(pptx_path)
+        slide_text = ""
+        for slide in prs.slides:
+            check_interrupted()
+            text = "".join(get_full_slide_text(shape) for shape in slide.shapes)
+            if not any(keyword.lower() in text.lower() for keyword in SKIP_SLIDE_KEYWORDS):
+                slide_text = text.strip()
+                break
+    except Exception as error:
+        raise RuntimeError(f"Error processing {filename}: {error}") from error
+
+    prompt = (
+        'Infer the unit and concise title from the filename and slide text below. '
+        'Return strict JSON only: {"unit": "<dotted number or null>", '
+        '"title": "<concise title or null>"}. Use JSON null for uncertain values; '
+        'do not guess. For example, Topic/TA 10 plus Step/Unit 2 means unit "10.2".\n'
+        f"Filename: {json.dumps(filename, ensure_ascii=False)}\n"
+        f"Slide text: {json.dumps(slide_text, ensure_ascii=False)}"
+    )
+    try:
+        response = call_llm_api(prompt, config)
+        data = json.loads(response)
+    except ValueError as error:
+        print(f"⚠️ Skipping '{filename}': invalid inference response ({error}).", file=sys.stderr)
+        return None
+
+    unit = data.get("unit") if isinstance(data, dict) else None
+    title = data.get("title") if isinstance(data, dict) else None
+    if not isinstance(unit, str) or not re.fullmatch(r"\d+(?:\.\d+)*", unit):
+        print(f"⚠️ Skipping '{filename}': inferred unit is missing or invalid.", file=sys.stderr)
+        return None
+    if isinstance(title, str):
+        title = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", title)
+        title = " ".join(title.split())
+    if not isinstance(title, str) or not title:
+        print(f"⚠️ Skipping '{filename}': inferred title is missing or invalid.", file=sys.stderr)
+        return None
+    print(f"ℹ️ Inferred for '{filename}': unit {unit}, title {title}", file=sys.stderr)
+    return unit, title
+
+
 def extract_pptx_data(mode, dry_run, config, selected_file=None, prune_images=False, no_prompt=False):
     """
     Extract slide text and images, then route generated prompts through the chosen mode.
@@ -757,19 +810,37 @@ def extract_pptx_data(mode, dry_run, config, selected_file=None, prune_images=Fa
     # Regex to enforce patterns like: "8 - Name.pptx", "8.2 - Name.pptx", "8.2.1 - Name.pptx", etc.
     filename_pattern = re.compile(r'^(?P<unit>\d+(?:\.\d+)*)\s*-\s*(?P<title>.+)\.pptx$')
 
-    arasaac_found = False
-    checkpoints = []
+    resolved_files = []
+    folders = {}
     for pptx_path in pptx_files:
         check_interrupted()
         filename = os.path.basename(pptx_path)
-        
         match = filename_pattern.match(filename)
-        if not match:
-            raise ValueError(f"'{filename}' does not match the 'Unit - Title.pptx' format (e.g. '8.2 - Social participation.pptx')")
-            
-        unit_str = match.group('unit')      # e.g., "8.2"
-        title_str = match.group('title')    # e.g., "Social participation and AI"
-        unit_folder = unit_str.replace('.', '-') # e.g., "8-2"
+        if match:
+            unit_str, title_str = match.group("unit", "title")
+        elif mode == "api" and not dry_run:
+            inferred = infer_unit_and_title(pptx_path, config)
+            if inferred is None:
+                continue
+            unit_str, title_str = inferred
+        else:
+            print(f"⚠️ Skipping '{filename}': filename does not match 'Unit - Title.pptx'; inference requires --api without --dry-run.", file=sys.stderr)
+            continue
+        unit_folder = unit_str.replace(".", "-")
+        resolved_files.append((pptx_path, unit_str, title_str, unit_folder))
+        folders.setdefault(unit_folder, []).append(filename)
+
+    for folder, filenames in folders.items():
+        if len(filenames) > 1:
+            print(f"⚠️ Conflicting unit folder '{folder}'; skipping files: {', '.join(filenames)}", file=sys.stderr)
+
+    arasaac_found = False
+    checkpoints = []
+    for pptx_path, unit_str, title_str, unit_folder in resolved_files:
+        check_interrupted()
+        if len(folders[unit_folder]) > 1:
+            continue
+        filename = os.path.basename(pptx_path)
         
         print(f"\n{'='*60}", file=sys.stderr)
         print(f"🚀 Processing: Unit {unit_str} - {title_str}", file=sys.stderr)
@@ -816,18 +887,6 @@ def extract_pptx_data(mode, dry_run, config, selected_file=None, prune_images=Fa
                 logo_threshold = LOGO_Y_THRESHOLD_TITLE if i == 0 else LOGO_Y_THRESHOLD_CONTENT
                 
                 # --- 1. PRE-SCAN: Check for skip keywords ---
-                def get_full_slide_text(shape):
-                    """Recursively aggregates all text from a shape and its grouped children."""
-                    text = ""
-                    if getattr(shape, 'shape_type', None) == MSO_SHAPE_TYPE.GROUP:
-                        for sub_shape in shape.shapes:
-                            text += get_full_slide_text(sub_shape)
-                        return text
-                    
-                    if getattr(shape, "has_text_frame", False) and shape.has_text_frame:
-                        text += " ".join([p.text.strip() for p in shape.text_frame.paragraphs]) + " "
-                    return text
-
                 full_slide_text = ""
                 for shape in slide.shapes:
                     full_slide_text += get_full_slide_text(shape)
