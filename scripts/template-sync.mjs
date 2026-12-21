@@ -732,6 +732,7 @@ function templateCommitMessage(cwd, remoteRef, manifests, features, mappedReadme
   const baseHash = base.stdout.trim();
   const firstParentLine = git(cwd, 'rev-list', '--first-parent', `${baseHash}..HEAD`).toString().trim().split('\n').filter(Boolean);
   if (!firstParentLine.length) return 'Sync template changes';
+  // Keep separate: combining --first-parent with --ancestry-path hides the merge parent joining baseHash.
   const descendants = new Set(git(cwd, 'rev-list', '--ancestry-path', `${baseHash}..HEAD`).toString().trim().split('\n').filter(Boolean));
   const firstOutside = firstParentLine.findIndex(commit => !descendants.has(commit));
   const cutoff = firstOutside > 0 ? firstParentLine[firstOutside - 1] : baseHash;
