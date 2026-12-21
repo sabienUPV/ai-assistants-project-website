@@ -18,6 +18,20 @@
     {
       "type": "node",
       "request": "launch",
+      "name": "🚀 Dev Admin (Astro)",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "dev", "-w", "@sabien-astro-template/admin", "--", "--port", "4322"],
+      "console": "integratedTerminal",
+      "restart": true,
+      "serverReadyAction": {
+        "pattern": "ready in|Local:",
+        "action": "openExternally",
+        "uriFormat": "http://localhost:4322"
+      }
+    },
+    {
+      "type": "node",
+      "request": "launch",
       "name": "🚀 Dev Admin (Astro + Chrome)",
       "runtimeExecutable": "npm",
       "runtimeArgs": ["run", "dev", "-w", "@sabien-astro-template/admin", "--", "--port", "4322"],
@@ -36,8 +50,12 @@
       "name": "🌐 Chrome Web",
       "url": "http://localhost:4321",
       "webRoot": "${workspaceFolder}/packages/web",
-      "userDataDir": "${workspaceFolder}/.vscode/chrome-profile-web",
-      "cascadeTerminateToConfigurations": ["🚀 Dev Web (Astro + Chrome)"]
+      "userDataDir": true,
+      "port": 9222,
+      "cascadeTerminateToConfigurations": [
+        "🚀 Dev Web (Astro + Chrome)",
+        "🚀 Dev Admin (Astro)"
+      ]
     },
     {
       "type": "chrome",
@@ -46,14 +64,19 @@
       "name": "🌐 Chrome Admin",
       "url": "http://localhost:4322",
       "webRoot": "${workspaceFolder}/packages/admin",
-      "userDataDir": "${workspaceFolder}/.vscode/chrome-profile-admin",
+      "userDataDir": true,
+      "port": 9223,
       "cascadeTerminateToConfigurations": ["🚀 Dev Admin (Astro + Chrome)"]
     }
   ],
   "compounds": [
     {
       "name": "🚀 Dev Full (Web + Admin)",
-      "configurations": ["🚀 Dev Web (Astro + Chrome)", "🚀 Dev Admin (Astro + Chrome)"]
+      "configurations": [
+        "🚀 Dev Web (Astro + Chrome)",
+        "🚀 Dev Admin (Astro)"
+      ],
+      "stopAll": true
     }
   ]
 }
