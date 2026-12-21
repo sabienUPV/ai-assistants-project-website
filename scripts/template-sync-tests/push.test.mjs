@@ -49,7 +49,7 @@ test('push derives messages only from unique non-merge commits touching enabled 
   assert.doesNotMatch(message, /private project subject|disabled feature subject|Merge topic/);
 }));
 
-test('push message after sync-base includes only commits after the sync-base merge', () => withFixture(f => {
+test('push message after repeated sync-base cycles includes only commits since the latest sync-base', () => withFixture(f => {
   put(f.project, 'shared.txt', 'first improvement\n');
   commit(f.project, 'before sync-base subject');
   let result = sync(f.project, 'push', '--no-publish', '--branch', 'first-derived-message',
@@ -70,6 +70,43 @@ test('push message after sync-base includes only commits after the sync-base mer
   const message = git(worktree, 'log', '-1', '--format=%B').stdout.trim();
   assert.equal(message, 'after sync-base subject');
   assert.doesNotMatch(message, /before sync-base subject/);
+
+  git(f.upstream, 'fetch', f.project, 'second-derived-message');
+  git(f.upstream, 'merge', '--ff-only', 'FETCH_HEAD');
+  publish(f);
+  result = sync(f.project, 'sync-base');
+  assert.equal(result.status, 0, result.stderr);
+
+  put(f.project, 'new.txt', 'third improvement\n');
+  commit(f.project, 'after second sync-base subject');
+  const thirdWorktree = path.join(f.dir, 'third-derived-message');
+  result = sync(f.project, 'push', '--no-publish', '--branch', 'third-derived-message', '--worktree', thirdWorktree);
+  assert.equal(result.status, 0, result.stderr);
+  const thirdMessage = git(thirdWorktree, 'log', '-1', '--format=%B').stdout.trim();
+  assert.equal(thirdMessage, 'after second sync-base subject');
+  assert.doesNotMatch(thirdMessage, /before sync-base subject|after sync-base subject/);
+}));
+
+test('push message falls back when HEAD is a sync-base merge and an included project file differs', () => withFixture(f => {
+  put(f.project, 'private/data.txt', 'project-only change\n');
+  commit(f.project, 'project-only subject');
+  put(f.upstream, 'shared.txt', 'template update\n');
+  commit(f.upstream, 'template update');
+  publish(f);
+  put(f.project, 'shared.txt', 'template update\n');
+  commit(f.project, 'apply template update');
+
+  let result = sync(f.project, 'sync-base');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(git(f.project, 'show', '-s', '--format=%P', 'HEAD').stdout.trim().split(/\s+/).length, 2);
+  assert.equal(git(f.project, 'show', 'HEAD:private/data.txt').stdout, 'project-only change\n');
+  assert.equal(git(f.project, 'show', 'template/main:private/data.txt').stdout, 'template private\n');
+
+  const worktree = path.join(f.dir, 'sync-base-merge-message');
+  result = sync(f.project, 'push', '--no-publish', '--skip-checks', '--branch', 'sync-base-merge-message',
+    '--worktree', worktree, '--include', 'private/data.txt');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(git(worktree, 'log', '-1', '--format=%B').stdout.trim(), 'Sync template changes');
 }));
 
 test('push message on a fast-forward first-parent line includes all template commits', () => withFixture(f => {

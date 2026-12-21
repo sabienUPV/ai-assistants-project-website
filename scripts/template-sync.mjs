@@ -729,24 +729,14 @@ function templateCommitMessage(cwd, remoteRef, manifests, features, mappedReadme
     if (base.status === 1) return 'Sync template changes';
     throw new Error(`Cannot determine merge-base: ${base.error?.message || base.stderr.trim()}`);
   }
-  const commits = git(cwd, 'rev-list', '--first-parent', `${base.stdout.trim()}..HEAD`).toString().trim().split('\n').filter(Boolean);
-  const relevantCommits = [];
-  for (const commit of commits) {
-    const parent = gitTry(cwd, 'rev-parse', '--verify', `${commit}^1`);
-    if (parent.status !== 0) break;
-    const baseAncestor = gitTry(cwd, 'merge-base', '--is-ancestor', base.stdout.trim(), parent.stdout.trim());
-    if (baseAncestor.status === 1) break;
-    if (baseAncestor.status !== 0) {
-      throw new Error(`Cannot determine commit history: ${baseAncestor.error?.message || baseAncestor.stderr.trim()}`);
-    }
-    relevantCommits.push(commit);
-  }
-  relevantCommits.reverse();
+  const baseHash = base.stdout.trim();
+  const firstParentLine = git(cwd, 'rev-list', '--first-parent', `${baseHash}..HEAD`).toString().trim().split('\n').filter(Boolean);
+  if (!firstParentLine.length) return 'Sync template changes';
+  const descendants = new Set(git(cwd, 'rev-list', '--ancestry-path', `${baseHash}..HEAD`).toString().trim().split('\n').filter(Boolean));
+  const firstOutside = firstParentLine.findIndex(commit => !descendants.has(commit));
+  const cutoff = firstOutside > 0 ? firstParentLine[firstOutside - 1] : baseHash;
   const subjects = new Set();
-  const firstCommit = relevantCommits[0];
-  if (!firstCommit) return 'Sync template changes';
-  const firstParent = git(cwd, 'rev-parse', '--verify', `${firstCommit}^1`).toString().trim();
-  const subjectCommits = git(cwd, 'rev-list', '--reverse', '--no-merges', `${firstParent}..HEAD`).toString().trim().split('\n').filter(Boolean);
+  const subjectCommits = git(cwd, 'rev-list', '--reverse', '--no-merges', `${cutoff}..HEAD`).toString().trim().split('\n').filter(Boolean);
   for (const commit of subjectCommits) {
     const names = git(cwd, 'diff-tree', '--root', '-m', '--first-parent', '--no-commit-id', '--no-renames', '--name-only', '-r', '-z', commit).toString().split('\0').filter(Boolean);
     if (names.some(name => includePaths.has(name) || (name === mappedReadme || (!mappedReadme || name !== 'README.md') &&
