@@ -49,6 +49,42 @@ test('push derives messages only from unique non-merge commits touching enabled 
   assert.doesNotMatch(message, /private project subject|disabled feature subject|Merge topic/);
 }));
 
+test('push message after sync-base includes only commits after the sync-base merge', () => withFixture(f => {
+  put(f.project, 'shared.txt', 'first improvement\n');
+  commit(f.project, 'before sync-base subject');
+  let result = sync(f.project, 'push', '--no-publish', '--branch', 'first-derived-message',
+    '--worktree', path.join(f.dir, 'first-derived-message'));
+  assert.equal(result.status, 0, result.stderr);
+
+  git(f.upstream, 'fetch', f.project, 'first-derived-message');
+  git(f.upstream, 'merge', '--ff-only', 'FETCH_HEAD');
+  publish(f);
+  result = sync(f.project, 'sync-base');
+  assert.equal(result.status, 0, result.stderr);
+
+  put(f.project, 'added.txt', 'second improvement\n');
+  commit(f.project, 'after sync-base subject');
+  const worktree = path.join(f.dir, 'second-derived-message');
+  result = sync(f.project, 'push', '--no-publish', '--branch', 'second-derived-message', '--worktree', worktree);
+  assert.equal(result.status, 0, result.stderr);
+  const message = git(worktree, 'log', '-1', '--format=%B').stdout.trim();
+  assert.equal(message, 'after sync-base subject');
+  assert.doesNotMatch(message, /before sync-base subject/);
+}));
+
+test('push message on a fast-forward first-parent line includes all template commits', () => withFixture(f => {
+  put(f.project, 'shared.txt', 'first improvement\n');
+  commit(f.project, 'first fast-forward subject');
+  put(f.project, 'added.txt', 'second improvement\n');
+  commit(f.project, 'second fast-forward subject');
+
+  const worktree = path.join(f.dir, 'fast-forward-message');
+  const result = sync(f.project, 'push', '--no-publish', '--branch', 'fast-forward-message', '--worktree', worktree);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(git(worktree, 'log', '-1', '--format=%B').stdout.trim(),
+    'Sync template changes\n\n- first fast-forward subject\n- second fast-forward subject');
+}));
+
 for (const option of ['-m', '--message']) {
   test(`push accepts ${option} for an explicit commit message`, () => withFixture(f => {
     put(f.project, 'shared.txt', 'improved\n');
