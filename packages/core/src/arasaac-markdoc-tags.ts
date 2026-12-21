@@ -20,7 +20,7 @@ export type ArasaacSchema = {
 };
 
 const arasaacTag = {
-  description: "Render an ARASAAC pictogram dynamically directly from their API.",
+  description: "Render an ARASAAC pictogram dynamically from its catalog ID, with accessible alternative text.",
   attributes: {
     id: {
       type: String,

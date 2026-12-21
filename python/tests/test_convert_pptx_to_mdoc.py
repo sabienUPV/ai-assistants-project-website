@@ -28,6 +28,16 @@ class ExtractTests(unittest.TestCase):
             cache = patch.object(extract, name, None)
             cache.start()
             self.addCleanup(cache.stop)
+        network = patch.object(extract, "urlopen", side_effect=AssertionError("Unexpected network access"))
+        network.start()
+        self.addCleanup(network.stop)
+
+    def test_default_paths_are_anchored_to_script_directory(self):
+        script_dir = Path(extract.__file__).resolve().parent
+        self.assertEqual(extract.INPUT_DIR, str(script_dir / "input"))
+        self.assertEqual(extract.LOCAL_IMG_DIR, str(script_dir / "input" / "extracted_images"))
+        self.assertEqual(extract.ASSETS_DIR, str(script_dir.parent / "packages/admin/src/assets/images/courses"))
+        self.assertEqual(extract.CONTENT_DIR, str(script_dir.parent / "packages/admin/src/content/en/courses"))
 
     def test_argument_parsing_and_exclusive_modes(self):
         parser = extract.build_parser()
@@ -122,15 +132,17 @@ class ExtractTests(unittest.TestCase):
             api.assert_not_called()
             self.assertIn("System Role:", stdout.getvalue())
             self.assertIn("Example slide", stdout.getvalue())
-            self.assertIn('title="GAME: \\"', stdout.getvalue())
             prompt = stdout.getvalue()
-            self.assertIn('{% activity contextForAI=', prompt)
-            self.assertIn('{% textInput label="Because" /%}', prompt)
-            self.assertIn('strictly and exclusively', prompt)
-            self.assertIn('left-hand element is in the first', prompt)
-            self.assertIn('never put contextForAI on textInput', prompt)
-            self.assertIn('omit `cover=true` when the slideshow already has an opening title slide', prompt)
-            self.assertNotIn('{% textInput label="..." contextForAI=', prompt)
+            self.assertIn("escape each inner quote", prompt)
+            self.assertIn("preserve left-to-right visual order", prompt)
+            self.assertIn("underscore blanks and drawn lines or boxes", prompt)
+            self.assertIn("Combine each sequence as one logical quiz", prompt)
+            self.assertIn("quiz option prefixes and supportive feedback in Rule 8", prompt)
+            self.assertIn("splitting multi-blank sentences into separate prompt and input pairs", prompt)
+            self.assertNotIn("Rules 9, 10, or 12", prompt)
+            self.assertNotIn("contextForAI on textInput", prompt)
+            self.assertNotIn("{% activity", prompt)
+            self.assertNotIn("{% textInput", prompt)
             self.assertFalse((root / "content").exists())
             self.assertFalse((root / "assets").exists())
 
@@ -707,10 +719,8 @@ class ExtractTests(unittest.TestCase):
                 self.assertNotIn(name, prompt)
             self.assertIn(genuine, prompt)
             self.assertIn("sequential multiple-choice game or reflection slides", prompt)
-            self.assertIn("even without Answer slides", prompt)
-            self.assertIn("set `isCorrect=true` on every option", prompt)
-            self.assertIn("brief supportive `explanation` in the slide's language", prompt)
-            self.assertIn("DO NOT wrap `{% quiz %}` inside a `{% slide %}`", prompt)
+            self.assertIn("Combine each sequence as one logical quiz", prompt)
+            self.assertNotIn("{% quiz", prompt)
 
     def test_postprocessing_normalizes_nonbreaking_spaces_and_entities(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -789,6 +799,12 @@ class ExtractTests(unittest.TestCase):
             )
             picture_name = picture.name.replace(" ", "_")
             picture._element.xpath(".//p:cNvPr")[0].set("descr", "24680")
+            corner_pictogram = slide.shapes.add_picture(
+                image, Inches(8.5), Inches(0.6), Inches(1), Inches(1)
+            )
+            corner_pictogram._element.xpath(".//p:cNvPr")[0].set(
+                "descr", "13579\ncorner pictogram"
+            )
             presentation.save(pptx_path)
 
             image_dir = root / "images" / "1"
@@ -810,8 +826,10 @@ class ExtractTests(unittest.TestCase):
                 r'Arasaac: \[ID: 16885, Alt: "raise hand"\]',
             )
             self.assertIn(f'Arasaac: [ID: 24680, Alt: "{picture_name}"]', data)
-            self.assertIn("required `#<ID>` shortcut", prompt)
-            self.assertIn("required `alt` attribute", prompt)
+            self.assertIn(
+                'Arasaac: [ID: 13579, Alt: "corner pictogram"]',
+                data,
+            )
             self.assertFalse(image_dir.exists())
 
     def test_regular_image_descr_is_alt_text_and_missing_descr_is_empty(self):

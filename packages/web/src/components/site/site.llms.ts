@@ -14,7 +14,7 @@ function serializeAttribute(attribute: unknown): unknown {
 }
 
 export async function GET() {
-	const mdocFiles = import.meta.glob('/../admin/src/content/**/*.mdoc', {
+	const mdocFiles = import.meta.glob('/../admin/src/content/en/**/*.mdoc', {
 		query: '?raw',
 		import: 'default',
 		eager: true,
@@ -22,45 +22,51 @@ export async function GET() {
 
 	const bestExamples: Record<string, { attrCount: number; rawSnippet: string }> = {};
 
-	for (const rawContent of Object.values(mdocFiles)) {
+	for (const [, rawContent] of Object.entries(mdocFiles).sort(([a], [b]) => a.localeCompare(b))) {
 		const ast = Markdoc.parse(rawContent);
-		const textLines = rawContent.split('\n');
+		const textLines = rawContent.split(/\r?\n/);
 
 		for (const node of ast.walk()) {
-			if (
-				node.type === 'tag' &&
-				typeof node.tag === 'string' &&
-				tagAttributes[node.tag as keyof typeof tagAttributes]
-			) {
-				const attrCount = Object.keys(node.attributes).length;
-				const currentBest = bestExamples[node.tag]?.attrCount ?? -1;
+			if (node.type !== 'tag' || typeof node.tag !== 'string') continue;
 
-				if (attrCount > currentBest) {
-					const isBlock = node.children && node.children.length > 0;
-					let endLine = node.lines[1];
+			const tagConfig = tagAttributes[node.tag as keyof typeof tagAttributes];
+			if (!tagConfig) continue;
 
-					if (isBlock) {
-						let depth = 0;
-						const openRegex = new RegExp(`\\{%\\s*${node.tag}\\b`);
-						const closeRegex = new RegExp(`\\{%\\s*/${node.tag}\\s*%\\}`);
+			const allowedAttrs = 'attributes' in tagConfig && tagConfig.attributes
+				? Object.keys(tagConfig.attributes)
+				: [];
+			const nodeAttrKeys = Object.keys(node.attributes);
 
-						for (let i = node.lines[0]; i < textLines.length; i++) {
-							if (openRegex.test(textLines[i])) depth++;
-							if (closeRegex.test(textLines[i])) depth--;
+			// Skip examples carrying unknown or deprecated attributes (e.g. legacy contextForAI on textInput)
+			if (!nodeAttrKeys.every((key) => allowedAttrs.includes(key))) continue;
 
-							if (depth === 0) {
-								endLine = i + 1;
-								break;
-							}
-						}
+			const attrCount = nodeAttrKeys.length;
+			const currentBest = bestExamples[node.tag]?.attrCount ?? -1;
+			if (attrCount <= currentBest) continue;
+
+			const isBlock = node.children && node.children.length > 0;
+			let endLine = node.lines[1];
+
+			if (isBlock) {
+				let depth = 0;
+				const openRegex = new RegExp(`\\{%\\s*${node.tag}\\b`, 'g');
+				const closeRegex = new RegExp(`\\{%\\s*/${node.tag}\\s*%\\}`, 'g');
+
+				for (let i = node.lines[0]; i < textLines.length; i++) {
+					depth += textLines[i].match(openRegex)?.length ?? 0;
+					depth -= textLines[i].match(closeRegex)?.length ?? 0;
+
+					if (depth === 0) {
+						endLine = i + 1;
+						break;
 					}
-
-					bestExamples[node.tag] = {
-						attrCount,
-						rawSnippet: textLines.slice(node.lines[0], endLine).join('\n'),
-					};
 				}
 			}
+
+			bestExamples[node.tag] = {
+				attrCount,
+				rawSnippet: textLines.slice(node.lines[0], endLine).join('\n'),
+			};
 		}
 	}
 
@@ -74,23 +80,25 @@ export async function GET() {
 			: undefined,
 	}));
 
-	let markdownContent = `
-# AI4PID Markdoc Content Schema & System Prompt
+	let markdownContent = `# AI4PID Markdoc authoring guide
 
-You are an expert AI assistant tasked with converting raw educational content into our Markdoc (.mdoc) format with custom tags.
+Write standard Markdown in .mdoc files. The tag definitions below specify the
+available attributes, defaults, allowed children, and authoring context.
 
 ## 1. Custom Tags Schema
-Below is the JSON representation of all valid custom tags. You must strictly adhere to these definitions.
 
 \`\`\`json
 ${JSON.stringify(tagsSchema, null, 2)}
 \`\`\`
 
-## 2. Formatting Rules & Syntax Examples
-When generating content, use standard Markdown for basic text. For interactive components, use the custom tags below based on real production examples.
+## 2. Syntax Examples
+
+These snippets are extracted from real English content and validated against the schema above.
 `;
 
-	for (const [tag, example] of Object.entries(bestExamples)) {
+	for (const tag of Object.keys(tagAttributes)) {
+		const example = bestExamples[tag];
+		if (!example) continue;
 		markdownContent += `\n### \`${tag}\`\n`;
 		markdownContent += `\`\`\`mdoc\n${example.rawSnippet}\n\`\`\`\n`;
 	}
