@@ -37,7 +37,7 @@ test('push rejects dirty and behind template checkouts before creating a worktre
   assert.match(result.stderr, /clean/i);
   rmSync(path.join(f.templateCheckout, 'untracked.txt'));
 
-  put(f.upstream, 'shared.txt', 'new template main\n');
+  put(f.upstream, 'private/data.txt', 'new template main\n');
   commit(f.upstream, 'advance template main');
   publish(f);
   result = sync(f.project, 'push', '--branch', 'behind-template', '--worktree', path.join(f.dir, 'behind-worktree'));

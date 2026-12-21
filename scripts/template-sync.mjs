@@ -41,8 +41,8 @@ function gitTry(cwd, ...args) {
 
 /**
  * Ownership Resolution
- * Resolve each repository-relative path to one owner. Exact rules and examples
- * take precedence over directory prefixes; project prefixes win equal ties.
+ * Project-manifest rules take precedence; within the template manifest, exact
+ * rules and examples precede directory prefixes, with project winning ties.
  */
 function matchesPrefix(prefix, name) {
   const parts = prefix.slice(0, -1).split('/');
@@ -57,6 +57,8 @@ function prefixSpecificity(prefix) {
 }
 
 export function owner(manifest, name) {
+  if ((manifest.projectOverrides?.projectPaths ?? []).includes(name) ||
+      (manifest.projectOverrides?.projectPrefixes ?? []).some(prefix => matchesPrefix(prefix, name))) return 'project';
   if (name === projectManifestName) return 'project';
   if (manifest.examples.some(item => item.example === name)) return 'template';
   if (manifest.templatePaths.includes(name)) return 'template';
@@ -89,6 +91,8 @@ const validRelativePath = candidatePath => typeof candidatePath === 'string' && 
 const validPath = candidatePath => validRelativePath(candidatePath) && !candidatePath.includes('*');
 const validPrefix = candidatePrefix => validRelativePath(candidatePrefix) && candidatePrefix.endsWith('/') &&
   candidatePrefix.slice(0, -1).split('/').every(part => part.length > 0 && (!part.includes('*') || part === '*'));
+const validOptionalList = (value, validate) => value === undefined ||
+  Array.isArray(value) && value.every(validate) && new Set(value).size === value.length;
 const validBootstrap = entry => entry && Object.keys(entry).every(key => ['path', 'content'].includes(key)) &&
   validPath(entry.path) && typeof entry.content === 'string';
 const remoteUrlPattern = /^(?!-)(?:[A-Za-z][A-Za-z0-9+.-]*:\/\/(?:[^\s/@]+@)?(?:\[(?=[0-9A-Fa-f:.]*:)[0-9A-Fa-f:.]+\]|[^\s/\[\]:]+)(?::[0-9]+)?(?:\/[^\s]*)?|(?:[^\s@/:]+@)?[^\s/:]+:(?!\/\/)[^\s]+|\/[^\s]*|[A-Za-z]:[\\/][^\s]*)$/;
@@ -106,7 +110,8 @@ function validRemoteUrl(value) {
 export function parseManifest(data) {
   const manifest = JSON.parse(data);
   const keys = ['$schema', 'version', 'defaultOwner', 'siteConfigPath', 'templateUrl', 'templateReadme', 'templatePaths', 'templatePrefixes',
-    'projectPaths', 'projectPrefixes', 'projectBasenamePrefixes', 'examples', 'bootstrapFiles', 'features'];
+    'projectPaths', 'projectPrefixes', 'projectBasenamePrefixes', 'examples', 'bootstrapFiles', 'features',
+    'skipChecksPaths', 'skipChecksPrefixes'];
   if (manifest.version !== 1 || !['template', 'project'].includes(manifest.defaultOwner) ||
       Object.keys(manifest).some(key => !keys.includes(key)) || (manifest.$schema !== undefined && typeof manifest.$schema !== 'string') ||
       !['templatePaths', 'templatePrefixes', 'projectPaths', 'projectPrefixes', 'projectBasenamePrefixes', 'examples', 'bootstrapFiles'].every(key => Array.isArray(manifest[key]))) {
@@ -117,6 +122,7 @@ export function parseManifest(data) {
       (manifest.templateReadme !== undefined && (!validPath(manifest.templateReadme) || manifest.templateReadme.includes('/') || manifest.templateReadme.toLowerCase() === 'readme.md')) ||
       !manifest.templatePaths.every(validPath) || !manifest.templatePrefixes.every(validPrefix) ||
       !manifest.projectPaths.every(validPath) || !manifest.projectPrefixes.every(validPrefix) ||
+      !validOptionalList(manifest.skipChecksPaths, validPath) || !validOptionalList(manifest.skipChecksPrefixes, validPrefix) ||
       !manifest.projectBasenamePrefixes.every(prefix => typeof prefix === 'string' && prefix.length > 0 && !prefix.includes('/') && !prefix.includes('\\')) ||
       !manifest.examples.every(entry => entry && Object.keys(entry).every(key => ['source', 'example', 'feature', 'allowIdentical'].includes(key)) &&
         validPath(entry.source) && validPath(entry.example) && entry.source !== entry.example &&
@@ -139,17 +145,19 @@ export function mergeProjectManifest(manifest, data) {
   if (data === undefined) return manifest;
   const project = JSON.parse(data);
   if (!project || typeof project !== 'object' || Array.isArray(project) ||
-      Object.keys(project).some(key => !['$schema', 'projectPaths', 'projectPrefixes', 'bootstrapFiles'].includes(key)) ||
+      Object.keys(project).some(key => !['$schema', 'projectPaths', 'projectPrefixes', 'bootstrapFiles', 'skipChecksPaths', 'skipChecksPrefixes'].includes(key)) ||
       (project.$schema !== undefined && typeof project.$schema !== 'string') ||
       !Array.isArray(project.projectPaths) || !project.projectPaths.every(validPath) ||
       !Array.isArray(project.projectPrefixes) || !project.projectPrefixes.every(validPrefix) ||
+      !validOptionalList(project.skipChecksPaths, validPath) || !validOptionalList(project.skipChecksPrefixes, validPrefix) ||
       !Array.isArray(project.bootstrapFiles) || !project.bootstrapFiles.every(validBootstrap)) {
     throw new Error('Invalid project manifest');
   }
   return {
     ...manifest,
-    projectPaths: [...manifest.projectPaths, ...project.projectPaths],
-    projectPrefixes: [...manifest.projectPrefixes, ...project.projectPrefixes],
+    projectOverrides: { projectPaths: project.projectPaths, projectPrefixes: project.projectPrefixes },
+    skipChecksPaths: [...(manifest.skipChecksPaths ?? []), ...(project.skipChecksPaths ?? [])],
+    skipChecksPrefixes: [...(manifest.skipChecksPrefixes ?? []), ...(project.skipChecksPrefixes ?? [])],
     bootstrapFiles: [...manifest.bootstrapFiles, ...project.bootstrapFiles],
   };
 }
@@ -662,7 +670,7 @@ function implicitPruningIsUnsafe(cwd, manifest, features, plan) {
  * Parse the supported command options and provide a guided alternative using
  * only Node's built-in readline API. Wizard defaults mirror non-interactive use.
  */
-const usage = 'Usage: init [--url URL] [--features all|none|KEYS] [--without-features KEYS] [--no-examples] | pull [-y|--yes] [--branch NAME] [--no-apply] [--no-push-origin] | push [-y|--yes] [-m|--message TEXT] [--template-dir PATH] [--branch NAME] [--worktree PATH] [--no-publish] [--no-merge-template] [--no-push-origin] [--keep-worktree] | sync-base';
+const usage = 'Usage: init [--url URL] [--features all|none|KEYS] [--without-features KEYS] [--no-examples] | pull [-y|--yes] [--branch NAME] [--no-apply] [--no-push-origin] | push [-y|--yes] [-m|--message TEXT] [--include PATHS] [--skip-checks|--no-skip-checks] [--template-dir PATH] [--branch NAME] [--worktree PATH] [--no-publish] [--no-merge-template] [--no-push-origin] [--keep-worktree] | sync-base';
 
 export function parseArgs(args) {
   const command = args.shift();
@@ -670,28 +678,36 @@ export function parseArgs(args) {
   const knownOptions = new Set([
     '-m', '-y', '--url', '--branch', '--worktree', '--template-dir', '--features',
     '--without-features', '--message', '--no-examples', '--yes', '--no-apply',
-    '--no-publish', '--no-merge-template', '--no-push-origin', '--keep-worktree',
+    '--no-publish', '--no-merge-template', '--no-push-origin', '--keep-worktree', '--include', '--skip-checks', '--no-skip-checks',
   ]);
   while (args.length) {
     const argument = args.shift();
     const key = argument === '-m' ? '--message' : argument === '-y' ? '--yes' : argument;
-    if (['--no-examples', '--yes', '--no-apply', '--no-publish', '--no-merge-template', '--no-push-origin', '--keep-worktree'].includes(key)) {
+    if (['--no-examples', '--yes', '--no-apply', '--no-publish', '--no-merge-template', '--no-push-origin', '--keep-worktree', '--skip-checks', '--no-skip-checks'].includes(key)) {
       if (options[key]) throw new Error(`Invalid option: ${key}`);
       options[key] = true;
       continue;
     }
-    if (!['--url', '--branch', '--worktree', '--template-dir', '--features', '--without-features', '--message'].includes(key) ||
+    if (!['--url', '--branch', '--worktree', '--template-dir', '--features', '--without-features', '--message', '--include'].includes(key) ||
         !args.length || (key !== '--message' && args[0].startsWith('-')) ||
         (key === '--message' && (knownOptions.has(args[0]) || args[0].startsWith('--'))) ||
-        options[key] !== undefined || !args[0].trim()) {
+        (key !== '--include' && options[key] !== undefined) || !args[0].trim()) {
       throw new Error(`Invalid option: ${argument}`);
     }
-    options[key] = args.shift();
+    const value = args.shift();
+    if (key === '--include') {
+      const paths = value.split(',').map(name => name.trim());
+      if (paths.some(name => !validPath(name) || name.split('/').some(part => !part || part.toLowerCase() === '.git') ||
+          /^[A-Za-z]:/.test(name) || /[\x00-\x1f\x7f]/.test(name))) {
+        throw new Error(`Invalid --include path: ${value}`);
+      }
+      options[key] = [...new Set([...(options[key] ?? []), ...paths])];
+    } else options[key] = value;
   }
   const allowed = {
     init: ['--url', '--features', '--without-features', '--no-examples'],
     pull: ['--branch', '--yes', '--no-apply', '--no-push-origin'],
-    push: ['--branch', '--worktree', '--template-dir', '--message', '--yes', '--no-publish', '--no-merge-template', '--no-push-origin', '--keep-worktree'],
+    push: ['--branch', '--worktree', '--template-dir', '--message', '--yes', '--no-publish', '--no-merge-template', '--no-push-origin', '--keep-worktree', '--include', '--skip-checks', '--no-skip-checks'],
     'sync-base': [],
   };
   if (!allowed[command] || Object.keys(options).some(option => !allowed[command].includes(option))) throw new Error(usage);
@@ -701,10 +717,13 @@ export function parseArgs(args) {
   if (options['--no-publish'] && options['--no-merge-template']) {
     throw new Error('--no-publish cannot be combined with --no-merge-template');
   }
+  if (options['--skip-checks'] && options['--no-skip-checks']) {
+    throw new Error('--skip-checks cannot be combined with --no-skip-checks');
+  }
   return { command, options };
 }
 
-function templateCommitMessage(cwd, remoteRef, manifests, features, mappedReadme) {
+function templateCommitMessage(cwd, remoteRef, manifests, features, mappedReadme, includePaths) {
   const base = gitTry(cwd, 'merge-base', 'HEAD', remoteRef);
   if (base.status !== 0) {
     if (base.status === 1) return 'Sync template changes';
@@ -714,7 +733,7 @@ function templateCommitMessage(cwd, remoteRef, manifests, features, mappedReadme
   const subjects = new Set();
   for (const commit of commits) {
     const names = git(cwd, 'diff-tree', '--root', '-m', '--first-parent', '--no-commit-id', '--no-renames', '--name-only', '-r', '-z', commit).toString().split('\0').filter(Boolean);
-    if (names.some(name => (name === mappedReadme || (!mappedReadme || name !== 'README.md') &&
+    if (names.some(name => includePaths.has(name) || (name === mappedReadme || (!mappedReadme || name !== 'README.md') &&
         manifests.every(manifest => owner(manifest, name) === 'template')) &&
         !featureDisabled(manifests, features, name))) {
       subjects.add(git(cwd, 'show', '-s', '--format=%s', commit).toString().trim());
@@ -722,6 +741,45 @@ function templateCommitMessage(cwd, remoteRef, manifests, features, mappedReadme
   }
   if (!subjects.size) return 'Sync template changes';
   return subjects.size === 1 ? [...subjects][0] : `Sync template changes\n\n${[...subjects].map(subject => `- ${subject}`).join('\n')}`;
+}
+
+function addIncludedChanges(base, source, destination, changes, includePaths, mappedReadme) {
+  for (const name of includePaths) {
+    if (mappedReadme && name === 'README.md') {
+      throw new Error(`Cannot include README.md while it is mapped from ${mappedReadme}`);
+    }
+    if (name === mappedReadme) continue;
+    const previous = base.get(name), current = source.get(name), upstream = destination.get(name);
+    if (!previous && !current && !upstream) throw new Error(`Unsupported --include path (not a tracked file): ${name}`);
+    assertRegular(name, previous); assertRegular(name, current); assertRegular(name, upstream);
+    if (!same(current, upstream)) changes.set(name, current);
+  }
+}
+
+function checkPushUpstream(base, source, destination, manifests, features, mappedReadme, includePaths) {
+  const differences = [];
+  for (const upstreamName of new Set([...base.keys(), ...destination.keys()])) {
+    const name = mappedReadme && upstreamName === 'README.md' ? mappedReadme : upstreamName;
+    if (mappedReadme && upstreamName === mappedReadme) continue;
+    const included = includePaths.has(name);
+    if (!included && !(upstreamName === 'README.md' && mappedReadme) &&
+        (!manifests.every(manifest => owner(manifest, name) === 'template') || featureDisabled(manifests, features, name))) continue;
+    const previous = base.get(upstreamName), upstream = destination.get(upstreamName), current = source.get(name);
+    assertRegular(upstreamName, previous); assertRegular(upstreamName, upstream); assertRegular(name, current);
+    if (!same(previous, upstream) && !same(current, upstream)) differences.push(name);
+  }
+  if (differences.length) {
+    throw new Error(`Unpulled template/main changes differ from HEAD:\n${[...new Set(differences)].sort().join('\n')}\nRun npm run template:pull first.`);
+  }
+}
+
+function canSkipPushChecks(changes, manifests, mappedReadme) {
+  const paths = manifests.flatMap(manifest => manifest.skipChecksPaths ?? []);
+  const prefixes = manifests.flatMap(manifest => manifest.skipChecksPrefixes ?? []);
+  const allowed = name => paths.includes(name) || prefixes.some(prefix => matchesPrefix(prefix, name));
+  return changes.size > 0 && [...changes.keys()].every(name =>
+    allowed(name) && (!(mappedReadme && (name === 'README.md' || name === mappedReadme)) ||
+      allowed(name === 'README.md' ? mappedReadme : 'README.md')));
 }
 
 function verifySyncBase(baseTree, currentTree, upstreamTree, manifests, features, mappedReadme) {
@@ -745,18 +803,21 @@ function verifySyncBase(baseTree, currentTree, upstreamTree, manifests, features
   if (differences.length) throw new Error(`Template files differ from template/main; reconcile or pull before sync-base:\n${differences.sort().join('\n')}`);
 }
 
-function checkExamples(cwd, sourceTree, manifest, manifests, features) {
+function checkExamples(cwd, sourceTree, manifest, manifests, features, includePaths) {
   const projectEntry = sourceTree.get(projectManifestName);
   const project = projectEntry ? JSON.parse(readFileSync(safePath(cwd, projectManifestName), 'utf8')) : undefined;
-  const emptyProject = project && !project.projectPaths.length && !project.projectPrefixes.length && !project.bootstrapFiles.length;
-  const projectHashes = new Set([...sourceTree]
-    .filter(([name]) => !(name === projectManifestName && emptyProject) && owner(manifest, name) === 'project')
-    .map(([, entry]) => entry.hash));
+  const emptyProject = project && !project.projectPaths.length && !project.projectPrefixes.length && !project.bootstrapFiles.length &&
+    !(project.skipChecksPaths ?? []).length && !(project.skipChecksPrefixes ?? []).length;
+  const projectEntries = [...sourceTree]
+    .filter(([name]) => !(name === projectManifestName && emptyProject) && owner(manifest, name) === 'project');
   for (const { source, example, allowIdentical } of manifest.examples) {
     if (featureDisabled(manifests, features, source) || featureDisabled(manifests, features, example)) continue;
+    if (!includePaths.has(example) && !manifests.every(item => owner(item, example) === 'template')) continue;
     const entry = sourceTree.get(example);
     if (!entry) throw new Error(`Missing tracked example ${example}; run init, sanitize and commit it`);
-    if (allowIdentical !== true && projectHashes.has(entry.hash)) throw new Error(`Example ${example} matches project-owned content; sanitize before pushing`);
+    if (allowIdentical !== true && projectEntries.some(([name, projectEntry]) => name !== example && projectEntry.hash === entry.hash)) {
+      throw new Error(`Example ${example} matches project-owned content; sanitize before pushing`);
+    }
   }
 }
 
@@ -1394,6 +1455,31 @@ export async function main(argv = process.argv.slice(2), cwd = process.cwd(), st
     console.log(`Applied template updates to ${startingBranch}${options['--no-push-origin'] ? '.' : ' and pushed to origin.'}`);
     return;
   }
+  const source = tree(root, 'HEAD'), destination = tree(root, remoteRef);
+  const includePaths = new Set(options['--include'] ?? []);
+  const ancestor = gitTry(root, 'merge-base', '--is-ancestor', remoteRef, 'HEAD');
+  if (ancestor.status !== 0 && ancestor.status !== 1) {
+    throw new Error(`Cannot check template ancestry: ${ancestor.error?.message || ancestor.stderr.trim()}`);
+  }
+  let base = destination;
+  if (ancestor.status === 1) {
+    const mergeBase = gitTry(root, 'merge-base', 'HEAD', remoteRef);
+    if (mergeBase.status !== 0) throw new Error('No common ancestor with template/main; reconcile histories manually');
+    base = tree(root, mergeBase.stdout.trim());
+  }
+  const changes = prepareChanges(root, destination, destination, source, manifests, 'push', features, mappedReadme);
+  addIncludedChanges(base, source, destination, changes, includePaths, mappedReadme);
+  if (ancestor.status === 1) {
+    if (!changes.size) {
+      verifySyncBase(base, source, destination, manifests, features, mappedReadme);
+      if (!await confirm(streams.input, streams.output, 'Nothing to push. Record template/main as a merge parent?', true, options['--yes'])) {
+        throw new Error('Push cancelled; run npm run template:sync-base when ready.');
+      }
+      await recordSyncBase(root);
+      return;
+    }
+    checkPushUpstream(base, source, destination, manifests, features, mappedReadme, includePaths);
+  }
   const mergeTemplate = !options['--no-merge-template'] && !options['--no-publish'];
   const pushOrigin = mergeTemplate && !options['--no-push-origin'];
   let templateDir;
@@ -1410,30 +1496,37 @@ export async function main(argv = process.argv.slice(2), cwd = process.cwd(), st
   const fetchUrls = git(root, 'remote', 'get-url', '--all', 'template').toString().trim().split('\n');
   const pushUrls = git(root, 'remote', 'get-url', '--push', '--all', 'template').toString().trim().split('\n');
   if (fetchUrls.length !== 1 || pushUrls.length !== 1 || fetchUrls[0] !== pushUrls[0]) throw new Error('Template remote must have one identical fetch and push URL');
-  const source = tree(root, 'HEAD'), destination = tree(root, remoteRef);
-  checkExamples(root, source, manifest, manifests, features);
-  const changes = prepareChanges(root, destination, destination, source, manifests, 'push', features, mappedReadme);
-  const commitMessage = options['--message'] ?? templateCommitMessage(root, remoteRef, manifests, features, mappedReadme);
+  checkExamples(root, source, manifest, manifests, features, includePaths);
+  const commitMessage = options['--message'] ?? templateCommitMessage(root, remoteRef, manifests, features, mappedReadme, includePaths);
   run('git', ['worktree', 'add', '-b', branch, worktree, remoteRef], { cwd: root });
   console.log(`Worktree created at ${worktree}.`);
   applyChanges(worktree, changes);
   const worktreeManifest = manifestInWorktree(worktree);
-  bootstrap(worktree, worktreeManifest, true, await loadFeatures(worktree, worktreeManifest, true));
+  const worktreeExamples = worktreeManifest.examples.filter(({ example }) =>
+    includePaths.has(example) || manifests.every(item => owner(item, example) === 'template'));
+  bootstrap(worktree, { ...worktreeManifest, examples: worktreeExamples }, true, await loadFeatures(worktree, worktreeManifest, true));
   const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
   const npmInvocation = args => process.platform === 'win32'
     ? [process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', ['npm', ...args].join(' ')]]
     : [npm, args];
-  for (const args of [['ci'], ['run', 'check'], ['run', 'web:build'], ['run', 'admin:build']]) {
-    const [command, commandArgs] = npmInvocation(args);
-    const env = args[0] === 'ci' && process.stdout.isTTY && process.env.TERM !== 'dumb'
-      ? { ...process.env, npm_config_loglevel: 'info' }
-      : process.env;
-    await runTransientStep(`npm ${args.join(' ')}`, command, commandArgs, { cwd: worktree, env });
+  const autoSkip = !options['--no-skip-checks'] && canSkipPushChecks(changes, manifests, mappedReadme);
+  if (options['--skip-checks'] || autoSkip) {
+    console.log(options['--skip-checks']
+      ? 'Skipping npm ci, check, web:build and admin:build (--skip-checks).'
+      : 'Skipping npm ci, check, web:build and admin:build: all pushed paths are whitelisted; use --no-skip-checks to run them.');
+  } else {
+    for (const args of [['ci'], ['run', 'check'], ['run', 'web:build'], ['run', 'admin:build']]) {
+      const [command, commandArgs] = npmInvocation(args);
+      const env = args[0] === 'ci' && process.stdout.isTTY && process.env.TERM !== 'dumb'
+        ? { ...process.env, npm_config_loglevel: 'info' }
+        : process.env;
+      await runTransientStep(`npm ${args.join(' ')}`, command, commandArgs, { cwd: worktree, env });
+    }
   }
   const after = git(worktree, 'diff', '--name-only', '-z').toString().split('\0').filter(Boolean);
   const staged = git(worktree, 'diff', '--cached', '--name-only', '-z').toString().split('\0').filter(Boolean);
   if (after.length || staged.some(name => !changes.has(name) ||
-      !(mappedReadme && (name === 'README.md' || name === mappedReadme)) &&
+      !includePaths.has(name) && !(mappedReadme && (name === 'README.md' || name === mappedReadme)) &&
       !manifests.every(manifest => owner(manifest, name) === 'template'))) throw new Error('Validation modified tracked files or staged unexpected paths; inspect worktree');
   if (!staged.length) throw new Error('No template changes to push');
   git(worktree, 'commit', '-m', commitMessage);

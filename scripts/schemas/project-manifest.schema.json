@@ -7,11 +7,19 @@
   "properties": {
     "$schema": { "type": "string", "description": "Relative path or URL of the JSON Schema used by editors." },
     "projectPaths": {
-      "description": "Exact repository-relative paths owned by this project.",
+      "description": "Exact repository-relative project-owned paths, overriding every template manifest ownership rule.",
       "type": "array", "items": { "$ref": "#/definitions/path" }, "uniqueItems": true
     },
     "projectPrefixes": {
-      "description": "Repository-relative project-owned directory prefixes ending in a slash; * matches one path segment.",
+      "description": "Project-owned directory prefixes overriding every template manifest ownership rule; * matches one segment.",
+      "type": "array", "items": { "$ref": "#/definitions/prefix" }, "uniqueItems": true
+    },
+    "skipChecksPaths": {
+      "description": "Exact paths eligible for automatic push check skipping, additive with template rules.",
+      "type": "array", "items": { "$ref": "#/definitions/path" }, "uniqueItems": true
+    },
+    "skipChecksPrefixes": {
+      "description": "Directory prefixes eligible for automatic push check skipping, additive with template rules.",
       "type": "array", "items": { "$ref": "#/definitions/prefix" }, "uniqueItems": true
     },
     "bootstrapFiles": {
