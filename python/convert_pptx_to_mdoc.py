@@ -758,7 +758,10 @@ def infer_unit_and_title(pptx_path, config):
         'Infer the unit and concise title from the filename and slide text below. '
         'Return strict JSON only: {"unit": "<dotted number or null>", '
         '"title": "<concise title or null>"}. Use JSON null for uncertain values; '
-        'do not guess. For example, Topic/TA 10 plus Step/Unit 2 means unit "10.2".\n'
+        'do not guess. For example, Topic/TA 10 plus Step/Unit 2 means unit "10.2". '
+        'Prefer the filename for the unit number, and take the title from the actual '
+        'unit heading in the slide text—do NOT copy generic topic, project, or series '
+        'labels from the filename (such as "AI-Assistant") unless the slide text has no title.\n'
         f"Filename: {json.dumps(filename, ensure_ascii=False)}\n"
         f"Slide text: {json.dumps(slide_text, ensure_ascii=False)}"
     )
