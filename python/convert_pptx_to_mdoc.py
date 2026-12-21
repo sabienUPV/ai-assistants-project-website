@@ -739,6 +739,12 @@ def get_full_slide_text(shape):
         return " ".join(p.text.strip() for p in shape.text_frame.paragraphs) + " "
     return ""
 
+def get_slide_lines(shape):
+    if getattr(shape, "shape_type", None) == MSO_SHAPE_TYPE.GROUP:
+        return [line for child in shape.shapes for line in get_slide_lines(child)]
+    if getattr(shape, "has_text_frame", False) and shape.has_text_frame:
+        return [p.text.strip() for p in shape.text_frame.paragraphs if p.text.strip()]
+    return []
 
 def infer_unit_and_title(pptx_path, config):
     filename = os.path.basename(pptx_path)
@@ -747,9 +753,10 @@ def infer_unit_and_title(pptx_path, config):
         slide_text = ""
         for slide in prs.slides:
             check_interrupted()
-            text = "".join(get_full_slide_text(shape) for shape in slide.shapes)
-            if not any(keyword.lower() in text.lower() for keyword in SKIP_SLIDE_KEYWORDS):
-                slide_text = text.strip()
+            flat_text = "".join(get_full_slide_text(shape) for shape in slide.shapes)
+            if not any(keyword.lower() in flat_text.lower() for keyword in SKIP_SLIDE_KEYWORDS):
+                lines = [line for shape in slide.shapes for line in get_slide_lines(shape)]
+                slide_text = "\n".join(lines)
                 break
     except Exception as error:
         raise RuntimeError(f"Error processing {filename}: {error}") from error
@@ -761,7 +768,9 @@ def infer_unit_and_title(pptx_path, config):
         'do not guess. For example, Topic/TA 10 plus Step/Unit 2 means unit "10.2". '
         'Prefer the filename for the unit number, and take the title from the actual '
         'unit heading in the slide text—do NOT copy generic topic, project, or series '
-        'labels from the filename (such as "AI-Assistant") unless the slide text has no title.\n'
+        'labels from the filename (such as "AI-Assistant") unless the slide text has no title. '
+        'If the heading consists of a step label and a separate subtitle line (separated by \\n), '
+        'join them with " - " (e.g., "Discussion - Can I share it?").\n'
         f"Filename: {json.dumps(filename, ensure_ascii=False)}\n"
         f"Slide text: {json.dumps(slide_text, ensure_ascii=False)}"
     )
