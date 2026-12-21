@@ -3,9 +3,11 @@ import { markdocTagAttributes } from '@markdoc-tags';
 import { siteMarkdocTagAttributes } from '@site-markdoc-tags';
 import { siteConfig } from '@site-config';
 
-const tagAttributes = siteConfig.features.arasaac
-	? { ...markdocTagAttributes, ...siteMarkdocTagAttributes }
-	: markdocTagAttributes;
+const siteTagAttributes = Object.fromEntries(
+	Object.entries(siteMarkdocTagAttributes).filter(([tag]) =>
+		siteConfig.features.arasaac || tag !== 'arasaac'),
+) as Partial<typeof siteMarkdocTagAttributes>;
+const tagAttributes = { ...markdocTagAttributes, ...siteTagAttributes };
 
 function serializeAttribute(attribute: unknown): unknown {
 	if (typeof attribute !== 'object' || attribute === null) return attribute;
@@ -37,7 +39,6 @@ export async function GET() {
 				: [];
 			const nodeAttrKeys = Object.keys(node.attributes);
 
-			// Skip examples carrying unknown or deprecated attributes (e.g. legacy contextForAI on textInput)
 			if (!nodeAttrKeys.every((key) => allowedAttrs.includes(key))) continue;
 
 			const attrCount = nodeAttrKeys.length;
@@ -80,7 +81,7 @@ export async function GET() {
 			: undefined,
 	}));
 
-	let markdownContent = `# AI4PID Markdoc authoring guide
+	let markdownContent = `# Markdoc authoring guide
 
 Write standard Markdown in .mdoc files. The tag definitions below specify the
 available attributes, defaults, allowed children, and authoring context.
@@ -90,20 +91,24 @@ available attributes, defaults, allowed children, and authoring context.
 \`\`\`json
 ${JSON.stringify(tagsSchema, null, 2)}
 \`\`\`
+`;
 
+	if (Object.keys(bestExamples).length > 0) {
+		markdownContent += `
 ## 2. Syntax Examples
 
 These snippets are extracted from real English content and validated against the schema above.
 `;
 
-	for (const tag of Object.keys(tagAttributes)) {
-		const example = bestExamples[tag];
-		if (!example) continue;
-		markdownContent += `\n### \`${tag}\`\n`;
-		markdownContent += `\`\`\`mdoc\n${example.rawSnippet}\n\`\`\`\n`;
+		for (const tag of Object.keys(tagAttributes)) {
+			const example = bestExamples[tag];
+			if (!example) continue;
+			markdownContent += `\n### \`${tag}\`\n`;
+			markdownContent += `\`\`\`mdoc\n${example.rawSnippet}\n\`\`\`\n`;
+		}
 	}
 
-	return new Response(markdownContent.trim(), {
+	return new Response(`${markdownContent.trim()}\n`, {
 		headers: { 'Content-Type': 'text/plain; charset=utf-8' },
 	});
 }
