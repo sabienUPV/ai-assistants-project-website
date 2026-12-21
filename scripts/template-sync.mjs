@@ -729,9 +729,25 @@ function templateCommitMessage(cwd, remoteRef, manifests, features, mappedReadme
     if (base.status === 1) return 'Sync template changes';
     throw new Error(`Cannot determine merge-base: ${base.error?.message || base.stderr.trim()}`);
   }
-  const commits = git(cwd, 'rev-list', '--reverse', '--no-merges', `${base.stdout.trim()}..HEAD`).toString().trim().split('\n').filter(Boolean);
-  const subjects = new Set();
+  const commits = git(cwd, 'rev-list', '--first-parent', `${base.stdout.trim()}..HEAD`).toString().trim().split('\n').filter(Boolean);
+  const relevantCommits = [];
   for (const commit of commits) {
+    const parent = gitTry(cwd, 'rev-parse', '--verify', `${commit}^1`);
+    if (parent.status !== 0) break;
+    const baseAncestor = gitTry(cwd, 'merge-base', '--is-ancestor', base.stdout.trim(), parent.stdout.trim());
+    if (baseAncestor.status === 1) break;
+    if (baseAncestor.status !== 0) {
+      throw new Error(`Cannot determine commit history: ${baseAncestor.error?.message || baseAncestor.stderr.trim()}`);
+    }
+    relevantCommits.push(commit);
+  }
+  relevantCommits.reverse();
+  const subjects = new Set();
+  const firstCommit = relevantCommits[0];
+  if (!firstCommit) return 'Sync template changes';
+  const firstParent = git(cwd, 'rev-parse', '--verify', `${firstCommit}^1`).toString().trim();
+  const subjectCommits = git(cwd, 'rev-list', '--reverse', '--no-merges', `${firstParent}..HEAD`).toString().trim().split('\n').filter(Boolean);
+  for (const commit of subjectCommits) {
     const names = git(cwd, 'diff-tree', '--root', '-m', '--first-parent', '--no-commit-id', '--no-renames', '--name-only', '-r', '-z', commit).toString().split('\0').filter(Boolean);
     if (names.some(name => includePaths.has(name) || (name === mappedReadme || (!mappedReadme || name !== 'README.md') &&
         manifests.every(manifest => owner(manifest, name) === 'template')) &&
@@ -773,9 +789,9 @@ function checkPushUpstream(base, source, destination, manifests, features, mappe
   }
 }
 
-function canSkipPushChecks(changes, manifests, mappedReadme) {
-  const paths = manifests.flatMap(manifest => manifest.skipChecksPaths ?? []);
-  const prefixes = manifests.flatMap(manifest => manifest.skipChecksPrefixes ?? []);
+function canSkipPushChecks(changes, manifest, mappedReadme) {
+  const paths = manifest.skipChecksPaths ?? [];
+  const prefixes = manifest.skipChecksPrefixes ?? [];
   const allowed = name => paths.includes(name) || prefixes.some(prefix => matchesPrefix(prefix, name));
   return changes.size > 0 && [...changes.keys()].every(name =>
     allowed(name) && (!(mappedReadme && (name === 'README.md' || name === mappedReadme)) ||
@@ -1469,6 +1485,7 @@ export async function main(argv = process.argv.slice(2), cwd = process.cwd(), st
   }
   const changes = prepareChanges(root, destination, destination, source, manifests, 'push', features, mappedReadme);
   addIncludedChanges(base, source, destination, changes, includePaths, mappedReadme);
+  if (ancestor.status === 0 && !changes.size) throw new Error('No template changes to push');
   if (ancestor.status === 1) {
     if (!changes.size) {
       verifySyncBase(base, source, destination, manifests, features, mappedReadme);
@@ -1502,14 +1519,13 @@ export async function main(argv = process.argv.slice(2), cwd = process.cwd(), st
   console.log(`Worktree created at ${worktree}.`);
   applyChanges(worktree, changes);
   const worktreeManifest = manifestInWorktree(worktree);
-  const worktreeExamples = worktreeManifest.examples.filter(({ example }) =>
-    includePaths.has(example) || manifests.every(item => owner(item, example) === 'template'));
+  const worktreeExamples = worktreeManifest.examples.filter(({ example }) => existsSync(safePath(worktree, example)));
   bootstrap(worktree, { ...worktreeManifest, examples: worktreeExamples }, true, await loadFeatures(worktree, worktreeManifest, true));
   const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
   const npmInvocation = args => process.platform === 'win32'
     ? [process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', ['npm', ...args].join(' ')]]
     : [npm, args];
-  const autoSkip = !options['--no-skip-checks'] && canSkipPushChecks(changes, manifests, mappedReadme);
+  const autoSkip = !options['--no-skip-checks'] && canSkipPushChecks(changes, manifest, mappedReadme);
   if (options['--skip-checks'] || autoSkip) {
     console.log(options['--skip-checks']
       ? 'Skipping npm ci, check, web:build and admin:build (--skip-checks).'

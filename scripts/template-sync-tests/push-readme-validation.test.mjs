@@ -100,6 +100,8 @@ test('push can publish a branch without merging template main', () => withFixtur
 test('push rejects a template checkout main that is ahead of origin before creating a worktree', () => withFixture(f => {
   put(f.templateCheckout, 'shared.txt', 'unpushed template change\n');
   commit(f.templateCheckout, 'unpushed template change');
+  put(f.project, 'shared.txt', 'local template improvement\n');
+  commit(f.project, 'local template improvement');
   const worktree = path.join(f.dir, 'should-not-exist');
   const result = sync(f.project, 'push', '--branch', 'rejected-ahead', '--worktree', worktree, '--no-push-origin');
   assert.notEqual(result.status, 0);

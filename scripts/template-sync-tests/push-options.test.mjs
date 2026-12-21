@@ -89,6 +89,33 @@ for (const [label, files, flags, skip] of [
   }));
 }
 
+test('push does not auto-skip checks using a whitelist removed from the current manifest', () => withFixture(f => {
+  const upstreamManifest = JSON.parse(readFileSync(path.join(f.upstream, 'template.manifest.json')));
+  upstreamManifest.skipChecksPrefixes = ['docs/'];
+  put(f.upstream, 'template.manifest.json', JSON.stringify(upstreamManifest));
+  put(f.upstream, 'docs/guide.md', 'template documentation\n');
+  commit(f.upstream, 'configure upstream checks whitelist');
+  publish(f);
+  git(f.project, 'pull', '--ff-only', 'template', 'main');
+
+  put(f.project, 'project.manifest.json', JSON.stringify({
+    projectPaths: ['template.manifest.json'], projectPrefixes: [], bootstrapFiles: [],
+  }));
+  const currentManifest = JSON.parse(readFileSync(path.join(f.project, 'template.manifest.json')));
+  currentManifest.skipChecksPrefixes = [];
+  put(f.project, 'template.manifest.json', JSON.stringify(currentManifest));
+  put(f.project, 'docs/guide.md', 'updated documentation\n');
+  commit(f.project, 'remove whitelist and update documentation');
+
+  const result = sync(f.project, 'push', '--no-publish', '--branch', 'removed-whitelist',
+    '--worktree', path.join(f.dir, 'removed-whitelist'));
+  assert.equal(result.status, 0, result.stderr);
+  assert.doesNotMatch(result.stdout, /Skipping npm ci/);
+  for (const command of ['npm ci', 'npm run check', 'npm run web:build', 'npm run admin:build']) {
+    assert.ok(result.stdout.includes(`Running ${command}`), result.stdout);
+  }
+}));
+
 for (const both of [false, true]) {
   test(`mapped README check skipping requires both paths whitelisted: ${both}`, () => withFixture(f => {
     setupReadme(f);
@@ -156,6 +183,24 @@ test('project-protected examples are not required or copied during an unrelated 
   const result = sync(f.project, 'push', '--no-publish', '--branch', 'protected-example', '--worktree', worktree);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(git(worktree, 'show', 'HEAD:site.config.example.ts').stdout, 'sanitized example\n');
+}));
+
+test('push bootstraps a missing project config from an existing project-owned example', () => withFixture(f => {
+  rmSync(path.join(f.upstream, 'site.config.ts'));
+  commit(f.upstream, 'remove template config source');
+  publish(f);
+  git(f.project, 'pull', '--ff-only', 'template', 'main');
+  put(f.project, 'project.manifest.json', JSON.stringify({
+    projectPaths: ['site.config.example.ts'], projectPrefixes: [], bootstrapFiles: [],
+  }));
+  put(f.project, 'shared.txt', 'local improvement\n');
+  commit(f.project, 'protect example and improve shared file');
+
+  const worktree = path.join(f.dir, 'bootstrap-example');
+  const result = sync(f.project, 'push', '--no-publish', '--branch', 'bootstrap-example', '--worktree', worktree);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /Created site\.config\.ts from site\.config\.example\.ts/);
+  assert.equal(readFileSync(path.join(worktree, 'site.config.ts'), 'utf8'), 'sanitized example\n');
 }));
 
 test('an explicitly included project-owned example is not compared against itself', () => withFixture(f => {
@@ -237,4 +282,13 @@ test('nothing to push accepts the sync-base offer without a TTY', () => withFixt
   const result = sync(f.project, 'push', '--no-publish', '--branch', 'non-tty');
   assert.equal(result.status, 0, result.stderr);
   assert.equal(git(f.project, 'rev-parse', 'HEAD^2').stdout.trim(), git(f.project, 'rev-parse', 'template/main').stdout.trim());
+}));
+
+test('no changes with template main already ancestral fails before creating a worktree or running checks', () => withFixture(f => {
+  const worktree = path.join(f.dir, 'empty-push');
+  const result = sync(f.project, 'push', '--no-publish', '--branch', 'empty-push', '--worktree', worktree);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /No template changes to push/);
+  assert.equal(existsSync(worktree), false);
+  assert.doesNotMatch(result.stdout, /Worktree created|Running npm/);
 }));
