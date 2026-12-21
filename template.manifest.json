@@ -115,7 +115,8 @@
     },
     {
       "source": "packages/web/src/components/site/site.llms.ts",
-      "example": "packages/web/src/components/site/site.llms.example.ts"
+      "example": "packages/web/src/components/site/site.llms.example.ts",
+      "allowIdentical": true
     },
     {
       "source": "packages/web/src/styles/_theme.scss",
