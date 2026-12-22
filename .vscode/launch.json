@@ -1,10 +1,15 @@
 {
   "version": "0.2.0",
   "configurations": [
+    // Note about Debug vs No debug for web:
+    // An issue when trying to print in Chrome (Ctrl+P) was found when running web in debug mode (the preview hangs forever).
+    // The issue seems to be related to the "js-debug-companion" extension for VSCode, which is used when running in debug mode.
+    // The issue was not found when running web in No debug mode.
+    // So, if you need to test printing in Chrome, run web in No debug mode.
     {
       "type": "node",
       "request": "launch",
-      "name": "🚀 Dev Web (Astro + Chrome)",
+      "name": "🚀 Dev Web (Debug)",
       "runtimeExecutable": "npm",
       "runtimeArgs": ["run", "dev", "-w", "@sabien-astro-template/web"],
       "console": "integratedTerminal",
@@ -18,21 +23,21 @@
     {
       "type": "node",
       "request": "launch",
-      "name": "🚀 Dev Admin (Astro)",
+      "name": "🚀 Dev Web (No debug)",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "dev", "-w", "@sabien-astro-template/admin", "--", "--port", "4322"],
+      "runtimeArgs": ["run", "dev", "-w", "@sabien-astro-template/web"],
       "console": "integratedTerminal",
       "restart": true,
       "serverReadyAction": {
         "pattern": "ready in|Local:",
         "action": "openExternally",
-        "uriFormat": "http://localhost:4322"
+        "uriFormat": "http://localhost:4321"
       }
     },
     {
       "type": "node",
       "request": "launch",
-      "name": "🚀 Dev Admin (Astro + Chrome)",
+      "name": "🚀 Dev Admin (Debug)",
       "runtimeExecutable": "npm",
       "runtimeArgs": ["run", "dev", "-w", "@sabien-astro-template/admin", "--", "--port", "4322"],
       "console": "integratedTerminal",
@@ -41,6 +46,20 @@
         "pattern": "ready in|Local:",
         "action": "startDebugging",
         "name": "🌐 Chrome Admin"
+      }
+    },
+    {
+      "type": "node",
+      "request": "launch",
+      "name": "🚀 Dev Admin (No debug)",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "dev", "-w", "@sabien-astro-template/admin", "--", "--port", "4322"],
+      "console": "integratedTerminal",
+      "restart": true,
+      "serverReadyAction": {
+        "pattern": "ready in|Local:",
+        "action": "openExternally",
+        "uriFormat": "http://localhost:4322"
       }
     },
     {
@@ -53,8 +72,8 @@
       "userDataDir": true,
       "port": 9222,
       "cascadeTerminateToConfigurations": [
-        "🚀 Dev Web (Astro + Chrome)",
-        "🚀 Dev Admin (Astro)"
+        "🚀 Dev Web (Debug)",
+        "🚀 Dev Admin (No debug)"
       ]
     },
     {
@@ -66,15 +85,26 @@
       "webRoot": "${workspaceFolder}/packages/admin",
       "userDataDir": true,
       "port": 9223,
-      "cascadeTerminateToConfigurations": ["🚀 Dev Admin (Astro + Chrome)"]
+      "cascadeTerminateToConfigurations": ["🚀 Dev Admin (Debug)"]
     }
   ],
   "compounds": [
     {
       "name": "🚀 Dev Full (Web + Admin)",
       "configurations": [
-        "🚀 Dev Web (Astro + Chrome)",
-        "🚀 Dev Admin (Astro)"
+        "🚀 Dev Web (No debug)",
+        "🚀 Dev Admin (No debug)"
+      ],
+      "stopAll": true
+    },
+    {
+      "name": "🚀 Dev Full (Web Debug + Admin)",
+      "configurations": [
+        "🚀 Dev Web (Debug)",
+        // IMPORTANT: Admin must be started in No debug mode here, otherwise it will fail to start because web and admin will try to share the Chrome profile (userDataDir) and fail to start the second Chrome instance.
+        // If userDataDir is set to different values for web and admin, then both can be started in debug mode, but then it won't work on WSL because Chrome in Windows will get a Linux path under WSL and, since it is not valid, it will fall back to a default profile that the "js-debug-companion" extension for VSCode creates under "%APPDATA%\Code\User\workspaceStorage\<workspace_id>\ms-vscode.js-debug-companion\.profile" for both web and admin, which will cause the same problem of sharing the same profile and failing to start the second Chrome instance.
+        // Technically if you ever work in a Windows-only environment (not recommended because tests take A LOT longer to run), or in a fully Linux environment, then you can set userDataDir to different values for web and admin and then both can be started in debug mode.
+        "🚀 Dev Admin (No debug)"
       ],
       "stopAll": true
     }
