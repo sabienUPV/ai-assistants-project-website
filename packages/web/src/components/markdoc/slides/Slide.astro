@@ -86,43 +86,51 @@ const imgCount = (html.match(/<img\b/gi) || []).length;
     box-sizing: border-box;
   }
 
-  /* Keep columns and interactive components in their existing grid layouts. */
-  :global(.markdoc-slide[data-img-count] .slide-content:has(> p:nth-last-child(2) > img:only-child):has(> p:last-child > img:only-child):not(:has(> :not(p, h1, h2, h3)))) {
+  /* Group adjacent image blocks without changing the layout of column grids. */
+  :global(.markdoc-slide[data-img-count]:not([data-img-count="1"]) :is(.slide-content, .markdoc-column):not(:has(> .markdoc-columns)):is(:has(> img + img, > img + p > img, > p > img + img), :has(> p > img):has(> p + img), :has(> p > img):has(> p + p > img))) {
     display: flex;
+    flex-direction: row;
     flex-wrap: wrap;
     justify-content: center;
     align-items: center;
+    align-content: center;
     gap: 1rem;
-    margin-inline: auto;
   }
 
   /* Match each image paragraph explicitly: nesting :has() inside :has() is invalid CSS. */
   :global(.markdoc-slide[data-img-count="4"] .slide-content:has(> p:nth-last-child(2) > img:only-child):has(> p:last-child > img:only-child):not(:has(> :not(p, h1, h2, h3))):has(> p:nth-of-type(1) > img:only-child):has(> p:nth-of-type(2) > img:only-child):has(> p:nth-of-type(3) > img:only-child):has(> p:nth-of-type(4) > img:only-child):not(:has(> p:nth-of-type(5)))) {
     max-width: 316px;
+    margin-inline: auto;
   }
 
   :global(.markdoc-slide[data-img-count="8"] .slide-content:has(> p:nth-last-child(2) > img:only-child):has(> p:last-child > img:only-child):not(:has(> :not(p, h1, h2, h3))):has(> p:nth-of-type(1) > img:only-child):has(> p:nth-of-type(2) > img:only-child):has(> p:nth-of-type(3) > img:only-child):has(> p:nth-of-type(4) > img:only-child):has(> p:nth-of-type(5) > img:only-child):has(> p:nth-of-type(6) > img:only-child):has(> p:nth-of-type(7) > img:only-child):has(> p:nth-of-type(8) > img:only-child):not(:has(> p:nth-of-type(9)))) {
     max-width: 648px;
+    margin-inline: auto;
   }
 
-  :global(.markdoc-slide[data-img-count] .slide-content:has(> p:nth-last-child(2) > img:only-child):has(> p:last-child > img:only-child):not(:has(> :not(p, h1, h2, h3))) > p:has(> img:only-child)) {
+  :global(.markdoc-slide[data-img-count]:not([data-img-count="1"]) :is(.slide-content, .markdoc-column):not(:has(> .markdoc-columns)):is(:has(> img + img, > img + p > img, > p > img + img), :has(> p > img):has(> p + img), :has(> p > img):has(> p + p > img)) > p:has(> img):not(:has(> :not(img)))) {
+    display: contents;
+  }
+
+  :global(.markdoc-slide[data-img-count]:not([data-img-count="1"]) :is(.slide-content, .markdoc-column):not(:has(> .markdoc-columns)):is(:has(> img + img, > img + p > img, > p > img + img), :has(> p > img):has(> p + img), :has(> p > img):has(> p + p > img)) > :not(img, p:has(> img):not(:has(> :not(img))))) {
+    flex: 0 0 100%;
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+
+  :global(.markdoc-slide[data-img-count]:not([data-img-count="1"]) :is(.slide-content, .markdoc-column):not(:has(> .markdoc-columns)):is(:has(> img + img, > img + p > img, > p > img + img), :has(> p > img):has(> p + img), :has(> p > img):has(> p + p > img)) > img),
+  :global(.markdoc-slide[data-img-count]:not([data-img-count="1"]) :is(.slide-content, .markdoc-column):not(:has(> .markdoc-columns)):is(:has(> img + img, > img + p > img, > p > img + img), :has(> p > img):has(> p + img), :has(> p > img):has(> p + p > img)) > p:has(> img):not(:has(> :not(img))) > img) {
+    display: block;
     flex: 0 1 min(150px, (100% - 1rem) / 2);
     min-width: 0;
+    height: auto;
     margin: 0;
   }
 
-  :global(.markdoc-slide[data-img-count="2"] .slide-content:has(> p:nth-last-child(2) > img:only-child):has(> p:last-child > img:only-child):not(:has(> :not(p, h1, h2, h3))) > p:has(> img:only-child)) {
+  :global(.markdoc-slide[data-img-count="2"]:not([data-img-count="1"]) :is(.slide-content, .markdoc-column):not(:has(> .markdoc-columns)):is(:has(> img + img, > img + p > img, > p > img + img), :has(> p > img):has(> p + img), :has(> p > img):has(> p + p > img)) > img),
+  :global(.markdoc-slide[data-img-count="2"]:not([data-img-count="1"]) :is(.slide-content, .markdoc-column):not(:has(> .markdoc-columns)):is(:has(> img + img, > img + p > img, > p > img + img), :has(> p > img):has(> p + img), :has(> p > img):has(> p + p > img)) > p:has(> img):not(:has(> :not(img))) > img) {
     flex-basis: min(200px, (100% - 1rem) / 2);
-  }
-
-  :global(.markdoc-slide[data-img-count] .slide-content:has(> p:nth-last-child(2) > img:only-child):has(> p:last-child > img:only-child):not(:has(> :not(p, h1, h2, h3))) > :not(p:has(> img:only-child))) {
-    flex-basis: 100%;
-  }
-
-  :global(.markdoc-slide[data-img-count] .slide-content:has(> p:nth-last-child(2) > img:only-child):has(> p:last-child > img:only-child):not(:has(> :not(p, h1, h2, h3))) > p:has(> img:only-child) > img) {
-    display: block;
-    max-width: 100%;
-    margin: 0 auto;
   }
 
   @media screen and (max-width: 649px) {
