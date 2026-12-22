@@ -1,0 +1,82 @@
+---
+unit: '10.7'
+title: 'Evaluation quiz - True or false?'
+---
+
+{% slideshow %}
+{% slide title="Evaluation quiz" %}
+**True or false?**
+
+{% arasaac id="16885" alt="raise hand" /%}
+{% /slide %}
+
+{% slide title="Instructions" %}
+This document is a quiz to use in class.
+
+It helps you check what you learned today.
+
+The questions speak directly to you.
+
+You can ask for help.
+
+This is not a test.
+
+We learn together.
+{% /slide %}
+
+{% slide title="Instructions" %}
+{% columns %}
+{% column %}
+Read each sentence.
+
+Is the sentence true?
+
+Press True.
+
+Is the sentence false?
+
+Press False.
+{% /column %}
+
+{% column %}
+{% arasaac id="34641" alt="correcto" /%}
+
+{% arasaac id="34639" alt="incorrecto" /%}
+{% /column %}
+{% /columns %}
+{% /slide %}
+
+{% quiz %}
+{% question
+   prompt="My phone can remind me to take my pill."
+   answers=[{text: "True", isCorrect: true}, {text: "False", isCorrect: false}] /%}
+
+{% question
+   prompt="AI assistants can help me write questions for my doctor."
+   answers=[{text: "True", isCorrect: true}, {text: "False", isCorrect: false}] /%}
+
+{% question
+   prompt="I should use an AI assistant to find my illness."
+   answers=[{text: "True", isCorrect: false}, {text: "False", isCorrect: true}] /%}
+
+{% question
+   prompt="The AI assistant says: stop your pill. I stop my pill."
+   answers=[{text: "True", isCorrect: false}, {text: "False", isCorrect: true}] /%}
+
+{% question
+   prompt="I need to tell the AI assistant my medicine name."
+   answers=[{text: "True", isCorrect: false}, {text: "False", isCorrect: true}] /%}
+
+{% question
+   prompt="The AI company can keep my messages."
+   answers=[{text: "True", isCorrect: true}, {text: "False", isCorrect: false}] /%}
+
+{% question
+   prompt="I feel sad. I can talk to a person I trust."
+   answers=[{text: "True", isCorrect: true}, {text: "False", isCorrect: false}] /%}
+
+{% question
+   prompt="An AI assistant knows me like a friend."
+   answers=[{text: "True", isCorrect: false}, {text: "False", isCorrect: true}] /%}
+{% /quiz %}
+{% /slideshow %}
