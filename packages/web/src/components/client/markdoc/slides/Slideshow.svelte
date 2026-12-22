@@ -224,6 +224,15 @@
     spacedColumns.clear();
   }
 
+  function getColumnContentHeight(col: HTMLElement): number {
+    const rects = Array.from(col.children).flatMap((c) =>
+      getComputedStyle(c).display === 'contents'
+        ? Array.from(c.children, (g) => g.getBoundingClientRect())
+        : [c.getBoundingClientRect()],
+    ).filter((r) => r.height > 0);
+    return rects.length ? Math.max(...rects.map((r) => r.bottom)) - Math.min(...rects.map((r) => r.top)) : 0;
+  }
+
   function spaceTextAlongsideImages() {
     const slide = container.querySelector('.slide-visible');
     if (!slide) return;
@@ -255,7 +264,7 @@
       if (gaps <= 0) continue;
 
       // Only use space already occupied by the taller image column.
-      const extraSpacing = Math.min(24, Math.max(0, (imageRect.height - textRect.height) / gaps));
+      const extraSpacing = Math.min(24, Math.max(0, (getColumnContentHeight(imageColumn) - getColumnContentHeight(textColumn)) / gaps));
       if (extraSpacing > 0) {
         textColumn.style.setProperty('--slide-extra-spacing', `${extraSpacing}px`);
         if (isList) textColumn.classList.add('slide-spaced-list');
@@ -748,11 +757,15 @@
       }
 
       :global(.markdoc-slide[data-img-count] .slide-content img:not(.cropped-image, .question-image, .answer-image)) {
-        width: min(100%, var(--slide-image-width));
+        width: auto;
         max-width: min(100%, var(--slide-image-width));
         max-height: var(--slide-image-height);
         object-fit: contain;
         margin-block: clamp(0.25rem, 1dvh, 0.75rem);
+      }
+
+      :global(.markdoc-slide[data-img-count] .slide-content img:is([src$=".svg"], [src*=".svg?"]):not(.cropped-image, .question-image, .answer-image)) {
+        width: min(100%, var(--slide-image-width));
       }
 
       :global(.markdoc-slide .slide-content .crop-wrapper) {

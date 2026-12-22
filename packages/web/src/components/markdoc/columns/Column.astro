@@ -1,6 +1,9 @@
-<div class="markdoc-column">
-  <slot />
-</div>
+---
+const html = await Astro.slots.render('default');
+const imgCount = (html.match(/<img\b/gi) || []).length;
+---
+
+<div class="markdoc-column" data-img-count={imgCount} set:html={html} />
 
 <style>
   .markdoc-column {
