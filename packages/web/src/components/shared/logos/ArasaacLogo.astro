@@ -24,6 +24,9 @@ const { t } = Astro.locals;
   src={logo}
   alt="ARASAAC"
   height={height}
+  densities={[1, 2, 3]}
+  quality="high"
+  format="webp"
   class="logo"
   loading={loading || "lazy"}
   decoding={loading === "eager" ? "sync" : "async"}
@@ -39,15 +42,13 @@ const { t } = Astro.locals;
 <style>
   .logo {
     /* Allow the height to shrink if the width requires it */
-    height: auto; 
-    /* Maximum height */
-    max-height: var(--arasaac-logo-height, 60px);
+    height: auto;
     /* Prevent overflow on small mobile screens */
-    max-width: 100%; 
+    max-width: 100%;
     /* If there is extra space, keep the original aspect ratio */
-    width: auto; 
+    width: auto;
     /* Preserve proportions without distortion */
-    object-fit: contain; 
+    object-fit: contain;
   }
 
   .copyright-notice {
