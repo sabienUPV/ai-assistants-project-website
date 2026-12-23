@@ -42,7 +42,16 @@ Drucke diese Karten für eine Gruppenaktivität aus und schneide sie aus.
 {% /columns %}
 {% /slide %}
 {% quiz cover=false %}
-{% question prompt="Was prüft die Kursmetadaten?" answers=[{text: "Das gemeinsame Schema", isCorrect: true, explanation: "Die Sammlung verwendet das gemeinsame Kursschema."}, {text: "Der Videoplayer", isCorrect: false}] /%}
+{% question %}
+Was prüft die Kursmetadaten?
+
+{% answer isCorrect=true explanation="Die Sammlung verwendet das gemeinsame Kursschema." %}
+Das gemeinsame Schema
+{% /answer %}
+{% answer isCorrect=false %}
+Der Videoplayer
+{% /answer %}
+{% /question %}
 {% /quiz %}
 {% /slideshow %}
 

@@ -182,6 +182,10 @@ async function processNode(node: MarkdocNode, translate: TranslateUnit, options:
       && containsAnyLetterOrNumberRegex.test(node.attributes.label)) {
     node.attributes.label = await translate(node.attributes.label, 'Markdoc text input label');
   }
+  if (node.type === 'tag' && node.tag === 'answer' && typeof node.attributes.explanation === 'string'
+      && containsAnyLetterOrNumberRegex.test(node.attributes.explanation)) {
+    node.attributes.explanation = await translate(node.attributes.explanation, 'Markdoc quiz answer explanation');
+  }
 
   // First, check if the node is a safe block node (like a paragraph or heading) that can be translated as a whole
   if (isSafeMarkdownBlockNode(node)) {

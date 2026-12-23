@@ -787,6 +787,31 @@ Write your answer.
   assert(translatedLabels.includes('\nTranslated answer\n'), 'Activity content translated');
   assert.strictEqual(prompts.length, 2, 'The activity content and unprotected label are translated');
 
+  // Translate quiz answer explanations while preserving the wrapper structure.
+  const quizInput = path.join(testDir, 'quiz_en.mdoc');
+  const quizOutput = path.join(testDir, 'quiz_es.mdoc');
+  await fs.writeFile(quizInput, `{% question %}
+Pick one.
+
+{% answer isCorrect=true explanation="Because." %}
+First option
+{% /answer %}
+{% answer isCorrect=false %}
+Second option
+{% /answer %}
+{% /question %}
+`, 'utf-8');
+  globalThis.fetch = async () => new Response(JSON.stringify({ choices: [{ message: { content: 'Translated' } }] }));
+  try {
+    await processMarkdocDocument(quizInput, quizOutput, 'en', 'es');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  const translatedQuiz = await fs.readFile(quizOutput, 'utf-8');
+  assert(translatedQuiz.includes('{% answer isCorrect=true explanation="Translated" %}\nTranslated\n{% /answer %}'), 'Answer explanation and body translated');
+  assert(translatedQuiz.includes('{% answer isCorrect=false %}\nTranslated\n{% /answer %}'), 'Answer structure preserved');
+  assert(translatedQuiz.includes('{% question %}\nTranslated\n'), 'Question prompt translated');
+
   // Protected terms are ordered longest first without mutating project configuration.
   const originalTerms = [...protectedTerms];
   const requests: string[] = [];

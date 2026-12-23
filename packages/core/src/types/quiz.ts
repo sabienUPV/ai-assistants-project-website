@@ -1,14 +1,9 @@
 export type Answer = {
-  text: string;
   isCorrect: boolean;
   explanation?: string;
-  image?: string;
-  imageAlt?: string;
 }
 
+/** Data collected from the nested answer tags of a question at build time. */
 export type Question = {
-  prompt: string;
-  image?: string;
-  imageAlt?: string;
   answers: Answer[];
 }

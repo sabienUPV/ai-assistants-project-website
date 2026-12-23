@@ -1,0 +1,16 @@
+---
+interface Props {
+  number: number;
+}
+
+const { number } = Astro.props;
+const contentId = `answer-${crypto.randomUUID()}`;
+---
+
+{/* The button covers the whole card: block content (paragraphs, columns) is not valid inside a <button>. */}
+{/* Styles and state are handled by Question.svelte */}
+<div class="answer-btn">
+  <button type="button" class="answer-select" aria-labelledby={contentId}></button>
+  <span class="answer-number" aria-hidden="true">{number})</span>
+  <div class="answer-content" id={contentId}><slot /></div>
+</div>

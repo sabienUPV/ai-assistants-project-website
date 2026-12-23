@@ -2,7 +2,6 @@
 import Slide from '@components/markdoc/slides/Slide.astro';
 import QuestionInteractive from '@components/client/markdoc/quiz/Question.svelte';
 import type { Question } from '@core-types/quiz';
-import { resolveAdminImageSrc } from '@utils/imageResolution';
 
 const { t } = Astro.locals;
 
@@ -13,24 +12,21 @@ const localizedTexts = {
   printAnswerNoExplanationLabel: t('quiz_print_answer_no_explanation_label'),
 }
 
-interface Props extends Question {};
+interface Props extends Question {
+  promptId: string;
+}
 
-const { prompt, image, imageAlt, answers } = Astro.props;
-const resolvedImage = await resolveAdminImageSrc(image);
-const resolvedAnswers = await Promise.all(answers.map(async (answer) => ({
-  ...answer,
-  image: await resolveAdminImageSrc(answer.image),
-})));
+const { answers, promptId } = Astro.props;
 ---
 
 {/* The slide starts locked until the question is answered */}
 <Slide title={"📝 " + t('quiz_question_label')} locked={true}>
   <QuestionInteractive
     client:load
-    prompt={prompt}
-    image={resolvedImage}
-    imageAlt={imageAlt}
-    answers={resolvedAnswers}
+    answers={answers}
+    promptId={promptId}
     localizedTexts={localizedTexts}
-  />
+  >
+    <slot />
+  </QuestionInteractive>
 </Slide>

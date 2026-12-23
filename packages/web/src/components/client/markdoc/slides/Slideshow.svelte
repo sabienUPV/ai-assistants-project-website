@@ -756,7 +756,7 @@
         --column-image-height: 21dvh;
       }
 
-      :global(.markdoc-slide[data-img-count] .slide-content img:not(.cropped-image, .question-image, .answer-image)) {
+      :global(.markdoc-slide[data-img-count] .slide-content img:not(.cropped-image)) {
         width: auto;
         max-width: min(100%, var(--slide-image-width));
         max-height: var(--slide-image-height);
@@ -764,7 +764,7 @@
         margin-block: clamp(0.25rem, 1dvh, 0.75rem);
       }
 
-      :global(.markdoc-slide[data-img-count] .slide-content img:is([src$=".svg"], [src*=".svg?"]):not(.cropped-image, .question-image, .answer-image)) {
+      :global(.markdoc-slide[data-img-count] .slide-content img:is([src$=".svg"], [src*=".svg?"]):not(.cropped-image)) {
         width: min(100%, var(--slide-image-width));
       }
 
@@ -785,19 +785,24 @@
         font-size: clamp(1.35rem, 2.3vw, 2.15rem);
       }
 
-      :global(.question-title) {
-        font-size: clamp(1.5rem, 2.5vw, 2.5rem);
-      }
-
-      :global(.question-prompt) {
+      :global(.slide-content .question-container .question-prompt) {
+        font-size: calc(clamp(1.5rem, 2.5vw, 2.5rem) * var(--ps));
         gap: clamp(0.5rem, 1.5dvh, 1rem);
         margin-bottom: clamp(0.75rem, 2dvh, 1.5rem);
       }
 
-      :global(.markdoc-slide[data-img-count] .slide-content .question-container .question-image) {
-        width: min(100%, 25dvh);
-        max-width: min(100%, 45dvh);
-        max-height: 42dvh;
+      :global(.slide-content .question-container :is(.question-prompt, .answer-content) :is(p, li)) {
+        font-size: inherit;
+      }
+
+      :global(.markdoc-slide[data-img-count] .slide-content .question-container .question-prompt img:not(.cropped-image, .flag-icon)) {
+        max-width: min(100%, calc(28dvh * var(--ps)));
+        max-height: calc(28dvh * var(--ps));
+      }
+
+      /* SVGs have no useful intrinsic size */
+      :global(.markdoc-slide[data-img-count] .slide-content .question-container .question-prompt img:is([src$=".svg"], [src*=".svg?"])) {
+        width: min(100%, calc(25dvh * var(--ps)));
       }
 
       :global(.buttons) {
@@ -814,9 +819,9 @@
         padding: clamp(0.6rem, 1.5dvh, 1.2rem) clamp(1rem, 2vw, 2rem);
       }
 
-      :global(.markdoc-slide[data-img-count] .slide-content .question-container .answer-image) {
-        max-width: min(100%, 14dvh);
-        max-height: 14dvh;
+      :global(.markdoc-slide[data-img-count] .slide-content .question-container .answer-content img:not(.cropped-image, .flag-icon)) {
+        max-width: min(100%, calc(14dvh * var(--ps)));
+        max-height: calc(14dvh * var(--ps));
       }
 
       :global(.quiz-results-container) {

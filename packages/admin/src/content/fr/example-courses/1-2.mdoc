@@ -42,7 +42,16 @@ Pour une activité de groupe, imprimez et découpez ces cartes.
 {% /columns %}
 {% /slide %}
 {% quiz cover=false %}
-{% question prompt="Qu'est-ce qui vérifie les métadonnées du cours ?" answers=[{text: "Le schéma partagé", isCorrect: true, explanation: "La collection utilise le schéma de cours partagé."}, {text: "Le lecteur vidéo", isCorrect: false}] /%}
+{% question %}
+Qu'est-ce qui vérifie les métadonnées du cours ?
+
+{% answer isCorrect=true explanation="La collection utilise le schéma de cours partagé." %}
+Le schéma partagé
+{% /answer %}
+{% answer isCorrect=false %}
+Le lecteur vidéo
+{% /answer %}
+{% /question %}
 {% /quiz %}
 {% /slideshow %}
 

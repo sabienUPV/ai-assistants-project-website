@@ -42,7 +42,16 @@ Per un'attività di gruppo, stampa e ritaglia queste schede.
 {% /columns %}
 {% /slide %}
 {% quiz cover=false %}
-{% question prompt="Che cosa verifica i metadati del corso?" answers=[{text: "Lo schema condiviso", isCorrect: true, explanation: "La raccolta usa lo schema condiviso del corso."}, {text: "Il lettore video", isCorrect: false}] /%}
+{% question %}
+Che cosa verifica i metadati del corso?
+
+{% answer isCorrect=true explanation="La raccolta usa lo schema condiviso del corso." %}
+Lo schema condiviso
+{% /answer %}
+{% answer isCorrect=false %}
+Il lettore video
+{% /answer %}
+{% /question %}
 {% /quiz %}
 {% /slideshow %}
 

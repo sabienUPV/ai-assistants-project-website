@@ -42,7 +42,16 @@ Za grupnu aktivnost ispišite i izrežite ove kartice.
 {% /columns %}
 {% /slide %}
 {% quiz cover=false %}
-{% question prompt="Što provjerava metapodatke tečaja?" answers=[{text: "Zajednička shema", isCorrect: true, explanation: "Zbirka koristi zajedničku shemu tečaja."}, {text: "Videoreproduktor", isCorrect: false}] /%}
+{% question %}
+Što provjerava metapodatke tečaja?
+
+{% answer isCorrect=true explanation="Zbirka koristi zajedničku shemu tečaja." %}
+Zajednička shema
+{% /answer %}
+{% answer isCorrect=false %}
+Videoreproduktor
+{% /answer %}
+{% /question %}
 {% /quiz %}
 {% /slideshow %}
 

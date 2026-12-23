@@ -42,7 +42,16 @@ Para una actividad en clase, imprime y recorta estas tarjetas.
 {% /columns %}
 {% /slide %}
 {% quiz cover=false %}
-{% question prompt="¿Qué valida los metadatos del curso?" answers=[{text: "El esquema compartido", isCorrect: true, explanation: "La colección utiliza el esquema compartido del curso."}, {text: "El reproductor de vídeo", isCorrect: false}] /%}
+{% question %}
+¿Qué valida los metadatos del curso?
+
+{% answer isCorrect=true explanation="La colección utiliza el esquema compartido del curso." %}
+El esquema compartido
+{% /answer %}
+{% answer isCorrect=false %}
+El reproductor de vídeo
+{% /answer %}
+{% /question %}
 {% /quiz %}
 {% /slideshow %}
 

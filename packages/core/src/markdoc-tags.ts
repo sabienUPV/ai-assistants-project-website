@@ -2,7 +2,7 @@ import { component, Markdoc, type AstroMarkdocConfig } from "@astrojs/markdoc/co
 import type { SchemaAttribute } from "@markdoc/markdoc";
 import { slideAlignValues, type SlideSchema } from "./schemas/slide.ts";
 import type { ImageContainerSchema } from "./schemas/image.ts";
-import type { Question } from "@core-types/quiz";
+import type { Answer } from "@core-types/quiz";
 import type { MatchingGameSchema, OrderGameSchema } from "@schemas/games";
 import type { ActivitySchema, DecisionButtonSchema, FlagSchema, TextInputSchema, YouTubeVideoSchema } from "@schemas/common";
 
@@ -100,7 +100,7 @@ export const markdocTagAttributes = {
   },
   quiz: {
     description: "Render a quiz component with the provided questions.",
-    contextForLLM: "Place quizzes directly inside a slideshow, not inside a slide. Use one quiz for consecutive evaluation question/answer slides and sequential multiple-choice or reflection questions. Omit cover=true when the slideshow already has an opening title slide. For open-ended, no-wrong-answer sequences, strip A)/B)-style prefixes when appropriate, set isCorrect=true on every option, and give each a brief supportive explanation in the content language. Map each question's main illustration, excluding header logos, to image. Only set answers[].image when every option has a matching choice pictogram; never attach an Answer-slide image to only one option.",
+    contextForLLM: "Place quizzes directly inside a slideshow, not inside a slide. Use one quiz for consecutive evaluation question/answer slides and sequential multiple-choice or reflection questions. Omit cover=true when the slideshow already has an opening title slide. For open-ended, no-wrong-answer sequences, strip A)/B)-style prefixes when appropriate, set isCorrect=true on every option, and give each a brief supportive explanation in the content language. Write each question as a question tag wrapping its prompt content and one answer tag per option. Put each question's main illustration, excluding header logos, inside the question body before the answer tags. Only add images or pictograms inside answer tags when every option has a matching one; never attach an Answer-slide image to only one option.",
     children: ['tag'],
     allowedChildren: ['question'],
     attributes: {
@@ -112,28 +112,26 @@ export const markdocTagAttributes = {
     },
   },
   question: {
-    description: "Define a single question for a quiz component.",
-    contextForLLM: "For sequential 'Question N' or 'True or False N' and 'Answer N' slides, combine each pair into one question inside a quiz block placed directly inside slideshow (not inside a slide tag). Use image for the question's main illustration and set isCorrect according to the answer slide. Never attach an image from an 'Answer N' slide to only one answer choice, because that reveals the correct answer before the learner clicks. Only set answers[].image when every option has a corresponding choice pictogram, such as using the shared True and False icons from the instructions slide for every option with that text; otherwise omit answers[].image for all options. Put any extra feedback in the correct answer's explanation.",
+    description: "Define a single question for a quiz component. Wraps the prompt content followed by its answer tags.",
+    contextForLLM: "Write the prompt as normal Markdown inside the question tag, then add one answer tag per option as a direct child. The prompt Markdown and media (images, pictograms, imageContainer, columns) live alongside the answer blocks. Use **bold** for Easy Read emphasis in prompts and answers. Put every opening and closing question and answer tag on its own line, and never nest answer tags inside columns or other tags. Syntax:\n{% question %}\nWhat do you take to the **pharmacy**?\n\n{% answer isCorrect=true explanation=\"The pharmacist needs it.\" %}\nMy **prescription**\n{% /answer %}\n{% answer isCorrect=false %}\nMy television\n{% /answer %}\n{% /question %}\nFor sequential 'Question N' or 'True or False N' and 'Answer N' slides, combine each pair into one question inside a quiz block placed directly inside slideshow (not inside a slide tag). Set isCorrect according to the answer slide. Never add an image from an 'Answer N' slide to only one answer, because that reveals the correct answer before the learner clicks. Only add images or pictograms to answers when every option has a corresponding one, such as the shared True and False icons from the instructions slide. Put any extra feedback in the correct answer's explanation.",
+    selfClosing: false,
+    allowedChildren: ['answer'],
+  },
+  answer: {
+    description: "Define one answer option. Use only as a direct child of a question tag.",
+    contextForLLM: "Write the option as Markdown inside the tag, with the opening and closing tags on their own lines. The body may contain **bold** text, images, pictograms, and columns. Set isCorrect=true for every correct option; for open-ended questions with no wrong answer, set it on every option. explanation is plain text without Markdown, shown as feedback after the learner chooses.",
+    selfClosing: false,
     attributes: {
-      prompt: {
+      isCorrect: {
+        type: Boolean,
+        default: false,
+        description: "Whether choosing this option counts as a correct answer.",
+      },
+      explanation: {
         type: String,
-        required: true,
-        description: "The question text.",
+        description: "Plain-text feedback for this option.",
       },
-      answers: {
-        type: Array,
-        required: true,
-        description: "The possible answers to the question.",
-      },
-      image: {
-        type: String,
-        description: "Optional illustration path displayed with the question prompt.",
-      },
-      imageAlt: {
-        type: String,
-        description: "Alternative text for the question illustration.",
-      },
-    } satisfies TagAttributes<Question>,
+    } satisfies TagAttributes<Answer>,
   },
   youtubeVideo: {
     description: "Insert a YouTube video into the content.",
@@ -339,6 +337,50 @@ export function getMarkdocTags(fromProject: Project = 'web'): AstroMarkdocConfig
     question: {
       ...markdocTagAttributes.question,
       render: component(getPathPrefixAcrossProjects(fromProject, 'web') + 'src/components/markdoc/quiz/Question.astro'),
+      validate(node) {
+        const directAnswers = node.children.filter(isAnswerTag).length;
+        const allAnswers = [...node.walk()].filter(isAnswerTag).length;
+        if (directAnswers > 0 && directAnswers === allAnswers) return [];
+        return [{
+          id: 'invalid-question-answers',
+          level: 'error',
+          message: 'A question needs at least one answer tag, and every answer tag must be a direct child of the question, with its opening and closing tags on their own lines.',
+        }];
+      },
+      transform(node, config) {
+        const promptId = `question-${crypto.randomUUID()}`;
+        const answerNodes = node.children.filter(isAnswerTag);
+        const answers: Answer[] = answerNodes.map((answer) => {
+          const { isCorrect, explanation } = answer.transformAttributes(config);
+          return { isCorrect: isCorrect === true, explanation };
+        });
+
+        // NOTE: config.tags.<tag>.render is used instead of this.render (see the imageContainer workaround above).
+        return new Markdoc.Tag(
+          config.tags?.question?.render,
+          { answers, promptId },
+          [
+            new Markdoc.Tag(
+              'div',
+              { class: 'question-prompt', id: promptId },
+              node.children.filter((child) => !isAnswerTag(child)).flatMap((child) => Markdoc.transform(child, config)),
+            ),
+            new Markdoc.Tag(
+              'div',
+              { class: 'buttons' },
+              answerNodes.map((answer, index) => new Markdoc.Tag(
+                config.tags?.answer?.render,
+                { number: index + 1 },
+                answer.transformChildren(config),
+              )),
+            ),
+          ],
+        );
+      },
+    },
+    answer: {
+      ...markdocTagAttributes.answer,
+      render: component(getPathPrefixAcrossProjects(fromProject, 'web') + 'src/components/markdoc/quiz/Answer.astro'),
     },
     youtubeVideo: {
       ...markdocTagAttributes.youtubeVideo,
@@ -369,6 +411,10 @@ export function getMarkdocTags(fromProject: Project = 'web'): AstroMarkdocConfig
       render: component(getPathPrefixAcrossProjects(fromProject, 'web') + 'src/components/markdoc/shared/Flashcard.astro'),
     },
   } satisfies AstroMarkdocConfig['tags'] & MarkdocTagsFromAttributes;
+}
+
+function isAnswerTag(node: { type: string; tag?: string }): boolean {
+  return node.type === 'tag' && node.tag === 'answer';
 }
 
 /**
