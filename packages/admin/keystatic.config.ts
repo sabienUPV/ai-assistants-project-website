@@ -12,7 +12,7 @@ import type { ImageContainerSchema } from '@schemas/image';
 import type { MatchingGameSchema, OrderGameSchema } from '@schemas/games';
 import type { MatchingGamePair, OrderGameItem } from '@core-types/games';
 import type { Answer } from '@core-types/quiz';
-import type { ActivitySchema, DecisionButtonSchema, TextInputSchema } from '@schemas/common';
+import type { ActivitySchema, BibliographySchema, DecisionButtonSchema, TextInputSchema } from '@schemas/common';
 import { slugReservedKeywordsRegex, slugReservedKeywordsMessage, courseUnitRegex, courseUnitValidationMessage } from '@schemas/validation';
 
 // 1. CREATE THE MAPPED TYPE
@@ -610,6 +610,33 @@ const createComponents = (collectionName: string) => ({
         validation: { isRequired: true },
       }),
     } satisfies Record<keyof ActivitySchema, ComponentSchema>,
+  }),
+  bibliography: wrapper({
+    label: 'Bibliography',
+    description: markdocTagAttributes.bibliography.description,
+    schema: {
+      title: fields.text({
+        label: 'Title',
+        description: markdocTagAttributes.bibliography.attributes.title.description,
+      }),
+    } satisfies Record<keyof BibliographySchema, ComponentSchema>,
+    ContentView: (props) => {
+      const { title } = props.value || {};
+
+      return React.createElement(
+        'div',
+        { style: { border: '2px solid #e0e0e0', borderRadius: '8px', marginBottom: '16px', backgroundColor: '#fff', overflow: 'hidden' } },
+        React.createElement(
+          'div',
+          {
+            contentEditable: false,
+            style: { userSelect: 'none', backgroundColor: '#f0f9ff', padding: '12px', borderBottom: '1px solid #e0e0e0', fontWeight: 'bold', color: '#0284c7' },
+          },
+          title || 'Bibliography (default heading)'
+        ),
+        React.createElement('div', { style: { padding: '12px', overflowWrap: 'anywhere' } }, props.children)
+      );
+    }
   }),
   flashcard: wrapper({
     label: 'Flashcard',

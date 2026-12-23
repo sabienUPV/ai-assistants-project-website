@@ -187,6 +187,11 @@ async function processNode(node: MarkdocNode, translate: TranslateUnit, options:
     node.attributes.explanation = await translate(node.attributes.explanation, 'Markdoc quiz answer explanation');
   }
 
+  if (node.type === 'tag' && node.tag === 'bibliography' && typeof node.attributes.title === 'string'
+      && containsAnyLetterOrNumberRegex.test(node.attributes.title)) {
+    node.attributes.title = await translate(node.attributes.title, 'Markdoc bibliography title');
+  }
+
   // First, check if the node is a safe block node (like a paragraph or heading) that can be translated as a whole
   if (isSafeMarkdownBlockNode(node)) {
     await processSafeMarkdownBlockNode(node, translate);

@@ -9,6 +9,8 @@ import { fileURLToPath } from 'node:url';
 import { mock } from 'node:test';
 import { z } from 'astro/zod';
 import matter from 'gray-matter';
+import Markdoc from '@markdoc/markdoc';
+import { markdocTagAttributes } from '../src/markdoc-tags.js';
 import { parse as csvParse } from 'csv-parse/sync';
 import { stringify as csvStringify } from 'csv-stringify/sync';
 import { siteConfig } from '../src/site.config.js';
@@ -811,6 +813,39 @@ Second option
   assert(translatedQuiz.includes('{% answer isCorrect=true explanation="Translated" %}\nTranslated\n{% /answer %}'), 'Answer explanation and body translated');
   assert(translatedQuiz.includes('{% answer isCorrect=false %}\nTranslated\n{% /answer %}'), 'Answer structure preserved');
   assert(translatedQuiz.includes('{% question %}\nTranslated\n'), 'Question prompt translated');
+
+  // The bibliography tag validates standalone and nested, and only its optional title attribute is translated.
+  for (const source of [
+    '{% bibliography %}\n- Entry\n{% /bibliography %}\n',
+    '{% slideshow %}\n{% slide %}\n{% bibliography title="Reading" %}\n- Entry\n{% /bibliography %}\n{% /slide %}\n{% /slideshow %}\n',
+  ]) {
+    const { bibliography, slide, slideshow } = markdocTagAttributes;
+    const errors = Markdoc.validate(Markdoc.parse(source), {
+      tags: { bibliography, slide, slideshow },
+    });
+    assert.deepStrictEqual(errors, [], 'Bibliography validates without parent restrictions');
+  }
+
+  const bibliographyInput = path.join(testDir, 'bibliography_en.mdoc');
+  const bibliographyOutput = path.join(testDir, 'bibliography_es.mdoc');
+  await fs.writeFile(bibliographyInput, `{% bibliography title="Further reading" %}
+- [A title](https://example.org/work)
+{% /bibliography %}
+
+{% bibliography %}
+- Another entry
+{% /bibliography %}
+`, 'utf-8');
+  globalThis.fetch = async () => new Response(JSON.stringify({ choices: [{ message: { content: 'Translated' } }] }));
+  try {
+    await processMarkdocDocument(bibliographyInput, bibliographyOutput, 'en', 'es');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  const translatedBibliography = await fs.readFile(bibliographyOutput, 'utf-8');
+  assert(translatedBibliography.includes('{% bibliography title="Translated" %}'), 'Bibliography title translated');
+  assert(translatedBibliography.includes('[Translated](https://example.org/work)'), 'Bibliography link URL preserved');
+  assert(translatedBibliography.includes('{% bibliography %}'), 'No title is added when omitted');
 
   // Protected terms are ordered longest first without mutating project configuration.
   const originalTerms = [...protectedTerms];
