@@ -55,7 +55,8 @@
   });
 
   function handleClick(event: Event) {
-    const button = (event.target as Element).closest('.answer-select');
+    if (!(event.target instanceof Element)) return;
+    const button = event.target.closest('.answer-select');
     if (!button) return;
 
     const buttons = Array.from(container.querySelectorAll('.answer-select'));

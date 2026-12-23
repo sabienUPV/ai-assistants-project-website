@@ -381,6 +381,15 @@ export function getMarkdocTags(fromProject: Project = 'web'): AstroMarkdocConfig
     answer: {
       ...markdocTagAttributes.answer,
       render: component(getPathPrefixAcrossProjects(fromProject, 'web') + 'src/components/markdoc/quiz/Answer.astro'),
+      validate(_node, config) {
+        // Only the ancestor is checked here: `question` already rejects answers that are not its direct children.
+        if (config.validation?.parents?.some(isQuestionTag)) return [];
+        return [{
+          id: 'answer-outside-question',
+          level: 'error',
+          message: 'An answer tag can only be used inside a question tag.',
+        }];
+      },
     },
     youtubeVideo: {
       ...markdocTagAttributes.youtubeVideo,
@@ -415,6 +424,10 @@ export function getMarkdocTags(fromProject: Project = 'web'): AstroMarkdocConfig
 
 function isAnswerTag(node: { type: string; tag?: string }): boolean {
   return node.type === 'tag' && node.tag === 'answer';
+}
+
+function isQuestionTag(node: { type: string; tag?: string }): boolean {
+  return node.type === 'tag' && node.tag === 'question';
 }
 
 /**

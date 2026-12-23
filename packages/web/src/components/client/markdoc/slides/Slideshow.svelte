@@ -764,7 +764,8 @@
         margin-block: clamp(0.25rem, 1dvh, 0.75rem);
       }
 
-      :global(.markdoc-slide[data-img-count] .slide-content img:is([src$=".svg"], [src*=".svg?"]):not(.cropped-image)) {
+      :global(.markdoc-slide[data-img-count] .slide-content img:is([src$=".svg"], [src*=".svg?"], [src^="data:image/svg+xml"]):not(.cropped-image)),
+      :global(.markdoc-slide[data-img-count] .slide-content .question-container .answer-content img:is([src$=".svg"], [src*=".svg?"], [src^="data:image/svg+xml"]):not(.cropped-image)) {
         width: min(100%, var(--slide-image-width));
       }
 
