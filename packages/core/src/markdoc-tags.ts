@@ -4,7 +4,7 @@ import { slideAlignValues, type SlideSchema } from "./schemas/slide.ts";
 import type { ImageContainerSchema } from "./schemas/image.ts";
 import type { Answer } from "@core-types/quiz";
 import type { MatchingGameSchema, OrderGameSchema } from "@schemas/games";
-import type { ActivitySchema, DecisionButtonSchema, FlagSchema, TextInputSchema, YouTubeVideoSchema } from "@schemas/common";
+import type { ActivitySchema, BibliographySchema, DecisionButtonSchema, FlagSchema, TextInputSchema, YouTubeVideoSchema } from "@schemas/common";
 
 type Project = 'web' | 'admin';
 type AstroTagConfig = NonNullable<AstroMarkdocConfig['tags']>[string];
@@ -202,6 +202,17 @@ export const markdocTagAttributes = {
         description: "English instructions for evaluating all responses together, used when AI integration is enabled.",
       },
     } satisfies TagAttributes<ActivitySchema>,
+  },
+  bibliography: {
+    description: "Group bibliography, references, sources, or further-reading entries under an accessible heading.",
+    contextForLLM: "Use bibliography for bibliography, references, sources, or further-reading sections. It works standalone (e.g. at the end of an article, post, or page) or inside a slide. Write each entry as a Markdown list item, using descriptive link text instead of raw URL text whenever a description is available. Preserve all source wording and URLs verbatim, and never invent titles or citation details. Omit title to use the localized default heading, and do not repeat that heading inside the tag. Syntax:\n{% bibliography %}\n- [Author (Year), Title of the work](https://example.org/work)\n{% /bibliography %}",
+    selfClosing: false,
+    attributes: {
+      title: {
+        type: String,
+        description: "Optional plain-text heading, in the content language. Defaults to a localized heading.",
+      },
+    } satisfies TagAttributes<BibliographySchema>,
   },
   flashcard: {
     description: "Render a printable, cuttable physical classroom game card with an icon and a color.",
@@ -414,6 +425,10 @@ export function getMarkdocTags(fromProject: Project = 'web'): AstroMarkdocConfig
     activity: {
       ...markdocTagAttributes.activity,
       render: component(getPathPrefixAcrossProjects(fromProject, 'web') + 'src/components/markdoc/shared/Activity.astro'),
+    },
+    bibliography: {
+      ...markdocTagAttributes.bibliography,
+      render: component(getPathPrefixAcrossProjects(fromProject, 'web') + 'src/components/markdoc/shared/Bibliography.astro'),
     },
     flashcard: {
       ...markdocTagAttributes.flashcard,

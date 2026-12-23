@@ -46,3 +46,10 @@ export type ActivitySchema = {
    */
   contextForAI: string;
 };
+
+export type BibliographySchema = {
+  /**
+   * Plain-text heading. Defaults to a localized heading.
+   */
+  title?: string;
+};
