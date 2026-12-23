@@ -42,5 +42,5 @@ test('validates colors and links', () => {
   assert.equal(isHexColor('#123047'), true);
   assert.equal(isHexColor('red; display:none'), false);
   for (const href of ['/en/blog/', '../page', '#top', 'https://example.org', 'mailto:a@example.org']) assert.equal(isSafeHref(href), true, href);
-  for (const href of ['javascript:alert(1)', ' JAVA\tSCRIPT:alert(1)', 'data:text/html,x']) assert.equal(isSafeHref(href), false, href);
+  for (const href of ['javascript:alert(1)', ' JAVA\tSCRIPT:alert(1)', 'data:text/html,x', '//evil.example', '\\evil.example']) assert.equal(isSafeHref(href), false, href);
 });

@@ -68,8 +68,10 @@ export function isHexColor(value: string): boolean {
   return /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(value);
 }
 
-/** Allows web, mail, phone, anchor and relative links; rejects script-like schemes. */
+/** Allows web, mail, phone, anchor and relative links; rejects script-like schemes, protocol-relative URLs and backslashes. */
 export function isSafeHref(href: string): boolean {
-  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(href.replace(/[\u0000-\u0020]/g, ''))?.[1];
+  const normalized = href.replace(/[\u0000-\u0020]/g, '');
+  if (normalized.startsWith('//') || normalized.startsWith('\\')) return false;
+  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(normalized)?.[1];
   return !scheme || ['http', 'https', 'mailto', 'tel'].includes(scheme.toLowerCase());
 }
