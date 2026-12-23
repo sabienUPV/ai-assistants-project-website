@@ -147,6 +147,7 @@ export const markdocTagAttributes = {
   },
   orderGame: {
     description: "Render an order game component with the provided items.",
+    contextForLLM: "Use orderGame for interactive on-screen activities where learners put items into one correct order, such as steps, timelines, or story cards that form a sequence. The word 'card' or an instruction to shuffle does not make such an activity a flashcard: flashcard is only for printable, cuttable physical cards. List at least two items in the correct order, because the component shuffles them itself. Use one orderGame for each independent sequence or story.",
     attributes: {
       items: {
         type: Array,
