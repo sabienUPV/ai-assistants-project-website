@@ -10,6 +10,7 @@ type Project = 'web' | 'admin';
 type AstroTagConfig = NonNullable<AstroMarkdocConfig['tags']>[string];
 export type MarkdocTagDefinition = AstroTagConfig & {
   contextForLLM?: string;
+  allowedChildren?: string[];
 };
 type MarkdocTagsFromAttributes = {
   [K in keyof typeof markdocTagAttributes]: AstroTagConfig;
@@ -43,7 +44,8 @@ export const markdocTagAttributes = {
   },
   slideshow: {
     description: "Render a slideshow component with the provided slides.",
-    children: ['slide', 'quiz']
+    children: ['tag'],
+    allowedChildren: ['slide', 'quiz'],
   },
   slide: {
     description: "Define a single slide for a slideshow component.",
@@ -67,7 +69,8 @@ export const markdocTagAttributes = {
   },
   columns: {
     description: "Render a columns layout component with the provided column children.",
-    children: ['column']
+    children: ['tag'],
+    allowedChildren: ['column'],
   },
   column: {
     description: "Define a single column for a columns layout component.",
@@ -98,7 +101,8 @@ export const markdocTagAttributes = {
   quiz: {
     description: "Render a quiz component with the provided questions.",
     contextForLLM: "Place quizzes directly inside a slideshow, not inside a slide. Use one quiz for consecutive evaluation question/answer slides and sequential multiple-choice or reflection questions. Omit cover=true when the slideshow already has an opening title slide. For open-ended, no-wrong-answer sequences, strip A)/B)-style prefixes when appropriate, set isCorrect=true on every option, and give each a brief supportive explanation in the content language. Map each question's main illustration, excluding header logos, to image. Only set answers[].image when every option has a matching choice pictogram; never attach an Answer-slide image to only one option.",
-    children: ['question'],
+    children: ['tag'],
+    allowedChildren: ['question'],
     attributes: {
       cover: {
         type: Boolean,
