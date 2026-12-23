@@ -1674,6 +1674,76 @@ class ExtractTests(unittest.TestCase):
             self.assertIn("changed during refinement", stderr)
             self.assertEqual(work.mdoc.read_text(encoding="utf-8"), "Edited meanwhile\n")
 
+    def test_refine_reports_draft_deleted_during_request(self):
+        with self.llm_workspace("Draft\n") as work:
+            response = work.client.chat.completions.create.return_value
+
+            def delete_then_respond(**_):
+                work.mdoc.unlink()
+                return response
+
+            work.client.chat.completions.create.side_effect = delete_then_respond
+            code, _, stderr = self.run_conversion(work.pptx, "--api", "--refine")
+            self.assertEqual(code, 1)
+            self.assertIn("changed during refinement and was not overwritten", stderr)
+            self.assertFalse(work.mdoc.exists())
+            self.assertTrue(work.checkpoint.is_file())
+
+    def test_refine_preserves_crlf_newlines(self):
+        frontmatter = "---\r\nunit: '10.5'\r\ntitle: 'Kept'\r\n---\r\n\r\n"
+        for draft_header in (frontmatter, ""):
+            with self.subTest(has_frontmatter=bool(draft_header)), \
+                    self.llm_workspace("placeholder", "First\n\nSecond") as work:
+                work.mdoc.write_bytes((draft_header + "Old\r\n\r\nBody\r\n").encode("utf-8"))
+                code, _, _ = self.run_conversion(work.pptx, "--api", "--refine")
+                self.assertEqual(code, 0)
+                self.assertIn("<existing_mdoc>\nOld\n\nBody\n</existing_mdoc>", self.sent_prompt(work.client))
+                result = work.mdoc.read_bytes().decode("utf-8")
+                self.assertTrue(result.endswith("First\r\n\r\nSecond"))
+                self.assertNotIn("\n", result.replace("\r\n", ""))
+                if draft_header:
+                    self.assertEqual(result, frontmatter + "First\r\n\r\nSecond")
+
+    @unittest.skipIf(os.name == "nt", "POSIX permission bits")
+    def test_atomic_write_applies_umask_to_new_files_and_keeps_existing_mode(self):
+        previous = os.umask(0o027)
+        try:
+            with tempfile.TemporaryDirectory() as temp:
+                path = Path(temp) / "new.mdoc"
+                extract.atomic_write(path, b"first")
+                self.assertEqual(path.stat().st_mode & 0o777, 0o640)
+                path.chmod(0o604)
+                extract.atomic_write(path, b"second")
+                self.assertEqual(path.stat().st_mode & 0o777, 0o604)
+                self.assertEqual(path.read_bytes(), b"second")
+        finally:
+            restored = os.umask(previous)
+        self.assertEqual(restored, 0o027)
+
+    def test_replace_arasaac_stray_closing_tag_does_not_hide_container(self):
+        source = "\n".join([
+            "{% /imageContainer %}",
+            "",
+            "{% imageContainer %}",
+            "",
+            "![](a.png)",
+            "",
+            "{% /imageContainer %}",
+        ])
+        text, replaced, skipped, _ = extract.replace_arasaac_images(source, {"a.png": ("1", "A")})
+        self.assertEqual(text, source)
+        self.assertEqual(replaced, [])
+        self.assertEqual(skipped, [(5, "a.png", "imageContainer requires a Markdown image")])
+
+    def test_replace_arasaac_reports_plain_references_in_code_and_comments(self):
+        source = "```\nsrc: a.png\n```\n\n<!--\na.png\n-->\n\nSee a.png"
+        _, _, skipped, _ = extract.replace_arasaac_images(source, {"a.png": ("1", "A")})
+        self.assertEqual(skipped, [
+            (2, "a.png", "referenced in a code block or comment"),
+            (6, "a.png", "referenced in a code block or comment"),
+            (9, "a.png", "referenced outside a Markdown image"),
+        ])
+
 
 if __name__ == "__main__":
     unittest.main()

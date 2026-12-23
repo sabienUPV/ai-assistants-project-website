@@ -108,6 +108,14 @@ def retry_transient(operation):
             wait_for_retry(delay)
 
 
+def default_file_mode():
+    """Return the mode a regularly created file would get under the current umask."""
+    # The umask can only be read by setting it, so restore it immediately.
+    umask = os.umask(0)
+    os.umask(umask)
+    return 0o666 & ~umask
+
+
 def atomic_write(path, data):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -119,9 +127,10 @@ def atomic_write(path, data):
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
-        if path.exists():
-            # Temporary files are created as 0600; keep the permissions of the replaced file.
-            os.chmod(temporary, path.stat().st_mode & 0o7777)
+        # Temporary files are created as 0600: keep the permissions of a replaced file,
+        # and give a new one the usual umask-aware defaults.
+        mode = path.stat().st_mode & 0o7777 if path.exists() else default_file_mode()
+        os.chmod(temporary, mode)
         os.replace(temporary, path)
     finally:
         if temporary is not None:
@@ -736,12 +745,22 @@ def load_context(values):
     return "\n\n".join(parts) or None
 
 
+def read_draft(path):
+    """Read a Markdoc draft without translating its newlines."""
+    with open(path, encoding="utf-8-sig", newline="") as handle:
+        return handle.read()
+
+
+def newline_style(text):
+    return "\r\n" if "\r\n" in text else "\n"
+
+
 def split_frontmatter(text):
     """Return (frontmatter block or None, body)."""
     match = FRONTMATTER.match(text)
     if not match:
         return None, text
-    return match.group(0).rstrip() + "\n\n", text[match.end():]
+    return match.group(0).rstrip() + newline_style(match.group(0)) * 2, text[match.end():]
 
 
 def _blank(text):
@@ -793,7 +812,8 @@ def replace_arasaac_images(text, mappings):
                 break
             name = re.match(r"\{%\s*(/?)imageContainer\b", tag.group(0))
             if name and not tag.group(0).endswith("/%}"):
-                depth += -1 if name.group(1) else 1
+                # A stray closing tag must not hide a later container.
+                depth = max(0, depth - 1) if name.group(1) else depth + 1
         return depth > 0
 
     def is_image_line(index):
@@ -876,6 +896,8 @@ def replace_arasaac_images(text, mappings):
             matched.add(key)
             if index <= frontmatter_end:
                 reason = "referenced in the frontmatter"
+            elif index in code_lines:
+                reason = "referenced in a code block or comment"
             elif any(tag.start() < offsets[index + 1] - 1 and tag.end() > offsets[index] for tag in tags):
                 reason = "referenced in a tag attribute or on a tag line"
             else:
@@ -940,7 +962,7 @@ def repair_arasaac(args):
 
 def postprocess_and_save(llm_output, unit_str, title_str, unit_folder, output_img_dir,
                          extracted_images=None, prune_images=False, no_prompt=False,
-                         frontmatter=None):
+                         frontmatter=None, newline=None):
     # --- POST-PROCESSING ---
     # Decode first so quote sanitization and space normalization see the real characters.
     llm_output = decode_unicode_escapes(llm_output)
@@ -1006,6 +1028,8 @@ def postprocess_and_save(llm_output, unit_str, title_str, unit_folder, output_im
         yaml_title = title_str.replace("'", "''")
         frontmatter = f"---\nunit: '{unit_str}'\ntitle: '{yaml_title}'\n---\n\n"
     final_mdoc = re.sub(r"\u00a0|&nbsp;", " ", frontmatter + processed_mdoc, flags=re.IGNORECASE)
+    if newline:
+        final_mdoc = re.sub(r"\r?\n", newline, final_mdoc)
 
     # Copy assets before publishing the Markdoc that references them.
     final_img_dir = os.path.join(ASSETS_DIR, unit_folder)
@@ -1213,7 +1237,7 @@ def extract_pptx_data(mode, dry_run, config, selected_file=None, prune_images=Fa
         if refine:
             if not draft_path.is_file():
                 raise ValueError(f"--refine needs an existing Markdoc file: {draft_path}")
-            draft = draft_path.read_text(encoding="utf-8-sig")
+            draft = read_draft(draft_path)
 
         # Local temp directory for images before post-processing
         output_img_dir = os.path.join(LOCAL_IMG_DIR, unit_folder)
@@ -1509,6 +1533,7 @@ def extract_pptx_data(mode, dry_run, config, selected_file=None, prune_images=Fa
         extra_sections = ""
         if refine:
             draft_frontmatter, draft_body = split_frontmatter(draft)
+            draft_body = draft_body.replace("\r\n", "\n").strip()
             extra_sections += f"""Refinement Task:
 An existing draft of this unit is provided below. Revise it instead of converting from scratch:
 * Keep sections that are already correct exactly as they are, including their structure, tags and image paths.
@@ -1517,7 +1542,7 @@ An existing draft of this unit is provided below. Revise it instead of convertin
 * Return the complete revised document without frontmatter; never abbreviate or omit unchanged sections.
 
 <existing_mdoc>
-{draft_body.strip()}
+{draft_body}
 </existing_mdoc>
 
 """
@@ -1617,17 +1642,23 @@ Process the following slides and generate the clean Markdoc code. Do not include
             checkpoint["result"] = {"prompt_hash": prompt_hash, "response": llm_output}
             save_checkpoint(checkpoint_path, checkpoint)
         check_interrupted()
-        if refine and draft_path.read_text(encoding="utf-8-sig") != draft:
-            raise ValueError(
-                f"{draft_path} changed during refinement and was not overwritten; "
-                f"remove {checkpoint_path} to restart."
-            )
+        if refine:
+            try:
+                unchanged = read_draft(draft_path) == draft
+            except FileNotFoundError:
+                unchanged = False
+            if not unchanged:
+                raise ValueError(
+                    f"{draft_path} changed during refinement and was not overwritten; "
+                    f"remove {checkpoint_path} to restart."
+                )
             
         print("\n🔄 Starting post-processing...", file=sys.stderr)
         has_arasaac = postprocess_and_save(
             llm_output, unit_str, title_str, unit_folder, output_img_dir,
             extracted_images, prune_images, no_prompt,
             frontmatter=draft_frontmatter if refine else None,
+            newline=newline_style(draft) if refine else None,
         )
         arasaac_found |= has_arasaac
         checkpoint["result"]["completed"] = completed_output(unit_folder, extracted_images, has_arasaac)

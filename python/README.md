@@ -94,7 +94,7 @@ A bare filename is looked up in `python/input/`. For conversion, other relative 
 - Progress is saved after each extracted slide and after the presentation's LLM response. Each presentation is sent in one request so quizzes can merge across slides; an interrupted request is repeated.
 - Re-run the same command to resume. Checkpoints are `python/input/extracted_images/<unit>/.pptx-conversion-checkpoint.json` and are removed after the whole batch succeeds. Completed units are skipped only if their published Markdoc and images are unchanged.
 - Resuming requires the same input, unit/title, converter code, mode, model, endpoint, output locations, `--context` text, `--refine` draft, `--prune-images`, and `-y` settings; a saved response also requires the same prompt and schema. On a mismatch or invalid checkpoint, review and remove that checkpoint to restart. API keys are not stored in it.
-- Images are copied before the Markdoc is atomically replaced, so a failed conversion does not publish an incomplete document. Replaced files keep their permissions; newly created ones are owner-only (`0600`).
+- Images are copied before the Markdoc is atomically replaced, so a failed conversion does not publish an incomplete document. Replaced files keep their permissions; newly created ones get the default permissions allowed by your umask (`0o666 & ~umask`).
 
 ### Manual Copy-Paste Mode (`--manual`)
 
