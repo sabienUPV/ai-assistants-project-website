@@ -1,0 +1,22 @@
+---
+title: Muestra del carrusel destacado
+pubDate: 2026-01-14
+author: Autores de la plantilla
+aiGenerated: false
+description: Diapositivas con capas, un cartel de temporada y todos los estilos de transición.
+---
+
+{% heroCarousel transition="cycle" autoplay=true interval=6 height="medium" ariaLabel="Destacados de la muestra" %}
+{% heroSlide variant="content" image="@admin-assets/images/example-showcase/hero/waves.svg" imageAlt="Sol abstracto sobre capas de olas" logo="@admin-assets/images/example-showcase/hero/logo-mark.svg" logoAlt="Logotipo de ejemplo" logoAnimation="zoom" eyebrow="Novedad de la temporada" title="Banners que hablan todos los idiomas" subtitle="Texto y botones reales sobre una imagen, fáciles de traducir y de leer." align="left" ctaLabel="Visitar el blog" ctaHref="/es/blog/" /%}
+{% heroSlide variant="content" image="@admin-assets/images/example-showcase/hero/shapes.svg" imageAlt="Círculo, cuadrado y triángulo superpuestos" kenBurns=true align="right" title="Zoom lento y barrido" subtitle="Esta diapositiva se mueve suavemente y ofrece dos botones." ctaLabel="Visitar el blog" ctaHref="/es/blog/" secondaryCtaLabel="Política de privacidad" secondaryCtaHref="/es/privacy/" transition="wipe" /%}
+{% heroSlide variant="image" image="@admin-assets/images/example-showcase/hero/seasonal-poster-es.svg" imageAlt="Cartel de felicitación de temporada: Felices Fiestas. Los mejores deseos para el nuevo año. Cartel de temporada de ejemplo." imageFit="contain" backgroundColor="#123047" transition="tiles" /%}
+{% heroSlide variant="content" image="@admin-assets/images/example-showcase/hero/grid.svg" imageAlt="Anillos concéntricos con un círculo y un cuadrado" align="center" title="Centrada y con persianas" subtitle="La imagen aparece en franjas verticales." transition="blinds" /%}
+{% /heroCarousel %}
+
+## Cómo funciona este banner
+
+- **Transiciones:** `fade`, `slide`, `zoom`, `wipe`, `blinds` y `tiles`. El banner usa `cycle`, que alterna las cuatro primeras. Cada diapositiva puede elegir la suya con `transition`.
+- **Tipos de diapositiva:** `content` coloca texto y botones reales sobre una imagen. `image` muestra un cartel terminado; su texto también debe estar en `imageAlt`.
+- **Imágenes de temporada:** cada idioma tiene su propio archivo de página, así que cambiar la `image` del cartel aquí no la cambia en otros idiomas.
+- **Programación:** `enabled=false` omite una diapositiva. `startDate` y `endDate` (`AAAA-MM-DD`, ambos incluidos) la muestran solo esos días.
+- **Movimiento:** la rotación automática y las animaciones decorativas se desactivan en el modo de Lectura Fácil y cuando tu dispositivo pide reducir el movimiento.

@@ -6,6 +6,15 @@ import type { Answer } from "@core-types/quiz";
 import type { MatchingGameSchema, OrderGameSchema } from "@schemas/games";
 import type { ActivitySchema, BibliographySchema, DecisionButtonSchema, FlagSchema, TextInputSchema, YouTubeVideoSchema } from "@schemas/common";
 
+import {
+  heroAlignValues, heroCtaVariantValues, heroHeightValues, heroImageFitValues, heroLogoAnimationValues,
+  heroOverlayValues, heroSlideTransitionValues, heroTransitionValues, heroVariantValues,
+  type HeroCarouselSchema, type HeroSlideSchema,
+} from "./schemas/hero-carousel.ts";
+import {
+  HERO_DEFAULT_INTERVAL, isValidIsoDate, isWithinDateWindow, toLocalIsoDate,
+} from "./utils/hero-carousel.ts";
+
 type Project = 'web' | 'admin';
 type AstroTagConfig = NonNullable<AstroMarkdocConfig['tags']>[string];
 export type MarkdocTagDefinition = AstroTagConfig & {
@@ -230,6 +239,54 @@ export const markdocTagAttributes = {
         description: 'Primary color of the card border (HEX, name, or CSS variable).',
       },
     },
+  },
+  heroCarousel: {
+    description: "Accessible hero banner carousel for homepages and landing pages. Contains only heroSlide tags.",
+    contextForLLM: "Use heroCarousel for a prominent banner at the top of a homepage or landing page, not for lesson content (use slideshow for that). Put one self-closing heroSlide per line directly inside it, with nothing else. interval is in seconds (3-30).",
+    selfClosing: false,
+    allowedChildren: ['heroSlide'],
+    attributes: {
+      transition: { type: String, default: 'fade', matches: [...heroTransitionValues], description: "Slide change effect. 'cycle' rotates through fade, slide, zoom and wipe." },
+      autoplay: { type: Boolean, default: true, description: "Advance automatically." },
+      interval: { type: Number, default: HERO_DEFAULT_INTERVAL, description: "Seconds per slide (3-30)." },
+      height: { type: String, default: 'medium', matches: [...heroHeightValues], description: "Banner height. 'auto' follows the artwork or content." },
+      showArrows: { type: Boolean, default: true, description: "Show previous/next buttons." },
+      showDots: { type: Boolean, default: true, description: "Show one indicator per slide." },
+      showPause: { type: Boolean, default: true, description: "Show the pause/play button. Keep enabled when autoplay is on (WCAG 2.2.2)." },
+      pauseOnHover: { type: Boolean, default: true, description: "Pause while the mouse is over the banner." },
+      loop: { type: Boolean, default: true, description: "Wrap from the last slide to the first." },
+      ariaLabel: { type: String, description: "Plain-text accessible name, in the content language. Defaults to a localized label." },
+    } satisfies TagAttributes<HeroCarouselSchema>,
+  },
+  heroSlide: {
+    description: "One slide of a heroCarousel. Self-closing; all text is set through attributes.",
+    contextForLLM: "Use only directly inside heroCarousel. Prefer variant=\"content\", which layers real, translatable HTML logo, text and buttons over a background picture. Use variant=\"image\" only for finished posters whose text is part of the artwork (content fields are then ignored), and describe all of that text in imageAlt. Each locale's .mdoc file may point image at its own localized file. Preserve image paths, URLs and hex colors; write all human-readable text, including alt text, in the content language.",
+    selfClosing: true,
+    attributes: {
+      variant: { type: String, default: 'content', matches: [...heroVariantValues], description: "'content' for HTML text over a picture, 'image' for a full-graphic poster." },
+      image: { type: String, required: true, description: "Background or poster: an @admin-assets/... path or a public URL." },
+      imageAlt: { type: String, required: true, description: "Accessible description of the picture." },
+      imageFit: { type: String, default: 'cover', matches: [...heroImageFitValues], description: "'cover' crops to fill; 'contain' shows the whole picture." },
+      backgroundColor: { type: String, description: "Hex color behind a contained picture, e.g. '#123047'." },
+      overlay: { type: String, default: 'auto', matches: [...heroOverlayValues], description: "Darkening scrim. 'auto' is medium for content slides and none for image slides." },
+      logo: { type: String, description: "Optional logo path or URL." },
+      logoAlt: { type: String, description: "Accessible description of the logo." },
+      logoAnimation: { type: String, default: 'none', matches: [...heroLogoAnimationValues], description: "Logo entrance animation." },
+      eyebrow: { type: String, description: "Short line above the title." },
+      title: { type: String, description: "Slide heading." },
+      subtitle: { type: String, description: "Supporting sentence." },
+      align: { type: String, default: 'left', matches: [...heroAlignValues], description: "Content alignment." },
+      ctaLabel: { type: String, description: "Main button text." },
+      ctaHref: { type: String, description: "Main button link." },
+      ctaVariant: { type: String, default: 'primary', matches: [...heroCtaVariantValues], description: "Main button style." },
+      secondaryCtaLabel: { type: String, description: "Second (outline) button text." },
+      secondaryCtaHref: { type: String, description: "Second button link." },
+      transition: { type: String, default: 'inherit', matches: [...heroSlideTransitionValues], description: "Effect used when this slide enters." },
+      kenBurns: { type: Boolean, default: false, description: "Slow background zoom." },
+      enabled: { type: Boolean, default: true, description: "Set false to leave this slide out of the site." },
+      startDate: { type: String, description: "First day shown (YYYY-MM-DD, visitor's local date)." },
+      endDate: { type: String, description: "Last day shown (YYYY-MM-DD, inclusive)." },
+    } satisfies TagAttributes<HeroSlideSchema>,
   }
 } satisfies Record<string, MarkdocTagDefinition>;
 
@@ -434,11 +491,71 @@ export function getMarkdocTags(fromProject: Project = 'web'): AstroMarkdocConfig
       ...markdocTagAttributes.flashcard,
       render: component(getPathPrefixAcrossProjects(fromProject, 'web') + 'src/components/markdoc/shared/Flashcard.astro'),
     },
+    heroCarousel: {
+      ...markdocTagAttributes.heroCarousel,
+      render: component(getPathPrefixAcrossProjects(fromProject, 'web') + 'src/components/markdoc/hero/HeroCarousel.astro'),
+      validate(node) {
+        if (node.children.length > 0 && node.children.every(isHeroSlideTag)) return [];
+        return [{
+          id: 'invalid-hero-carousel-children',
+          level: 'error',
+          message: 'A heroCarousel needs at least one heroSlide tag and cannot contain anything else.',
+        }];
+      },
+      transform(node, config) {
+        const slides = node.children.filter(isHeroSlideTag)
+          .map((slide) => slide.transformAttributes(config))
+          .filter((slide) => slide.enabled !== false);
+        if (slides.length === 0) return [];
+
+        // The statically visible slide is the first one in its date window at build time; the browser re-checks.
+        const today = toLocalIsoDate(new Date());
+        const firstEligible = slides.findIndex((slide) => isWithinDateWindow(slide, today));
+        const initialIndex = Math.max(0, firstEligible);
+
+        // NOTE: config.tags.<tag>.render is used instead of this.render (see the imageContainer workaround above).
+        return new Markdoc.Tag(
+          config.tags?.heroCarousel?.render,
+          { ...node.transformAttributes(config), slideCount: slides.length, initialIndex, initiallyHidden: firstEligible < 0 },
+          slides.map((slide, index) => new Markdoc.Tag(
+            config.tags?.heroSlide?.render,
+            { ...slide, isInitial: index === initialIndex },
+            [],
+          )),
+        );
+      },
+    },
+    heroSlide: {
+      ...markdocTagAttributes.heroSlide,
+      render: component(getPathPrefixAcrossProjects(fromProject, 'web') + 'src/components/markdoc/hero/HeroSlide.astro'),
+      validate(node, config) {
+        const errors: { id: string; level: 'error'; message: string }[] = [];
+        // Only the ancestor is checked here: `heroCarousel` already rejects slides that are not its direct children.
+        if (!config.validation?.parents?.some(isHeroCarouselTag)) {
+          errors.push({ id: 'hero-slide-outside-carousel', level: 'error', message: 'A heroSlide tag can only be used inside a heroCarousel tag.' });
+        }
+        for (const name of ['startDate', 'endDate']) {
+          const value = node.attributes[name];
+          if (typeof value === 'string' && value && !isValidIsoDate(value)) {
+            errors.push({ id: 'invalid-hero-slide-date', level: 'error', message: `heroSlide ${name} must be a real date written as YYYY-MM-DD.` });
+          }
+        }
+        return errors;
+      },
+    },
   } satisfies AstroMarkdocConfig['tags'] & MarkdocTagsFromAttributes;
 }
 
 function isAnswerTag(node: { type: string; tag?: string }): boolean {
   return node.type === 'tag' && node.tag === 'answer';
+}
+
+function isHeroSlideTag(node: { type: string; tag?: string }): boolean {
+  return node.type === 'tag' && node.tag === 'heroSlide';
+}
+
+function isHeroCarouselTag(node: { type: string; tag?: string }): boolean {
+  return node.type === 'tag' && node.tag === 'heroCarousel';
 }
 
 function isQuestionTag(node: { type: string; tag?: string }): boolean {

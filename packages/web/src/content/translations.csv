@@ -113,3 +113,12 @@ ai_integration_text_input_check_response_button,Check my response,Comprobar mi r
 ai_integration_text_input_too_long_message,Your text is too long. Please shorten it and try again.,"Su texto es demasiado largo. Por favor, acórtelo e inténtelo de nuevo.",Ihr Text ist zu lang. Bitte kürzen Sie ihn und versuchen Sie es erneut.,"O seu texto é demasiado longo. Por favor, encurte-o e tente novamente.","Il tuo testo è troppo lungo. Per favore, accorcialo e riprova.",Vaš tekst je predugačak. Molimo skratite ga i pokušajte ponovo.,Votre texte est trop long. Veuillez le raccourcir et réessayer.
 bibliography_title,References,Referencias,Quellen,Referências,Bibliografia,Literatura,Références
 external_link_new_tab_hint,opens in a new tab,se abre en una pestaña nueva,wird in einem neuen Tab geöffnet,abre num novo separador,si apre in una nuova scheda,otvara se u novoj kartici,s’ouvre dans un nouvel onglet
+hero_carousel_default_label,Featured highlights,Destacados,Highlights,Destaques,In evidenza,Izdvojeno,À la une
+hero_carousel_roledescription,carousel,carrusel,Karussell,carrossel,carosello,vrtuljak,carrousel
+hero_carousel_slide_roledescription,slide,diapositiva,Folie,diapositivo,diapositiva,slajd,diapositive
+hero_carousel_previous,Previous slide,Diapositiva anterior,Vorherige Folie,Diapositivo anterior,Diapositiva precedente,Prethodni slajd,Diapositive précédente
+hero_carousel_next,Next slide,Diapositiva siguiente,Nächste Folie,Diapositivo seguinte,Diapositiva successiva,Sljedeći slajd,Diapositive suivante
+hero_carousel_go_to,Go to slide {0},Ir a la diapositiva {0},Zu Folie {0} wechseln,Ir para o diapositivo {0},Vai alla diapositiva {0},Idi na slajd {0},Aller à la diapositive {0}
+hero_carousel_slide_label,Slide {0} of {1},Diapositiva {0} de {1},Folie {0} von {1},Diapositivo {0} de {1},Diapositiva {0} di {1},Slajd {0} od {1},Diapositive {0} sur {1}
+hero_carousel_pause,Pause carousel,Pausar el carrusel,Karussell anhalten,Pausar o carrossel,Metti in pausa il carosello,Pauziraj vrtuljak,Mettre le carrousel en pause
+hero_carousel_play,Play carousel,Reproducir el carrusel,Karussell abspielen,Reproduzir o carrossel,Avvia il carosello,Pokreni vrtuljak,Lancer le carrousel
