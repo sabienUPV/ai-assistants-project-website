@@ -866,6 +866,85 @@ class ExtractTests(unittest.TestCase):
             result = (root / "content" / "1.mdoc").read_text(encoding="utf-8")
             self.assertIn("One two three four", result)
 
+    def test_unicode_escape_decoding(self):
+        cases = [
+            (r"\u201CHello\u201d", "\u201cHello\u201d"),
+            (r"One\u00a0two", "One\u00a0two"),
+            (r"\uD83D\uDE00", "\U0001F600"),
+            (r"Año café \u00f1 “quoted” 😀", "Año café ñ “quoted” 😀"),
+            (r"\\u201C", r"\\u201C"),
+            (r"\\\u201C", "\\\\\u201c"),
+            (r"\\uD83D\uDE00", r"\\uD83D\uDE00"),
+            (r"\uD83D alone \uDE00", r"\uD83D alone \uDE00"),
+            (r"\u12 \uZZZZ \n", r"\u12 \uZZZZ \n"),
+            (r"{% slide title=\u0022Title\u0022 %}", '{% slide title="Title" %}'),
+        ]
+        for source, expected in cases:
+            with self.subTest(source=source):
+                self.assertEqual(extract.decode_unicode_escapes(source), expected)
+
+    def test_postprocessing_decodes_unicode_before_sanitizing_and_normalizing(self):
+        response = (
+            r'{% slide title="Say \u0022hi\u0022" %}' "\n"
+            r"\u201CQuoted\u201D One\u00a0two \\u201C" "\n"
+            r'{% question answers=[{text: "A \u0022yes\u0022", isCorrect: true}] /%}' "\n"
+            "{% /slide %}"
+        )
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            images = root / "images"
+            images.mkdir()
+            with patch.object(extract, "CONTENT_DIR", str(root / "content")), \
+                    patch.object(extract, "ASSETS_DIR", str(root / "assets")), \
+                    patch.object(extract, "clean_unused_images", return_value=False), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                extract.postprocess_and_save(response, "10.3", "Example", "10-3", str(images))
+            result = (root / "content" / "10-3.mdoc").read_text(encoding="utf-8")
+        self.assertIn(r'title="Say \"hi\""', result)
+        self.assertIn("\u201cQuoted\u201d One two " r"\\u201C", result)
+        self.assertIn(r'{text: "A \"yes\"", isCorrect: true}', result)
+
+    def test_malformed_arasaac_descr_warns_without_converting(self):
+        malformed = [
+            "12345/house", "12345 - name", "12345: name", "12345 / casa\nlabel",
+            "12345/" + "x" * 200,
+        ]
+        normal = [
+            "2 people talking", "Step 1", "", "   ", "24/7 support", "16:9 screen",
+            "100-year-old tree", "1990 - 2000", "12345", "12345\nhouse",
+        ]
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pptx_path = root / "1 - Example.pptx"
+            presentation = Presentation()
+            image = io.BytesIO()
+            Image.new("RGB", (10, 10), "white").save(image, format="PNG")
+            for index, descr in enumerate(malformed + normal):
+                slide = presentation.slides.add_slide(presentation.slide_layouts[6])
+                image.seek(0)
+                picture = slide.shapes.add_picture(image, Inches(2), Inches(2), Inches(1), Inches(1))
+                picture.name = f"Picture {index}"
+                picture._element.xpath(".//p:cNvPr")[0].set("descr", descr)
+            presentation.save(pptx_path)
+            with patch.object(extract, "LOCAL_IMG_DIR", str(root / "images")), \
+                    patch.object(extract, "CONTENT_DIR", str(root / "content")), \
+                    patch.object(extract, "get_llms_schema_context", return_value=("schema", True)), \
+                    contextlib.redirect_stdout(io.StringIO()) as stdout, \
+                    contextlib.redirect_stderr(io.StringIO()) as stderr:
+                self.assertEqual(extract.extract_pptx_data("manual", True, {}, str(pptx_path)), 0)
+
+        warnings = [line for line in stderr.getvalue().splitlines() if "malformed ARASAAC" in line]
+        self.assertEqual(len(warnings), len(malformed))
+        for index, warning in enumerate(warnings):
+            self.assertIn(f"Slide {index + 1}, shape 'Picture {index}'", warning)
+        self.assertIn("'12345/house'", warnings[0])
+        self.assertIn(r"'12345 / casa\nlabel'", warnings[3])
+        self.assertIn("x" * 94 + "...'", warnings[4])
+        self.assertNotIn("x" * 95, warnings[4])
+        data = stdout.getvalue().split("<input>\n", 1)[1]
+        self.assertEqual(data.count("] Arasaac: "), 2)
+        self.assertEqual(data.count("] Image: "), len(malformed + normal) - 2)
+
     def test_spatial_prompt_flags_only_images_overlapping_underscore_answers(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

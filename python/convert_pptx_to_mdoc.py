@@ -460,6 +460,35 @@ def call_llm_api(prompt_text, config):
     return content
 
 
+def decode_unicode_escapes(mdoc_text):
+    """Decode literal \\uXXXX sequences without altering any other text."""
+    # A decoded double quote inside a quoted tag string (including nested ones) must stay escaped.
+    quoted_spans = [
+        (tag.start() + string.start(), tag.start() + string.end())
+        for tag in re.finditer(r"\{%.*?%\}", mdoc_text, flags=re.DOTALL)
+        for string in re.finditer(r'"(?:\\.|[^"\\])*"', tag.group(0), flags=re.DOTALL)
+    ]
+
+    def decode(match):
+        if _is_escaped(match.string, match.start()):
+            return match.group(0)
+        high, low, single = match.groups()
+        if high:
+            return chr(0x10000 + ((int(high, 16) - 0xD800) << 10) + int(low, 16) - 0xDC00)
+        code = int(single, 16)
+        if 0xD800 <= code <= 0xDFFF:
+            return match.group(0)  # A lone surrogate cannot be encoded as UTF-8.
+        if code == 0x22 and any(start < match.start() < end for start, end in quoted_spans):
+            return '\\"'
+        return chr(code)
+
+    return re.sub(
+        r"\\u([dD][89abAB][0-9a-fA-F]{2})\\u([dD][c-fC-F][0-9a-fA-F]{2})|\\u([0-9a-fA-F]{4})",
+        decode,
+        mdoc_text,
+    )
+
+
 def sanitize_markdoc_tags(mdoc_text):
     """Escape unescaped double quotes inside top-level Markdoc string attributes."""
     def sanitize_tag(match):
@@ -598,6 +627,8 @@ def remind_arasaac():
 def postprocess_and_save(llm_output, unit_str, title_str, unit_folder, output_img_dir,
                          extracted_images=None, prune_images=False, no_prompt=False):
     # --- POST-PROCESSING ---
+    # Decode first so quote sanitization and space normalization see the real characters.
+    llm_output = decode_unicode_escapes(llm_output)
 
     # 1. Resolve extracted image paths in Markdown and Markdoc attributes.
     astro_asset_path = f"@admin-assets/images/courses/{unit_folder}"
@@ -970,7 +1001,18 @@ def extract_pptx_data(mode, dry_run, config, selected_file=None, prune_images=Fa
                             "height": shape.height / slide_height,
                         })
                         return
-                        
+
+                    # Three or more digits, then a separator and a label; spaces are required around dashes.
+                    if not skip_slide and descr_lines and re.match(
+                        r"\d{3,}(?:\s*[/\\:|]\s*|\s+[-–—]\s+)[^\W\d_]", descr_lines[0].strip()
+                    ):
+                        shown_descr = descr if len(descr) <= 100 else f"{descr[:100]}..."
+                        print(
+                            f"⚠️ Slide {i+1}, shape {shape.name!r}: possible malformed ARASAAC ID in alt text "
+                            f"{shown_descr!r}. Put only the numeric ID on line 1.",
+                            file=sys.stderr,
+                        )
+
                     if text_content:
                         elements.append({
                             "type": "Text", 
