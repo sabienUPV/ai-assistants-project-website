@@ -47,36 +47,92 @@ Press False.
 {% /slide %}
 
 {% quiz %}
-{% question
-   prompt="My phone can remind me to take my pill."
-   answers=[{text: "True", isCorrect: true}, {text: "False", isCorrect: false}] /%}
+{% question %}
+My phone can remind me to take my pill.
 
-{% question
-   prompt="AI assistants can help me write questions for my doctor."
-   answers=[{text: "True", isCorrect: true}, {text: "False", isCorrect: false}] /%}
+{% answer isCorrect=true %}
+True
+{% /answer %}
+{% answer isCorrect=false %}
+False
+{% /answer %}
+{% /question %}
 
-{% question
-   prompt="I should use an AI assistant to find my illness."
-   answers=[{text: "True", isCorrect: false}, {text: "False", isCorrect: true}] /%}
+{% question %}
+AI assistants can help me write questions for my doctor.
 
-{% question
-   prompt="The AI assistant says: stop your pill. I stop my pill."
-   answers=[{text: "True", isCorrect: false}, {text: "False", isCorrect: true}] /%}
+{% answer isCorrect=true %}
+True
+{% /answer %}
+{% answer isCorrect=false %}
+False
+{% /answer %}
+{% /question %}
 
-{% question
-   prompt="I need to tell the AI assistant my medicine name."
-   answers=[{text: "True", isCorrect: false}, {text: "False", isCorrect: true}] /%}
+{% question %}
+I should use an AI assistant to find my illness.
 
-{% question
-   prompt="The AI company can keep my messages."
-   answers=[{text: "True", isCorrect: true}, {text: "False", isCorrect: false}] /%}
+{% answer isCorrect=false %}
+True
+{% /answer %}
+{% answer isCorrect=true %}
+False
+{% /answer %}
+{% /question %}
 
-{% question
-   prompt="I feel sad. I can talk to a person I trust."
-   answers=[{text: "True", isCorrect: true}, {text: "False", isCorrect: false}] /%}
+{% question %}
+The AI assistant says: stop your pill. I stop my pill.
 
-{% question
-   prompt="An AI assistant knows me like a friend."
-   answers=[{text: "True", isCorrect: false}, {text: "False", isCorrect: true}] /%}
+{% answer isCorrect=false %}
+True
+{% /answer %}
+{% answer isCorrect=true %}
+False
+{% /answer %}
+{% /question %}
+
+{% question %}
+I need to tell the AI assistant my medicine name.
+
+{% answer isCorrect=false %}
+True
+{% /answer %}
+{% answer isCorrect=true %}
+False
+{% /answer %}
+{% /question %}
+
+{% question %}
+The AI company can keep my messages.
+
+{% answer isCorrect=true %}
+True
+{% /answer %}
+{% answer isCorrect=false %}
+False
+{% /answer %}
+{% /question %}
+
+{% question %}
+I feel sad. I can talk to a person I trust.
+
+{% answer isCorrect=true %}
+True
+{% /answer %}
+{% answer isCorrect=false %}
+False
+{% /answer %}
+{% /question %}
+
+{% question %}
+An AI assistant knows me like a friend.
+
+{% answer isCorrect=false %}
+True
+{% /answer %}
+{% answer isCorrect=true %}
+False
+{% /answer %}
+{% /question %}
 {% /quiz %}
 {% /slideshow %}

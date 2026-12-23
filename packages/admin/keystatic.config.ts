@@ -11,6 +11,7 @@ import { slideAlignValues, type SlideSchema } from '@schemas/slide';
 import type { ImageContainerSchema } from '@schemas/image';
 import type { MatchingGameSchema, OrderGameSchema } from '@schemas/games';
 import type { MatchingGamePair, OrderGameItem } from '@core-types/games';
+import type { Answer } from '@core-types/quiz';
 import type { ActivitySchema, DecisionButtonSchema, TextInputSchema } from '@schemas/common';
 import { slugReservedKeywordsRegex, slugReservedKeywordsMessage, courseUnitRegex, courseUnitValidationMessage } from '@schemas/validation';
 
@@ -333,45 +334,57 @@ const createComponents = (collectionName: string) => ({
       cover: fields.checkbox({ label: 'Show Cover Slide', defaultValue: false }),
     },
   }),
-  question: block({
+  question: wrapper({
     label: 'Question',
     description: markdocTagAttributes.question.description,
-    schema: {
-      prompt: fields.text({ label: 'Prompt', validation: { isRequired: true }, multiline: true }),
-      image: fields.text({ label: 'Question Image Path' }),
-      imageAlt: fields.text({ label: 'Question Image Alternative Text' }),
-      answers: fields.array(
-        fields.object({
-          text: fields.text({ label: 'Answer Text', validation: { isRequired: true } }),
-          isCorrect: fields.checkbox({ label: 'Is Correct', defaultValue: false }),
-          explanation: fields.text({ label: 'Explanation' }),
-          image: fields.text({ label: 'Answer Image Path' }),
-          imageAlt: fields.text({ label: 'Answer Image Alternative Text' }),
-        }),
-        {
-          label: 'Answers',
-          itemLabel: (props) => props.fields.text.value ?? 'New Answer',
-          validation: { length: { min: 1 } },
-        }
-      ),
-    },
+    schema: {},
     ContentView: (props) => {
-      const { prompt, answers } = props.value || {};
+      return React.createElement(
+        'div',
+        { style: { border: '2px solid #e0e0e0', borderRadius: '8px', marginBottom: '16px', backgroundColor: '#fff', overflow: 'hidden' } },
+        React.createElement(
+          'div',
+          {
+            contentEditable: false,
+            style: { userSelect: 'none', backgroundColor: '#f0f9ff', padding: '12px', borderBottom: '1px solid #e0e0e0', display: 'flex', flexDirection: 'column', gap: '8px', lineHeight: 1.1 },
+          },
+          React.createElement('span', { style: { fontWeight: 'bold', color: '#0284c7' } }, 'Question'),
+          React.createElement('span', { style: { fontStyle: 'italic', fontSize: '0.8em', color: '#64748b' } }, '(Write the prompt below, then insert one Answer component per option)'),
+        ),
+        React.createElement('div', { style: { padding: '12px' } }, props.children)
+      );
+    }
+  }),
+  answer: wrapper({
+    label: 'Answer',
+    description: markdocTagAttributes.answer.description,
+    schema: {
+      isCorrect: fields.checkbox({
+        label: 'Is Correct',
+        description: markdocTagAttributes.answer.attributes.isCorrect.description,
+        defaultValue: markdocTagAttributes.answer.attributes.isCorrect.default,
+      }),
+      explanation: fields.text({
+        label: 'Explanation',
+        description: markdocTagAttributes.answer.attributes.explanation.description,
+      }),
+    } satisfies Record<keyof Answer, ComponentSchema>,
+    ContentView: (props) => {
+      const { isCorrect, explanation } = props.value || {};
 
       return React.createElement(
         'div',
-        { style: { border: '2px solid #e0e0e0', borderRadius: '8px', padding: '12px', marginBottom: '16px', backgroundColor: '#f9fafb' } },
-        React.createElement('strong', {}, 'Question: '),
-        React.createElement('span', {}, prompt || 'New Question'),
-        React.createElement('ul', { style: { marginTop: '8px' } },
-          (answers || []).map((answer, index) => 
-            React.createElement('li', { key: index, style: { color: answer.isCorrect ? '#16a34a' : '#000' } },
-              answer.text || 'New Answer',
-              answer.isCorrect ? ' ✅' : '',
-              answer.explanation ? ` (Explanation: ${answer.explanation})` : ''
-            )
-          ) 
-        )
+        { style: { border: `2px solid ${isCorrect ? '#22c55e' : '#e0e0e0'}`, borderRadius: '8px', marginBottom: '8px', backgroundColor: '#fff', overflow: 'hidden' } },
+        React.createElement(
+          'div',
+          {
+            contentEditable: false,
+            style: { userSelect: 'none', backgroundColor: isCorrect ? '#dcfce7' : '#f1f5f9', padding: '8px 12px', borderBottom: '1px solid #e0e0e0', display: 'flex', flexDirection: 'column', gap: '4px', lineHeight: 1.2 },
+          },
+          React.createElement('span', { style: { fontWeight: 'bold' } }, isCorrect ? 'Answer (correct ✅)' : 'Answer'),
+          explanation && React.createElement('span', { style: { fontSize: '0.8em', color: '#475569' } }, `Explanation: ${explanation}`),
+        ),
+        React.createElement('div', { style: { padding: '8px 12px' } }, props.children)
       );
     }
   }),

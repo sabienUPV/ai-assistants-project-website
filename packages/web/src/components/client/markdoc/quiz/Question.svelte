@@ -1,11 +1,11 @@
 <script lang="ts">
+  import type { Snippet } from 'svelte';
   import type { Answer } from '@core-types/quiz';
 
   interface Props {
-    prompt: string;
-    image?: string;
-    imageAlt?: string;
     answers: Answer[];
+    promptId: string;
+    children?: Snippet; // Prompt and answer cards, rendered at build time
     localizedTexts?: {
       correctAnswerLabel?: string;
       incorrectAnswerLabel?: string;
@@ -13,7 +13,7 @@
       printAnswerNoExplanationLabel?: string;
     };
   }
-  const { prompt, image, imageAlt, answers, localizedTexts }: Props = $props();
+  const { answers, promptId, children, localizedTexts }: Props = $props();
 
   // Local state for the question.
   let status = $state<'playing' | 'revealed'>('playing');
@@ -37,6 +37,30 @@
 
   function findSlideElement() {
     return container.closest<HTMLElement>('.markdoc-slide');
+  }
+
+  // The answer cards are static HTML, so their state is reflected with classes and attributes.
+  $effect(() => {
+    if (!container) return;
+
+    container.querySelectorAll<HTMLElement>('.answer-btn').forEach((card, index) => {
+      const answer = answers[index];
+      const isSelected = selectedAnswer === answer;
+      card.classList.toggle('is-selected', isSelected);
+      card.classList.toggle('is-correct', answer.isCorrect && (!allCorrect || isSelected));
+
+      const button = card.querySelector<HTMLButtonElement>('.answer-select');
+      if (button) button.disabled = status === 'revealed';
+    });
+  });
+
+  function handleClick(event: Event) {
+    const button = (event.target as Element).closest('.answer-select');
+    if (!button) return;
+
+    const buttons = Array.from(container.querySelectorAll('.answer-select'));
+    const answer = answers[buttons.indexOf(button)];
+    if (answer) guess(answer);
   }
 
   function guess(answer: Answer) {
@@ -142,6 +166,8 @@
     window.addEventListener('beforeprint', beforePrintHandler);
     window.addEventListener('afterprint', afterPrintHandler);
     
+    container.addEventListener('click', handleClick);
+
     // Listen for reset events from the parent quiz.
     container.addEventListener('resetquestion', resetQuestionHandler);
 
@@ -168,6 +194,7 @@
     }
     
     return () => {
+      container.removeEventListener('click', handleClick);
       container.removeEventListener('resetquestion', resetQuestionHandler);
       window.removeEventListener('beforeprint', beforePrintHandler);
       window.removeEventListener('afterprint', afterPrintHandler);
@@ -191,36 +218,14 @@
   });
 </script>
 
-<div class="question-container" class:is-revealed={status === 'revealed'} bind:this={container}>
-  <div class="question-prompt">
-    {#if image}
-      <img class="question-image" src={image} alt={imageAlt ?? ''} loading="lazy" decoding="async" />
-    {/if}
-    <h3 class="question-title">{prompt}</h3>
-  </div>
-
-  <div class="buttons">
-    {#each answers as ans, index}
-      <button 
-        class="answer-btn"
-        // Note: We know this reveals the answer if you check the CSS. If you found this, good for you. But since our courses are public, for educational purposes, and don't give any qualifications, we don't need anti-cheat measures.
-        class:is-correct={ans.isCorrect && (!allCorrect || selectedAnswer === ans)}
-        class:is-selected={selectedAnswer === ans}
-        onclick={() => guess(ans)}
-        disabled={status === 'revealed'}
-      >
-        <span class="answer-number">{index + 1})</span>
-        <span class="answer-content">
-          {#if ans.image}
-            <img class="answer-image" src={ans.image} alt={ans.imageAlt ?? ''} loading="lazy" decoding="async" />
-          {/if}
-          {#if ans.text}
-            <span class="answer-text">{ans.text}</span>
-          {/if}
-        </span>
-      </button>
-    {/each}
-  </div>
+<div
+  class="question-container"
+  class:is-revealed={status === 'revealed'}
+  role="group"
+  aria-labelledby={promptId}
+  bind:this={container}
+>
+  {@render children?.()}
 
   <div class="result-box">
     {#if status === 'revealed' && selectedAnswer}
@@ -261,32 +266,70 @@
     text-align: center;
   }
 
-  .question-title {
+  /* NOTE: The prompt and the answer cards are slotted static HTML, hence the :global() selectors.
+     Some selectors are intentionally long, to override the generic slide content styles. */
+  .question-container :global(.question-prompt) {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    width: 100%;
+    min-width: 0;
+    gap: 1rem;
+    margin-bottom: 2rem;
     font-size: 1.5rem;
-    margin: 0;
+    font-weight: 500;
     line-height: 1.4;
     color: var(--color-text);
   }
 
-  .question-prompt {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    max-width: 100%;
-    gap: 1rem;
-    margin-bottom: 2rem;
+  .question-container :global(:is(.question-prompt, .answer-content) strong) {
+    font-weight: 800;
   }
 
-  .question-image {
+  :global(.markdoc-slide[data-img-count] .slide-content .question-container :is(.question-prompt, .answer-content) :is(p, ul, ol)) {
+    margin-block: 0;
+  }
+
+  :global(.markdoc-slide[data-img-count] .slide-content .question-container :is(.question-prompt, .answer-content) img:not(.cropped-image, .flag-icon)) {
     display: block;
+    height: auto;
+    object-fit: contain;
+    margin: 0 auto;
+  }
+
+  /* Pictograms keep their requested size (capped below); other images keep their aspect ratio. */
+  :global(.markdoc-slide[data-img-count] .slide-content .question-container :is(.question-prompt, .answer-content) img:not(.cropped-image, .flag-icon, .arasaac-picto)) {
     width: auto;
+  }
+
+  :global(.markdoc-slide[data-img-count] .slide-content .question-container .question-prompt img:not(.cropped-image, .flag-icon)) {
     max-width: min(100%, 22rem);
     max-height: 16rem;
-    object-fit: contain;
+  }
+
+  /* Pictograms are square: cap both sides equally. */
+  :global(.markdoc-slide[data-img-count] .slide-content .question-container .question-prompt img.arasaac-picto) {
+    max-width: min(100%, 16rem);
+  }
+
+  :global(.markdoc-slide[data-img-count] .slide-content .question-container .answer-content img:not(.cropped-image, .flag-icon)) {
+    max-width: min(100%, 6rem);
+    max-height: 6rem;
+  }
+
+  .question-container :global(:is(.question-prompt, .answer-content) .markdoc-columns) {
+    margin-block: 0;
+  }
+
+  /* Answer cards are narrow: always fit the columns to the available width. */
+  .question-container :global(.answer-content .markdoc-columns) {
+    width: 100%;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 6rem), 1fr)) !important;
+    gap: 0.75rem;
   }
 
   /* Responsive answer grid. */
-  .buttons {
+  .question-container :global(.buttons) {
     display: grid;
     grid-template-columns: minmax(0, 1fr); /* One column on small screens. */
     gap: 1rem;
@@ -295,23 +338,36 @@
   }
 
   @media (min-width: 600px) {
-    .buttons {
+    .question-container :global(.buttons) {
       grid-template-columns: repeat(2, minmax(0, 1fr)); /* Two columns on wider screens. */
     }
   }
 
   @media screen and (max-width: 1000px) {
-    :global(html.easy-to-read) .buttons {
+    :global(html.easy-to-read) .question-container :global(.buttons) {
       grid-template-columns: minmax(0, 1fr);
     }
   }
 
-  .answer-btn {
+  /* In Easy Read mode, prompts keep the subtitle size (same as an h3). */
+  @media screen {
+    :global(html.easy-to-read) .question-container :global(.question-prompt > :is(p, ul, ol)),
+    :global(html.easy-to-read) .question-container :global(.question-prompt > :is(p, ul, ol) *) {
+      font-size: 3.5rem !important;
+    }
+  }
+
+  .question-container :global(.answer-btn) {
+    position: relative; /* Anchor for the button that covers the card */
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-width: 0;
     background-color: #f1f5f9;
     border: 2px solid #cbd5e1;
     color: #334155;
     border-radius: 0.5rem;
-    cursor: pointer;
     font-weight: 600;
     transition: all 0.2s ease;
     text-align: center;
@@ -323,39 +379,48 @@
     overflow-wrap: break-word;
   }
 
-  .answer-btn:hover:not(:disabled) {
+  .question-container :global(.answer-select) {
+    position: absolute;
+    inset: -2px; /* Cover the card border too */
+    z-index: 1;
+    background: transparent;
+    border: none;
+    border-radius: 0.5rem;
+    cursor: pointer;
+  }
+
+  .question-container :global(.answer-select:disabled) {
+    cursor: default;
+  }
+
+  .question-container :global(.answer-select:focus-visible) {
+    outline: 3px solid var(--color-secondary);
+    outline-offset: 2px;
+  }
+
+  .question-container:not(.is-revealed) :global(.answer-btn:hover) {
     background-color: #e2e8f0;
     border-color: #94a3b8;
     transform: translateY(-2px);
   }
 
-  .answer-number {
+  .question-container :global(.answer-number) {
+    display: none; /* Hide answer numbers until the question is revealed. */
     font-weight: bold;
     margin-right: 0.5rem;
   }
 
-  .answer-number {
-    display: none; /* Hide answer numbers until the question is revealed. */
-  }
-
-  .answer-content {
+  .question-container :global(.answer-content) {
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
     gap: 0.75rem;
+    width: 100%;
     min-width: 0;
   }
 
-  .answer-image {
-    display: block;
-    width: auto;
-    max-width: min(100%, 6rem);
-    max-height: 6rem;
-    object-fit: contain;
-  }
-
-  .question-container.is-revealed .answer-number {
+  .question-container.is-revealed :global(.answer-number) {
     display: inline; /* Show answer numbers after the question is revealed. */
   }
 
@@ -364,13 +429,13 @@
   /* NOTE: In order to simplify the CSS and make it more efficient, we use defaults with overrides to avoid extra checks. We first apply styles unselected and incorrect answers, then we override them for both selected incorrect answers and for correct answers. Since we use the same few styles in all cases, this does not add much overhead in terms of extra overrides, while making the CSS selectors way simpler, which is what matters most in terms of performance. */
 
   /* Incorrect answer, not selected (dimmed by default) */
-  .question-container.is-revealed:not(.print-question-clone) .answer-btn {
+  .question-container.is-revealed:not(.print-question-clone) :global(.answer-btn) {
     opacity: 0.5;
     background-color: #f8fafc;
   }
 
   /* Incorrect answer, selected (highlighted in red) */
-  .question-container.is-revealed:where(:not(.print-question-clone)) .answer-btn.is-selected {
+  .question-container.is-revealed:where(:not(.print-question-clone)) :global(.answer-btn.is-selected) {
     opacity: 1;
     background-color: #fee2e2;
     border-color: #ef4444;
@@ -378,7 +443,7 @@
   }
 
   /* Correct answer */
-  .question-container.is-revealed .answer-btn.is-correct {
+  .question-container.is-revealed :global(.answer-btn.is-correct) {
     opacity: 1;
     background-color: #dcfce7;
     border-color: #22c55e;
@@ -411,6 +476,16 @@
 
   .result-selected-heading.success { color: #166534; }
   .result-selected-heading.error { color: #991b1b; }
+
+  .explanations .answer-number {
+    display: none;
+    font-weight: bold;
+    margin-right: 0.5rem;
+  }
+
+  .question-container.is-revealed .explanations .answer-number {
+    display: inline;
+  }
 
   .explanation {
     margin: 0;
@@ -453,23 +528,31 @@
 
   /* NOTE: We don't control the visibility of the original and cloned slides from CSS here because, since the slides are parent elements, we would need to use the :has() pseudo-class, which is not supported in all browsers yet. Instead, we inject global CSS classes "print-only" and "no-print" via JS to the original and cloned slide elements, so that the CSS style is apply from the top and works on all browsers */
   @media print {
-    .question-prompt,
-    .answer-btn {
+    .question-container :global(.question-prompt > *),
+    .question-container :global(.answer-btn) {
       break-inside: avoid;
       page-break-inside: avoid;
     }
 
-    .question-image {
+    :global(.markdoc-slide[data-img-count] .slide-content .question-container .question-prompt img:not(.cropped-image, .flag-icon)) {
       max-height: 12rem;
     }
 
-    .answer-image {
+    :global(.markdoc-slide[data-img-count] .slide-content .question-container .answer-content img:not(.cropped-image, .flag-icon)) {
       max-height: 4rem;
     }
 
+    /* The global print styles paint every element white: hide the overlay so it does not cover the answer. */
+    .question-container :global(.answer-select) {
+      display: none;
+    }
+
     /* Add a check mark so the correct answer remains identifiable in print. */
-    .question-container.is-revealed .answer-btn.is-correct::after {
-      content: ' ✅';
+    .question-container.is-revealed :global(.answer-btn.is-correct::after) {
+      content: '✅';
+      position: absolute;
+      top: 0.25rem;
+      right: 0.5rem;
     }
 
     /* Hide the disclosure marker in print. */

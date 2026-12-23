@@ -42,7 +42,16 @@ For a classroom activity, print and cut out these cards.
 {% /columns %}
 {% /slide %}
 {% quiz cover=false %}
-{% question prompt="What validates course frontmatter?" answers=[{text: "The shared schema", isCorrect: true, explanation: "The collection uses the shared course schema."}, {text: "The video player", isCorrect: false}] /%}
+{% question %}
+What validates course frontmatter?
+
+{% answer isCorrect=true explanation="The collection uses the shared course schema." %}
+The shared schema
+{% /answer %}
+{% answer isCorrect=false %}
+The video player
+{% /answer %}
+{% /question %}
 {% /quiz %}
 {% /slideshow %}
 

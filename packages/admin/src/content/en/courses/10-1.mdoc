@@ -145,37 +145,141 @@ Pay attention when others are speaking.
 {% /slide %}
 
 {% quiz %}
-{% question
-   prompt="I need to take my medication"
-   answers=[{text: "I help myself.", isCorrect: true, explanation: "Thank you for sharing your choice."}, {text: "I ask a person I trust.", isCorrect: true, explanation: "Thank you for sharing your choice."}, {text: "I use my phone.", isCorrect: true, explanation: "Thank you for sharing your choice."}, {text: "I go to the doctor.", isCorrect: true, explanation: "Thank you for sharing your choice."}] /%}
+{% question %}
+I need to take my medication
 
-{% question
-   prompt="I have a headache"
-   answers=[{text: "I help myself.", isCorrect: true, explanation: "Thank you for sharing your choice."}, {text: "I ask a person I trust.", isCorrect: true, explanation: "Thank you for sharing your choice."}, {text: "I use my phone.", isCorrect: true, explanation: "Thank you for sharing your choice."}, {text: "I go to the doctor.", isCorrect: true, explanation: "Thank you for sharing your choice."}] /%}
+{% answer isCorrect=true explanation="Thank you for sharing your choice." %}
+I help myself.
+{% /answer %}
+{% answer isCorrect=true explanation="Thank you for sharing your choice." %}
+I ask a person I trust.
+{% /answer %}
+{% answer isCorrect=true explanation="Thank you for sharing your choice." %}
+I use my phone.
+{% /answer %}
+{% answer isCorrect=true explanation="Thank you for sharing your choice." %}
+I go to the doctor.
+{% /answer %}
+{% /question %}
 
-{% question
-   prompt="I have to remember an appointment"
-   answers=[{text: "I help myself.", isCorrect: true, explanation: "Thank you for sharing your choice."}, {text: "I ask a person I trust.", isCorrect: true, explanation: "Thank you for sharing your choice."}, {text: "I use my phone.", isCorrect: true, explanation: "Thank you for sharing your choice."}, {text: "I go to the doctor.", isCorrect: true, explanation: "Thank you for sharing your choice."}] /%}
+{% question %}
+I have a headache
 
-{% question
-   prompt="I have a question about my health"
-   answers=[{text: "I help myself.", isCorrect: true, explanation: "Thank you for sharing your choice."}, {text: "I ask a person I trust.", isCorrect: true, explanation: "Thank you for sharing your choice."}, {text: "I use my phone.", isCorrect: true, explanation: "Thank you for sharing your choice."}, {text: "I go to the doctor.", isCorrect: true, explanation: "Thank you for sharing your choice."}] /%}
+{% answer isCorrect=true explanation="Thank you for sharing your choice." %}
+I help myself.
+{% /answer %}
+{% answer isCorrect=true explanation="Thank you for sharing your choice." %}
+I ask a person I trust.
+{% /answer %}
+{% answer isCorrect=true explanation="Thank you for sharing your choice." %}
+I use my phone.
+{% /answer %}
+{% answer isCorrect=true explanation="Thank you for sharing your choice." %}
+I go to the doctor.
+{% /answer %}
+{% /question %}
 
-{% question
-   prompt="I need to reserve a doctor appointment."
-   answers=[{text: "I help myself.", isCorrect: true, explanation: "Thank you for sharing your choice."}, {text: "I ask a person I trust.", isCorrect: true, explanation: "Thank you for sharing your choice."}, {text: "I use my phone.", isCorrect: true, explanation: "Thank you for sharing your choice."}, {text: "I go to the doctor.", isCorrect: true, explanation: "Thank you for sharing your choice."}] /%}
+{% question %}
+I have to remember an appointment
 
-{% question
-   prompt="I have a cold."
-   answers=[{text: "I help myself.", isCorrect: true, explanation: "Thank you for sharing your choice."}, {text: "I ask a person I trust.", isCorrect: true, explanation: "Thank you for sharing your choice."}, {text: "I use my phone.", isCorrect: true, explanation: "Thank you for sharing your choice."}, {text: "I go to the doctor.", isCorrect: true, explanation: "Thank you for sharing your choice."}] /%}
+{% answer isCorrect=true explanation="Thank you for sharing your choice." %}
+I help myself.
+{% /answer %}
+{% answer isCorrect=true explanation="Thank you for sharing your choice." %}
+I ask a person I trust.
+{% /answer %}
+{% answer isCorrect=true explanation="Thank you for sharing your choice." %}
+I use my phone.
+{% /answer %}
+{% answer isCorrect=true explanation="Thank you for sharing your choice." %}
+I go to the doctor.
+{% /answer %}
+{% /question %}
 
-{% question
-   prompt="I do not understand my medicine paper."
-   answers=[{text: "I help myself.", isCorrect: true, explanation: "Thank you for sharing your choice."}, {text: "I ask a person I trust.", isCorrect: true, explanation: "Thank you for sharing your choice."}, {text: "I use my phone.", isCorrect: true, explanation: "Thank you for sharing your choice."}, {text: "I go to the doctor.", isCorrect: true, explanation: "Thank you for sharing your choice."}] /%}
+{% question %}
+I have a question about my health
 
-{% question
-   prompt="I cut my finger."
-   answers=[{text: "I help myself.", isCorrect: true, explanation: "Thank you for sharing your choice."}, {text: "I ask a person I trust.", isCorrect: true, explanation: "Thank you for sharing your choice."}, {text: "I use my phone.", isCorrect: true, explanation: "Thank you for sharing your choice."}, {text: "I go to the doctor.", isCorrect: true, explanation: "Thank you for sharing your choice."}] /%}
+{% answer isCorrect=true explanation="Thank you for sharing your choice." %}
+I help myself.
+{% /answer %}
+{% answer isCorrect=true explanation="Thank you for sharing your choice." %}
+I ask a person I trust.
+{% /answer %}
+{% answer isCorrect=true explanation="Thank you for sharing your choice." %}
+I use my phone.
+{% /answer %}
+{% answer isCorrect=true explanation="Thank you for sharing your choice." %}
+I go to the doctor.
+{% /answer %}
+{% /question %}
+
+{% question %}
+I need to reserve a doctor appointment.
+
+{% answer isCorrect=true explanation="Thank you for sharing your choice." %}
+I help myself.
+{% /answer %}
+{% answer isCorrect=true explanation="Thank you for sharing your choice." %}
+I ask a person I trust.
+{% /answer %}
+{% answer isCorrect=true explanation="Thank you for sharing your choice." %}
+I use my phone.
+{% /answer %}
+{% answer isCorrect=true explanation="Thank you for sharing your choice." %}
+I go to the doctor.
+{% /answer %}
+{% /question %}
+
+{% question %}
+I have a cold.
+
+{% answer isCorrect=true explanation="Thank you for sharing your choice." %}
+I help myself.
+{% /answer %}
+{% answer isCorrect=true explanation="Thank you for sharing your choice." %}
+I ask a person I trust.
+{% /answer %}
+{% answer isCorrect=true explanation="Thank you for sharing your choice." %}
+I use my phone.
+{% /answer %}
+{% answer isCorrect=true explanation="Thank you for sharing your choice." %}
+I go to the doctor.
+{% /answer %}
+{% /question %}
+
+{% question %}
+I do not understand my medicine paper.
+
+{% answer isCorrect=true explanation="Thank you for sharing your choice." %}
+I help myself.
+{% /answer %}
+{% answer isCorrect=true explanation="Thank you for sharing your choice." %}
+I ask a person I trust.
+{% /answer %}
+{% answer isCorrect=true explanation="Thank you for sharing your choice." %}
+I use my phone.
+{% /answer %}
+{% answer isCorrect=true explanation="Thank you for sharing your choice." %}
+I go to the doctor.
+{% /answer %}
+{% /question %}
+
+{% question %}
+I cut my finger.
+
+{% answer isCorrect=true explanation="Thank you for sharing your choice." %}
+I help myself.
+{% /answer %}
+{% answer isCorrect=true explanation="Thank you for sharing your choice." %}
+I ask a person I trust.
+{% /answer %}
+{% answer isCorrect=true explanation="Thank you for sharing your choice." %}
+I use my phone.
+{% /answer %}
+{% answer isCorrect=true explanation="Thank you for sharing your choice." %}
+I go to the doctor.
+{% /answer %}
+{% /question %}
 
 {% /quiz %}
 {% /slideshow %}

@@ -654,12 +654,6 @@ def postprocess_and_save(llm_output, unit_str, title_str, unit_folder, output_im
         resolve_markdown_image,
         llm_output,
     )
-    processed_mdoc = re.sub(
-        rf'(\bimage\s*[:=]\s*")({extracted_image})(")',
-        rf'\1{astro_asset_path}/\2\3',
-        processed_mdoc,
-        flags=re.IGNORECASE,
-    )
     processed_mdoc = sanitize_markdoc_tags(processed_mdoc)
 
     # 2. Remove Redundant Slide Titles

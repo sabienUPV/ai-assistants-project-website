@@ -30,34 +30,89 @@ False
 {% /slide %}
 
 {% quiz %}
-{% question
-   prompt="The AI assistant can help me find the next bus."
-   image="@admin-assets/images/courses/6-7/slide_3_Freeform_8.png"
-   imageAlt="AI assistant finding the next bus"
-   answers=[{text: "True", isCorrect: true, image: "@admin-assets/images/courses/6-7/slide_2_Freeform_8.png"}, {text: "False", isCorrect: false, image: "@admin-assets/images/courses/6-7/slide_2_Freeform_9.png"}] /%}
+{% question %}
+![AI assistant finding the next bus](@admin-assets/images/courses/6-7/slide_3_Freeform_8.png)
 
-{% question
-   prompt="It is safe to tell the assistant my home address."
-   image="@admin-assets/images/courses/6-7/slide_5_Freeform_6.png"
-   imageAlt="Telling the assistant my home address"
-   answers=[{text: "True", isCorrect: false, image: "@admin-assets/images/courses/6-7/slide_2_Freeform_8.png"}, {text: "False", isCorrect: true, image: "@admin-assets/images/courses/6-7/slide_2_Freeform_9.png"}] /%}
+The AI assistant can help me find the next bus.
 
-{% question
-   prompt="\"Where is a pharmacy near Termini station?\" is a correct prompt. It has a need and a place."
-   image="@admin-assets/images/courses/6-7/slide_7_Freeform_6.png"
-   imageAlt="Pharmacy near Termini station prompt"
-   answers=[{text: "True", isCorrect: true, image: "@admin-assets/images/courses/6-7/slide_2_Freeform_8.png"}, {text: "False", isCorrect: false, image: "@admin-assets/images/courses/6-7/slide_2_Freeform_9.png"}] /%}
+{% answer isCorrect=true %}
+![](@admin-assets/images/courses/6-7/slide_2_Freeform_8.png)
 
-{% question
-   prompt="The question \"Where can I eat a pizza?\" is a complete prompt"
-   image="@admin-assets/images/courses/6-7/slide_9_Freeform_6.png"
-   imageAlt="Pizza prompt example"
-   answers=[{text: "True", isCorrect: false, image: "@admin-assets/images/courses/6-7/slide_2_Freeform_8.png"}, {text: "False", isCorrect: true, image: "@admin-assets/images/courses/6-7/slide_2_Freeform_9.png", explanation: "The place is missing."}] /%}
+True
+{% /answer %}
+{% answer isCorrect=false %}
+![](@admin-assets/images/courses/6-7/slide_2_Freeform_9.png)
 
-{% question
-   prompt="With internet search, the assistant is never wrong."
-   image="@admin-assets/images/courses/6-7/slide_11_Freeform_6.png"
-   imageAlt="Internet search assistant"
-   answers=[{text: "True", isCorrect: false, image: "@admin-assets/images/courses/6-7/slide_2_Freeform_8.png"}, {text: "False", isCorrect: true, image: "@admin-assets/images/courses/6-7/slide_2_Freeform_9.png"}] /%}
+False
+{% /answer %}
+{% /question %}
+
+{% question %}
+![Telling the assistant my home address](@admin-assets/images/courses/6-7/slide_5_Freeform_6.png)
+
+It is safe to tell the assistant my home address.
+
+{% answer isCorrect=false %}
+![](@admin-assets/images/courses/6-7/slide_2_Freeform_8.png)
+
+True
+{% /answer %}
+{% answer isCorrect=true %}
+![](@admin-assets/images/courses/6-7/slide_2_Freeform_9.png)
+
+False
+{% /answer %}
+{% /question %}
+
+{% question %}
+![Pharmacy near Termini station prompt](@admin-assets/images/courses/6-7/slide_7_Freeform_6.png)
+
+"Where is a pharmacy near Termini station?" is a correct prompt. It has a need and a place.
+
+{% answer isCorrect=true %}
+![](@admin-assets/images/courses/6-7/slide_2_Freeform_8.png)
+
+True
+{% /answer %}
+{% answer isCorrect=false %}
+![](@admin-assets/images/courses/6-7/slide_2_Freeform_9.png)
+
+False
+{% /answer %}
+{% /question %}
+
+{% question %}
+![Pizza prompt example](@admin-assets/images/courses/6-7/slide_9_Freeform_6.png)
+
+The question "Where can I eat a pizza?" is a complete prompt
+
+{% answer isCorrect=false %}
+![](@admin-assets/images/courses/6-7/slide_2_Freeform_8.png)
+
+True
+{% /answer %}
+{% answer isCorrect=true explanation="The place is missing." %}
+![](@admin-assets/images/courses/6-7/slide_2_Freeform_9.png)
+
+False
+{% /answer %}
+{% /question %}
+
+{% question %}
+![Internet search assistant](@admin-assets/images/courses/6-7/slide_11_Freeform_6.png)
+
+With internet search, the assistant is never wrong.
+
+{% answer isCorrect=false %}
+![](@admin-assets/images/courses/6-7/slide_2_Freeform_8.png)
+
+True
+{% /answer %}
+{% answer isCorrect=true %}
+![](@admin-assets/images/courses/6-7/slide_2_Freeform_9.png)
+
+False
+{% /answer %}
+{% /question %}
 {% /quiz %}
 {% /slideshow %}

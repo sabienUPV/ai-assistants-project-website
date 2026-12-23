@@ -42,7 +42,16 @@ Para uma atividade em grupo, imprime e recorta estes cartões.
 {% /columns %}
 {% /slide %}
 {% quiz cover=false %}
-{% question prompt="O que valida os metadados do curso?" answers=[{text: "O esquema partilhado", isCorrect: true, explanation: "A coleção usa o esquema de curso partilhado."}, {text: "O leitor de vídeo", isCorrect: false}] /%}
+{% question %}
+O que valida os metadados do curso?
+
+{% answer isCorrect=true explanation="A coleção usa o esquema de curso partilhado." %}
+O esquema partilhado
+{% /answer %}
+{% answer isCorrect=false %}
+O leitor de vídeo
+{% /answer %}
+{% /question %}
 {% /quiz %}
 {% /slideshow %}
 

@@ -887,7 +887,7 @@ class ExtractTests(unittest.TestCase):
         response = (
             r'{% slide title="Say \u0022hi\u0022" %}' "\n"
             r"\u201CQuoted\u201D One\u00a0two \\u201C" "\n"
-            r'{% question answers=[{text: "A \u0022yes\u0022", isCorrect: true}] /%}' "\n"
+            r'{% orderGame items=[{text: "A \u0022yes\u0022"}] /%}' "\n"
             "{% /slide %}"
         )
         with tempfile.TemporaryDirectory() as temp:
@@ -902,7 +902,7 @@ class ExtractTests(unittest.TestCase):
             result = (root / "content" / "10-3.mdoc").read_text(encoding="utf-8")
         self.assertIn(r'title="Say \"hi\""', result)
         self.assertIn("\u201cQuoted\u201d One two " r"\\u201C", result)
-        self.assertIn(r'{text: "A \"yes\"", isCorrect: true}', result)
+        self.assertIn(r'{text: "A \"yes\""}', result)
 
     def test_malformed_arasaac_descr_warns_without_converting(self):
         malformed = [
@@ -1114,8 +1114,12 @@ class ExtractTests(unittest.TestCase):
     def test_postprocessing_repairs_attribute_quotes_and_resolves_tag_images(self):
         response = (
             "{% slide title=\"GAME: \"We're meeting for drinks at 7 pm\"\" %}\n"
-            '{% question prompt="Choose "yes" or no" image="slide_3_Freeform_8.png" '
-            'answers=[{text: "Yes", isCorrect: true, image: "slide_3_icon.png"}] %}\n'
+            '{% question %}\n'
+            '![Choice](slide_3_Freeform_8.png)\n'
+            '{% answer isCorrect=true explanation="Say "yes" or no" %}\n'
+            '![](slide_3_icon.png)\n'
+            '{% /answer %}\n'
+            '{% /question %}\n'
             '{% /slide %}'
         )
         with tempfile.TemporaryDirectory() as temp:
@@ -1133,9 +1137,9 @@ class ExtractTests(unittest.TestCase):
                 "title=\"GAME: \\\"We're meeting for drinks at 7 pm\\\"\"",
                 result,
             )
-            self.assertIn('prompt="Choose \\"yes\\" or no"', result)
-            self.assertIn(f'image="{asset_path}slide_3_Freeform_8.png"', result)
-            self.assertIn(f'image: "{asset_path}slide_3_icon.png"', result)
+            self.assertIn('explanation="Say \\"yes\\" or no"', result)
+            self.assertIn(f'![Choice]({asset_path}slide_3_Freeform_8.png)', result)
+            self.assertIn(f'![]({asset_path}slide_3_icon.png)', result)
 
     def test_postprocessing_preserves_image_alt_and_destination(self):
         response = (

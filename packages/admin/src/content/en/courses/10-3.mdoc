@@ -57,41 +57,104 @@ There are no wrong answers.
 {% /slide %}
 
 {% quiz %}
-{% question
-   prompt="Alex is at the **pharmacy**. The pharmacist asks: \"What **medicine** do you take?\""
-   answers=[{text: "Alex can share it", isCorrect: true, explanation: "Thank you for sharing your choice."}, {text: "Alex keeps it private.", isCorrect: true, explanation: "Thank you for sharing your choice."}] /%}
+{% question %}
+Alex is at the **pharmacy**. The pharmacist asks: "What **medicine** do you take?"
 
-{% question
-   prompt="Alex is at the **doctor**. The doctor asks: \"What **medicine** do you take?\""
-   answers=[{text: "Alex can share it", isCorrect: true, explanation: "Thank you for sharing your choice."}, {text: "Alex keeps it private.", isCorrect: true, explanation: "Thank you for sharing your choice."}] /%}
+{% answer isCorrect=true explanation="Thank you for sharing your choice." %}
+Alex can share it
+{% /answer %}
+{% answer isCorrect=true explanation="Thank you for sharing your choice." %}
+Alex keeps it private.
+{% /answer %}
+{% /question %}
 
-{% question
-   prompt="Alex is using an **AI assistant**. The AI assistant asks: \"What **medicine** do you take?\""
-   answers=[{text: "Alex can share it", isCorrect: true, explanation: "Thank you for sharing your choice."}, {text: "Alex keeps it private.", isCorrect: true, explanation: "Thank you for sharing your choice."}] /%}
+{% question %}
+Alex is at the **doctor**. The doctor asks: "What **medicine** do you take?"
 
-{% question
-   prompt="Alex feels **sad**. Alex tells his **doctor**."
-   answers=[{text: "Alex can share it", isCorrect: true, explanation: "Thank you for sharing your choice."}, {text: "Alex keeps it private.", isCorrect: true, explanation: "Thank you for sharing your choice."}] /%}
+{% answer isCorrect=true explanation="Thank you for sharing your choice." %}
+Alex can share it
+{% /answer %}
+{% answer isCorrect=true explanation="Thank you for sharing your choice." %}
+Alex keeps it private.
+{% /answer %}
+{% /question %}
 
-{% question
-   prompt="Alex feels **sad**. Alex writes it to an **AI assistant**."
-   answers=[{text: "Alex can share it", isCorrect: true, explanation: "Thank you for sharing your choice."}, {text: "Alex keeps it private.", isCorrect: true, explanation: "Thank you for sharing your choice."}] /%}
+{% question %}
+Alex is using an **AI assistant**. The AI assistant asks: "What **medicine** do you take?"
 
-{% question
-   prompt="Alex feels **sad**. Alex writes it on **social media**."
-   answers=[{text: "Alex can share it", isCorrect: true, explanation: "Thank you for sharing your choice."}, {text: "Alex keeps it private.", isCorrect: true, explanation: "Thank you for sharing your choice."}] /%}
+{% answer isCorrect=true explanation="Thank you for sharing your choice." %}
+Alex can share it
+{% /answer %}
+{% answer isCorrect=true explanation="Thank you for sharing your choice." %}
+Alex keeps it private.
+{% /answer %}
+{% /question %}
 
-{% question
-   prompt="Alex feels **sad**. Alex writes it to **his best friend**."
-   answers=[{text: "Alex can share it", isCorrect: true, explanation: "Thank you for sharing your choice."}, {text: "Alex keeps it private.", isCorrect: true, explanation: "Thank you for sharing your choice."}] /%}
+{% question %}
+Alex feels **sad**. Alex tells his **doctor**.
 
-{% question
-   prompt="Alex talks to his **phone**. Alex says: \"**Remind** me to take my morning pill.\""
-   answers=[{text: "Alex can share it", isCorrect: true, explanation: "Thank you for sharing your choice."}, {text: "Alex keeps it private.", isCorrect: true, explanation: "Thank you for sharing your choice."}] /%}
+{% answer isCorrect=true explanation="Thank you for sharing your choice." %}
+Alex can share it
+{% /answer %}
+{% answer isCorrect=true explanation="Thank you for sharing your choice." %}
+Alex keeps it private.
+{% /answer %}
+{% /question %}
 
-{% question
-   prompt="Alex talks to a **caregiver**. Alex says: \"**Remind** me to take my morning pill.\""
-   answers=[{text: "Alex can share it", isCorrect: true, explanation: "Thank you for sharing your choice."}, {text: "Alex keeps it private.", isCorrect: true, explanation: "Thank you for sharing your choice."}] /%}
+{% question %}
+Alex feels **sad**. Alex writes it to an **AI assistant**.
+
+{% answer isCorrect=true explanation="Thank you for sharing your choice." %}
+Alex can share it
+{% /answer %}
+{% answer isCorrect=true explanation="Thank you for sharing your choice." %}
+Alex keeps it private.
+{% /answer %}
+{% /question %}
+
+{% question %}
+Alex feels **sad**. Alex writes it on **social media**.
+
+{% answer isCorrect=true explanation="Thank you for sharing your choice." %}
+Alex can share it
+{% /answer %}
+{% answer isCorrect=true explanation="Thank you for sharing your choice." %}
+Alex keeps it private.
+{% /answer %}
+{% /question %}
+
+{% question %}
+Alex feels **sad**. Alex writes it to **his best friend**.
+
+{% answer isCorrect=true explanation="Thank you for sharing your choice." %}
+Alex can share it
+{% /answer %}
+{% answer isCorrect=true explanation="Thank you for sharing your choice." %}
+Alex keeps it private.
+{% /answer %}
+{% /question %}
+
+{% question %}
+Alex talks to his **phone**. Alex says: "**Remind** me to take my morning pill."
+
+{% answer isCorrect=true explanation="Thank you for sharing your choice." %}
+Alex can share it
+{% /answer %}
+{% answer isCorrect=true explanation="Thank you for sharing your choice." %}
+Alex keeps it private.
+{% /answer %}
+{% /question %}
+
+{% question %}
+Alex talks to a **caregiver**. Alex says: "**Remind** me to take my morning pill."
+
+{% answer isCorrect=true explanation="Thank you for sharing your choice." %}
+Alex can share it
+{% /answer %}
+{% answer isCorrect=true explanation="Thank you for sharing your choice." %}
+Alex keeps it private.
+{% /answer %}
+{% /question %}
 {% /quiz %}
 
 {% slide title="What did we learn?" %}
