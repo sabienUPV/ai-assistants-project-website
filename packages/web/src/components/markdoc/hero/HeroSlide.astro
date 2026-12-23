@@ -1,0 +1,118 @@
+---
+import { Image } from 'astro:assets';
+import type { HeroSlideSchema } from '@schemas/hero-carousel';
+import { isHexColor, isSafeHref } from '@core-utils/hero-carousel';
+import { resolveAdminImage } from '@utils/imageResolution';
+import { homeNoLocale } from '@utils/url';
+
+interface Props extends HeroSlideSchema {
+  isInitial?: boolean;
+}
+
+const {
+  variant = 'content', image, imageAlt, imageFit = 'cover', backgroundColor, overlay = 'auto',
+  logo, logoAlt, logoAnimation = 'none', eyebrow, title, subtitle, align = 'left',
+  ctaLabel, ctaHref, ctaVariant = 'primary', secondaryCtaLabel, secondaryCtaHref,
+  transition = 'inherit', kenBurns = false, startDate, endDate, isInitial,
+} = Astro.props;
+
+// Keystatic paths become imported assets. Unresolved values are dropped, never written to the HTML.
+async function resolveMedia(path?: string) {
+  if (!path) return undefined;
+  if (path.startsWith('@admin-assets/')) {
+    const asset = await resolveAdminImage(path);
+    // Vector and animated files are served as they are; other rasters get responsive variants.
+    return asset && { asset, raw: asset.format === 'svg' || asset.format === 'gif' };
+  }
+  if (/^https?:\/\//i.test(path)) return { url: path };
+  if (path.startsWith('/')) return { url: homeNoLocale(path) };
+  console.warn(`Unsupported heroSlide image path: ${path}`);
+  return undefined;
+}
+
+function resolveHref(href?: string) {
+  if (!href || !isSafeHref(href)) return undefined;
+  return href.startsWith('/') && !href.startsWith('//') ? homeNoLocale(href) : href;
+}
+
+const background = await resolveMedia(image);
+const isContent = variant === 'content';
+const logoMedia = isContent ? await resolveMedia(logo) : undefined;
+const scrim = overlay === 'auto' ? (isContent ? 'medium' : 'none') : overlay;
+const actions = isContent ? [
+  { label: ctaLabel, href: resolveHref(ctaHref), style: ctaVariant },
+  { label: secondaryCtaLabel, href: resolveHref(secondaryCtaHref), style: 'outline' },
+].filter((action) => action.label && action.href) : [];
+const loading = isInitial ? 'eager' : 'lazy';
+---
+
+<div
+  class:list={[
+    'hero-slide', `hero-slide--${variant}`, `hero-slide--${align}`, `hero-slide--fit-${imageFit}`,
+    { 'is-active': isInitial, 'has-kenburns': kenBurns },
+  ]}
+  style={backgroundColor && isHexColor(backgroundColor) ? `background-color: ${backgroundColor}` : undefined}
+  role="group"
+  data-transition={transition}
+  data-start-date={startDate || undefined}
+  data-end-date={endDate || undefined}
+  inert={isInitial === false}
+  aria-hidden={isInitial === false ? 'true' : undefined}
+>
+  {background && (background.asset && !background.raw ? (
+    <Image
+      class="hero-slide__bg"
+      src={background.asset}
+      alt={imageAlt}
+      widths={[640, 960, 1280, 1920, background.asset.width].filter((width) => width <= background.asset!.width)}
+      sizes="100vw"
+      loading={loading}
+      fetchpriority={isInitial ? 'high' : 'auto'}
+      decoding="async"
+    />
+  ) : (
+    <img
+      class="hero-slide__bg"
+      src={background.asset?.src ?? background.url}
+      alt={imageAlt}
+      width={background.asset?.width}
+      height={background.asset?.height}
+      loading={loading}
+      fetchpriority={isInitial ? 'high' : 'auto'}
+      decoding="async"
+    />
+  ))}
+  {scrim !== 'none' && <div class={`hero-slide__scrim hero-slide__scrim--${scrim}`} aria-hidden="true"></div>}
+  {isContent && (
+    <div class="hero-slide__content">
+      {logoMedia && (logoMedia.asset && !logoMedia.raw ? (
+        <Image
+          class={`hero-slide__logo hero-slide__logo--${logoAnimation}`}
+          src={logoMedia.asset}
+          alt={logoAlt ?? ''}
+          width={Math.min(logoMedia.asset.width, 480)}
+          loading={loading}
+        />
+      ) : (
+        <img
+          class={`hero-slide__logo hero-slide__logo--${logoAnimation}`}
+          src={logoMedia.asset?.src ?? logoMedia.url}
+          alt={logoAlt ?? ''}
+          width={logoMedia.asset?.width}
+          height={logoMedia.asset?.height}
+          loading={loading}
+        />
+      ))}
+      {eyebrow && <p class="hero-slide__eyebrow">{eyebrow}</p>}
+      {title && <h2 class="hero-slide__title">{title}</h2>}
+      {subtitle && <p class="hero-slide__subtitle">{subtitle}</p>}
+      {actions.length > 0 && (
+        <div class="hero-slide__actions">
+          {actions.map((action) => (
+            <a class={`hero-slide__cta hero-slide__cta--${action.style}`} href={action.href}>{action.label}</a>
+          ))}
+        </div>
+      )}
+    </div>
+  )}
+</div>

@@ -8,6 +8,11 @@ import { siteConfig } from '@site-config';
 import React from 'react';
 import { locales, type Locale } from '@languages';
 import { slideAlignValues, type SlideSchema } from '@schemas/slide';
+import {
+  heroAlignValues, heroCtaVariantValues, heroHeightValues, heroImageFitValues, heroLogoAnimationValues,
+  heroOverlayValues, heroSlideTransitionValues, heroTransitionValues, heroVariantValues,
+  type HeroCarouselSchema, type HeroSlideSchema,
+} from '@schemas/hero-carousel';
 import type { ImageContainerSchema } from '@schemas/image';
 import type { MatchingGameSchema, OrderGameSchema } from '@schemas/games';
 import type { MatchingGamePair, OrderGameItem } from '@core-types/games';
@@ -57,6 +62,89 @@ const getImageSchemaOptions = (collectionName: string) => ({
   publicPath: `@admin-assets/images/${collectionName}/`, // Public path for the web project
   transformFilename: cleanFileName, // Clean filenames to avoid issues with special characters
 });
+
+const toOptions = <Value extends string>(values: readonly Value[]) =>
+  values.map(value => ({ label: value.charAt(0).toUpperCase() + value.slice(1), value }));
+
+// Hero banners are swapped per language. Keystatic only adds the entry slug to upload paths, and translations share
+// that slug, so each locale needs its own root folder to avoid overwriting or deleting another language's files.
+const createHeroComponents = (locale: Locale) => {
+  const slide = markdocTagAttributes.heroSlide.attributes;
+  const carousel = markdocTagAttributes.heroCarousel.attributes;
+  const imageOptions = getImageSchemaOptions(`hero/${locale}`);
+  const uploadHint = `Stored separately for ${locale.toUpperCase()}. Give each picture in this entry a different file name.`;
+  const text = (label: string, description?: string) => fields.text({ label, description });
+  const date = (label: string, description: string) => fields.text({
+    label,
+    description,
+    validation: { pattern: { regex: /^$|^\d{4}-\d{2}-\d{2}$/, message: 'Use the format YYYY-MM-DD.' } },
+  });
+  const toggle = (label: string, defaultValue: boolean, description?: string) =>
+    fields.checkbox({ label, defaultValue, description });
+
+  return {
+    heroCarousel: repeating({
+      label: 'Hero Carousel',
+      description: markdocTagAttributes.heroCarousel.description,
+      children: ['heroSlide'],
+      validation: { children: { min: 1 } },
+      schema: {
+        transition: fields.select({ label: 'Transition', options: toOptions(heroTransitionValues), defaultValue: carousel.transition.default }),
+        height: fields.select({ label: 'Height', options: toOptions(heroHeightValues), defaultValue: carousel.height.default }),
+        autoplay: toggle('Autoplay', carousel.autoplay.default),
+        interval: fields.integer({ label: 'Seconds per slide', defaultValue: carousel.interval.default, validation: { min: 3, max: 30 } }),
+        loop: toggle('Loop', carousel.loop.default),
+        pauseOnHover: toggle('Pause on mouse hover', carousel.pauseOnHover.default),
+        showArrows: toggle('Show arrows', carousel.showArrows.default),
+        showDots: toggle('Show dots', carousel.showDots.default),
+        showPause: toggle('Show pause button', carousel.showPause.default, carousel.showPause.description),
+        ariaLabel: text('Accessible name (optional)', carousel.ariaLabel.description),
+      } satisfies Record<keyof HeroCarouselSchema, ComponentSchema>,
+    }),
+    heroSlide: block({
+      label: 'Hero Slide',
+      forSpecificLocations: true, // only insertable inside a Hero Carousel
+      description: markdocTagAttributes.heroSlide.description,
+      schema: {
+        // Keys stay flat so they map one-to-one to Markdoc attributes; labels group them.
+        variant: fields.select({ label: 'Slide type', description: slide.variant.description, options: toOptions(heroVariantValues), defaultValue: slide.variant.default }),
+        image: fields.image({ ...imageOptions, label: 'Picture · File', description: uploadHint, validation: { isRequired: true } }),
+        imageAlt: fields.text({ label: 'Picture · Alternative text', description: slide.imageAlt.description, validation: { isRequired: true } }),
+        eyebrow: text('Text · Eyebrow'),
+        title: text('Text · Title'),
+        subtitle: text('Text · Subtitle'),
+        ctaLabel: text('Button · Text'),
+        ctaHref: text('Button · Link'),
+        ctaVariant: fields.select({ label: 'Button · Style', options: toOptions(heroCtaVariantValues), defaultValue: slide.ctaVariant.default }),
+        secondaryCtaLabel: text('Second button · Text'),
+        secondaryCtaHref: text('Second button · Link'),
+        enabled: toggle('Schedule · Enabled', slide.enabled.default, slide.enabled.description),
+        startDate: date('Schedule · First day (YYYY-MM-DD)', slide.startDate.description),
+        endDate: date('Schedule · Last day (YYYY-MM-DD)', slide.endDate.description),
+        logo: fields.image({ ...imageOptions, label: 'Logo · File (optional)', description: uploadHint }),
+        logoAlt: text('Logo · Alternative text'),
+        logoAnimation: fields.select({ label: 'Logo · Animation', options: toOptions(heroLogoAnimationValues), defaultValue: slide.logoAnimation.default }),
+        align: fields.select({ label: 'Look · Alignment', options: toOptions(heroAlignValues), defaultValue: slide.align.default }),
+        imageFit: fields.select({ label: 'Look · Picture fit', description: slide.imageFit.description, options: toOptions(heroImageFitValues), defaultValue: slide.imageFit.default }),
+        backgroundColor: text('Look · Background color', slide.backgroundColor.description),
+        overlay: fields.select({ label: 'Look · Overlay', description: slide.overlay.description, options: toOptions(heroOverlayValues), defaultValue: slide.overlay.default }),
+        transition: fields.select({ label: 'Look · Transition', options: toOptions(heroSlideTransitionValues), defaultValue: slide.transition.default }),
+        kenBurns: toggle('Look · Slow zoom (Ken Burns)', slide.kenBurns.default),
+      } satisfies Record<keyof HeroSlideSchema, ComponentSchema>,
+      ContentView: (props) => {
+        const { variant, title, imageAlt, enabled, startDate, endDate } = props.value || {};
+        const schedule = [startDate && `from ${startDate}`, endDate && `until ${endDate}`].filter(Boolean).join(' ');
+
+        return React.createElement(
+          'div',
+          { contentEditable: false, style: { userSelect: 'none', display: 'flex', flexDirection: 'column', gap: '4px' } },
+          React.createElement('strong', {}, `${variant === 'image' ? 'Poster' : 'Slide'}: ${title || imageAlt || '[Untitled]'}`),
+          React.createElement('span', { style: { fontSize: '0.8em', color: '#64748b' } }, [enabled === false ? 'Disabled' : 'Enabled', schedule].filter(Boolean).join(' · ')),
+        );
+      },
+    }),
+  };
+};
 
 // Define custom components for Keystatic using shared core attributes
 const createComponents = (collectionName: string) => ({
@@ -702,7 +790,7 @@ const createPostCollection = (locale: Locale) => {
           image: getImageSchemaOptions('posts'),
         },
         // Register custom components in Markdoc options
-        components: createComponents('posts'),
+        components: { ...createComponents('posts'), ...createHeroComponents(locale) },
       }),
     } satisfies KeystaticPostSchema, // 2. We tell TS that this object must satisfy the mapped type. If "satisfies" is highlighted in red, a Post field is missing. Check packages/core/src/schemas/posts.ts and make sure all fields are included here.
   });

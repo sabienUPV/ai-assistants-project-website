@@ -7,7 +7,7 @@ import type { ImageMetadata } from 'astro';
 // Anchoring to "/" instead of using relative "../" paths ensures moving this utility file later
 // will not break asset resolution.
 const adminImages = import.meta.glob<{ default: ImageMetadata }>(
-  '/../admin/src/assets/images/**/*.{jpeg,jpg,png,gif,webp}'
+  '/../admin/src/assets/images/**/*.{jpeg,jpg,png,gif,webp,svg}'
 );
 
 /**

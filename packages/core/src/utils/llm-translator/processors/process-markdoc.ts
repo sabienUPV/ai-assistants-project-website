@@ -29,6 +29,12 @@ const checkpointSchema = z.object({
   })),
 });
 
+// Human-readable tag attributes. Anything not listed (paths, links, colors, dates, enums) is preserved.
+const translatableTagAttributes: Record<string, string[]> = {
+  heroCarousel: ['ariaLabel'],
+  heroSlide: ['imageAlt', 'logoAlt', 'eyebrow', 'title', 'subtitle', 'ctaLabel', 'secondaryCtaLabel'],
+};
+
 type TranslateUnit = (text: string, context?: string) => Promise<string>;
 
 // ============================================================
@@ -190,6 +196,15 @@ async function processNode(node: MarkdocNode, translate: TranslateUnit, options:
   if (node.type === 'tag' && node.tag === 'bibliography' && typeof node.attributes.title === 'string'
       && containsAnyLetterOrNumberRegex.test(node.attributes.title)) {
     node.attributes.title = await translate(node.attributes.title, 'Markdoc bibliography title');
+  }
+
+  if (node.type === 'tag' && node.tag) {
+    for (const name of translatableTagAttributes[node.tag] ?? []) {
+      const value = node.attributes[name];
+      if (typeof value === 'string' && containsAnyLetterOrNumberRegex.test(value)) {
+        node.attributes[name] = await translate(value, `Markdoc ${node.tag} ${name}`);
+      }
+    }
   }
 
   // First, check if the node is a safe block node (like a paragraph or heading) that can be translated as a whole

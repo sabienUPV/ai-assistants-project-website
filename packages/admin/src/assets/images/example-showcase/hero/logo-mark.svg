@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="100" viewBox="0 0 360 100">
+  <rect x="4" y="10" width="80" height="80" rx="22" fill="#ffffff"/>
+  <circle cx="34" cy="50" r="16" fill="#24527a"/>
+  <path d="M52 68 L68 32 L76 68 Z" fill="#f2a93b"/>
+  <text x="104" y="66" font-family="system-ui, sans-serif" font-size="46" font-weight="700" fill="#ffffff">EXAMPLE</text>
+</svg>

@@ -1,0 +1,22 @@
+---
+title: Hero carousel showcase
+pubDate: 2026-01-14
+author: Template authors
+aiGenerated: false
+description: Layered hero slides, a seasonal poster and every transition style.
+---
+
+{% heroCarousel transition="cycle" autoplay=true interval=6 height="medium" ariaLabel="Showcase highlights" %}
+{% heroSlide variant="content" image="@admin-assets/images/example-showcase/hero/waves.svg" imageAlt="Abstract sun setting over layered waves" logo="@admin-assets/images/example-showcase/hero/logo-mark.svg" logoAlt="Example logo" logoAnimation="zoom" eyebrow="New this season" title="Banners that speak every language" subtitle="Real text and buttons over a picture, easy to translate and easy to read." align="left" ctaLabel="Visit the blog" ctaHref="/en/blog/" /%}
+{% heroSlide variant="content" image="@admin-assets/images/example-showcase/hero/shapes.svg" imageAlt="Overlapping circle, square and triangle" kenBurns=true align="right" title="Slow zoom and a wipe" subtitle="This slide drifts gently and offers two buttons." ctaLabel="Visit the blog" ctaHref="/en/blog/" secondaryCtaLabel="Privacy policy" secondaryCtaHref="/en/privacy/" transition="wipe" /%}
+{% heroSlide variant="image" image="@admin-assets/images/example-showcase/hero/seasonal-poster-en.svg" imageAlt="Seasonal greeting poster: Season's Greetings. Warm wishes for a bright new year. Sample seasonal poster." imageFit="contain" backgroundColor="#123047" transition="tiles" /%}
+{% heroSlide variant="content" image="@admin-assets/images/example-showcase/hero/grid.svg" imageAlt="Concentric rings with a circle and a square" align="center" title="Centered, with blinds" subtitle="The picture is revealed in vertical strips." transition="blinds" /%}
+{% /heroCarousel %}
+
+## How this banner works
+
+- **Transitions:** `fade`, `slide`, `zoom`, `wipe`, `blinds` and `tiles`. The banner uses `cycle`, which rotates through the first four. A slide can override it with its own `transition`.
+- **Slide types:** `content` puts real text and buttons over a picture. `image` shows a finished poster; its text belongs in `imageAlt` too.
+- **Seasonal pictures:** every language has its own page file, so changing the `image` of the poster here does not change it in other languages.
+- **Scheduling:** `enabled=false` leaves a slide out. `startDate` and `endDate` (`YYYY-MM-DD`, both included) show it only during those days.
+- **Motion:** automatic rotation and decorative animation are off in Easy Read mode and when your device asks for reduced motion.

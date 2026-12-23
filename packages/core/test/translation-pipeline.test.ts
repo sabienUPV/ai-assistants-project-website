@@ -10,7 +10,7 @@ import { mock } from 'node:test';
 import { z } from 'astro/zod';
 import matter from 'gray-matter';
 import Markdoc from '@markdoc/markdoc';
-import { markdocTagAttributes } from '../src/markdoc-tags.js';
+import { getMarkdocTags, markdocTagAttributes } from '../src/markdoc-tags.js';
 import { parse as csvParse } from 'csv-parse/sync';
 import { stringify as csvStringify } from 'csv-stringify/sync';
 import { siteConfig } from '../src/site.config.js';
@@ -106,6 +106,7 @@ async function testAll() {
     await testResilience(testDir);
     await testMarkdocResume(testDir);
     await testObservability(testDir);
+    await testHeroCarousel(testDir);
   } finally {
     globalThis.fetch = originalFetch;
     for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
@@ -115,6 +116,68 @@ async function testAll() {
     console.debug = originalDebug;
     await fs.rm(testDir, { recursive: true, force: true });
   }
+}
+
+async function testHeroCarousel(testDir: string) {
+  const { heroCarousel, heroSlide } = getMarkdocTags('web')!;
+  const validate = (source: string) => Markdoc.validate(Markdoc.parse(source), { tags: { heroCarousel, heroSlide } as never })
+    .map(({ error }) => error.id);
+  const slide = '{% heroSlide image="a.png" imageAlt="A" /%}';
+  const wrap = (body: string) => `{% heroCarousel %}\n${body}\n{% /heroCarousel %}\n`;
+  assert.deepStrictEqual(validate(wrap(`${slide}\n${slide}`)), []);
+  assert(validate(`${slide}\n`).includes('hero-slide-outside-carousel'), 'Standalone slide rejected');
+  assert(validate(wrap(`${slide}\n\nLoose text`)).includes('invalid-hero-carousel-children'), 'Invalid child rejected');
+  assert(validate(wrap('')).includes('invalid-hero-carousel-children'), 'Empty carousel rejected');
+  assert(validate(wrap('{% heroSlide image="a.png" imageAlt="A" endDate="2026-02-30" /%}')).includes('invalid-hero-slide-date'));
+  assert(validate(wrap('{% heroSlide image="a.png" /%}')).includes('attribute-missing-required'), 'Alt text required');
+
+  const transformed = Markdoc.transform(Markdoc.parse(wrap([
+    '{% heroSlide image="a.png" imageAlt="A" enabled=false /%}',
+    '{% heroSlide image="b.png" imageAlt="B" endDate="2000-01-01" /%}',
+    slide,
+  ].join('\n'))), { tags: { heroCarousel, heroSlide } as never });
+  const findCarousels = (node: unknown): { attributes: Record<string, unknown> }[] => {
+    if (Array.isArray(node)) return node.flatMap(findCarousels);
+    if (!Markdoc.Tag.isTag(node as never)) return [];
+    const tag = node as { attributes: Record<string, unknown>; children: unknown[] };
+    return 'slideCount' in tag.attributes ? [tag] : findCarousels(tag.children);
+  };
+  const rendered = findCarousels(transformed);
+  assert.strictEqual(rendered[0].attributes.slideCount, 2, 'Disabled slides are omitted at build time');
+  assert.strictEqual(rendered[0].attributes.initialIndex, 1, 'Expired slides are not shown first');
+
+  const translatable = {
+    ariaLabel: 'Label', imageAlt: 'Alt', logoAlt: 'Logo alt', eyebrow: 'Eyebrow', title: 'Title',
+    subtitle: 'Subtitle', ctaLabel: 'Go', secondaryCtaLabel: 'More',
+  };
+  const { ariaLabel, ...slideText } = translatable;
+  const preserved = {
+    variant: 'content', image: '@admin-assets/images/hero/en/a.png', imageFit: 'contain', backgroundColor: '#123047',
+    overlay: 'strong', logo: '@admin-assets/images/hero/en/logo.png', logoAnimation: 'zoom', align: 'right',
+    ctaHref: '/en/blog/', ctaVariant: 'outline', secondaryCtaHref: 'https://example.org/page', transition: 'tiles',
+    kenBurns: true, enabled: false, startDate: '2026-12-01', endDate: '2026-12-31',
+  };
+  const attributes = (values: Record<string, unknown>) =>
+    Object.entries(values).map(([name, value]) => `${name}=${JSON.stringify(value)}`).join(' ');
+  const input = path.join(testDir, 'hero_en.mdoc');
+  const output = path.join(testDir, 'hero_es.mdoc');
+  await fs.writeFile(input, `{% heroCarousel ${attributes({ ariaLabel, transition: 'cycle', autoplay: false, interval: 8 })} %}\n{% heroSlide ${attributes({ ...preserved, ...slideText })} /%}\n{% /heroCarousel %}\n`, 'utf-8');
+
+  const originalFetch = globalThis.fetch;
+  let requests = 0;
+  globalThis.fetch = async () => new Response(JSON.stringify({ choices: [{ message: { content: `Traducido ${++requests}` } }] }));
+  try {
+    await processMarkdocDocument(input, output, 'en', 'es');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  const ast = Markdoc.parse(matter(await fs.readFile(output, 'utf-8')).content);
+  const [carousel, translatedSlide] = [...ast.walk()].filter((node) => node.type === 'tag');
+  assert.strictEqual(requests, Object.keys(translatable).length, 'Only human-readable attributes are sent');
+  assert.match(carousel.attributes.ariaLabel, /^Traducido/);
+  for (const name of Object.keys(slideText)) assert.match(translatedSlide.attributes[name], /^Traducido/, name);
+  for (const [name, value] of Object.entries(preserved)) assert.strictEqual(translatedSlide.attributes[name], value, name);
+  assert.deepStrictEqual({ ...carousel.attributes, ariaLabel }, { ariaLabel, transition: 'cycle', autoplay: false, interval: 8 });
 }
 
 async function testObservability(testDir: string) {
