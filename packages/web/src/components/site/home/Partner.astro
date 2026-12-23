@@ -16,7 +16,8 @@ const { href, logo, name, country, role, height = 60, ...attributes } = Astro.pr
 
 <a href={href} target="_blank" rel="noopener noreferrer" {...attributes}>
   <div class="partner">
-    <Image src={logo} height={height} alt="" aria-hidden="true" />
+    {/* The logo is decorative, so we set alt="" and aria-hidden="true" to hide it from screen readers. */}
+    <Image src={logo} height={height} densities={[1, 2, 3]} quality="high" format="webp" alt="" aria-hidden="true" />
     <h3>{name}</h3>
     <span>({country})</span>
     {role && <p>{role}</p>}
