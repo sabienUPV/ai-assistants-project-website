@@ -108,7 +108,7 @@ export async function GET() {
 		tag,
 		description: config.description,
 		contextForLLM: 'contextForLLM' in config ? config.contextForLLM : undefined,
-		children: 'children' in config ? config.children : undefined,
+		children: 'allowedChildren' in config ? config.allowedChildren : undefined,
 		attributes: 'attributes' in config && config.attributes
 			? Object.fromEntries(Object.entries(config.attributes).map(([name, attribute]) => [name, serializeAttribute(attribute)]))
 			: undefined,
