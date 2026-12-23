@@ -93,7 +93,7 @@ A bare filename is looked up in `python/input/`. For conversion, other relative 
 - Press `Ctrl+C` or send `SIGTERM` to stop after saving progress; a second signal exits immediately. An in-flight request may still complete on the server.
 - Progress is saved after each extracted slide and after the presentation's LLM response. Each presentation is sent in one request so quizzes can merge across slides; an interrupted request is repeated.
 - Re-run the same command to resume. Checkpoints are `python/input/extracted_images/<unit>/.pptx-conversion-checkpoint.json` and are removed after the whole batch succeeds. Completed units are skipped only if their published Markdoc and images are unchanged.
-- Resuming requires the same input, unit/title, converter code, mode, model, endpoint, output locations, `--prune-images`, and `-y` settings; a saved response also requires the same prompt and schema. On a mismatch or invalid checkpoint, review and remove that checkpoint to restart. API keys are not stored in it.
+- Resuming requires the same input, unit/title, converter code, mode, model, endpoint, output locations, `--context` text, `--refine` draft, `--prune-images`, and `-y` settings; a saved response also requires the same prompt and schema. On a mismatch or invalid checkpoint, review and remove that checkpoint to restart. API keys are not stored in it.
 - Images are copied before the Markdoc is atomically replaced, so a failed conversion does not publish an incomplete document. Replaced files keep their permissions; newly created ones are owner-only (`0600`).
 
 ### Manual Copy-Paste Mode (`--manual`)
@@ -142,6 +142,31 @@ On Linux, set `HOST_UID` and `HOST_GID` (default `1000`) to your numeric IDs so 
 
 The runner has its own tests: `npm run pptx:runner:test`.
 
+### Manual Guidance (`--context`)
+
+Add domain knowledge the slides do not express. A value is inline text, unless it starts with `@`, which reads a UTF-8 file (relative paths are also resolved from where you ran `npm`):
+
+```sh
+npm run pptx:convert -- -f "10.5 - Reliability Game.pptx" --api --context "The story cards of the reliability game are an OrderGame."
+npm run pptx:convert -- -f "10.5 - Reliability Game.pptx" --api --context "@notes.txt"
+```
+
+The guidance is added to the prompt in its own `<extra_context>` section, while tag syntax still comes from `llms.txt`. The option can be repeated and applies to every file in the run.
+
+### Refine an Existing Unit (`--refine`)
+
+Revise a unit's `.mdoc` without converting it from scratch. Select the source presentation with `-f`; its unit selects the English `<unit>.mdoc`, which must exist:
+
+```sh
+npm run pptx:convert -- -f "10.5 - Reliability Game.pptx" --refine --dry-run --context "@notes.txt"
+npm run pptx:convert -- -f "10.5 - Reliability Game.pptx" --refine --api --context "@notes.txt"
+```
+
+- The prompt contains both the slide extraction (the source for wording) and the existing draft, with instructions to keep correct sections unchanged.
+- The existing frontmatter is kept; edit it by hand if needed.
+- `--dry-run` prints the prompt without calling the LLM or writing anything.
+- The file is not overwritten if it changes while the run is in progress. The model returns the whole document, so review the diff before committing.
+
 ### Unused Image Cleanup (`--clean-images-only`)
 
 Check or prune an existing unit's images without a `.pptx` file or LLM (`8.2` and `8-2` both select `8-2.mdoc`):
@@ -185,13 +210,15 @@ npm run pptx:convert -- -f packages/admin/src/content/es/courses/8-2.mdoc --repl
 | `--replace-arasaac <IMAGE=ID:ALT>` | Replace an image in an existing `.mdoc` with an ARASAAC tag (repeatable). |
 | `--replace-arasaac-file <JSON>` | Read replacement mappings from a JSON file. |
 | `-f`, `--file <path>` | Convert one `.pptx` file, or select the `.mdoc` file to repair. |
+| `--context <TEXT\|@FILE>` | Add manual guidance to the prompt (repeatable). |
+| `--refine` | Revise the existing `.mdoc` using its source `.pptx` (requires `-f`). |
 | `--unit <unit>` | Unit for cleanup or ARASAAC repair (e.g., `8.2` or `8-2`). |
 | `--dry-run` | Preview prompts, replacements, or unused images without writing or deleting. |
 | `-y`, `--no-prompt` | Disable mode, configuration, and deletion prompts (does not authorize deletion). |
 | `--prune-images` | Delete unused images without confirmation (`--dry-run` takes precedence). |
 | `--api-key`, `--base-url`, `--model` | Override LLM settings for this run. |
 
-`--api`, `--manual`, and `--clean-images-only` are mutually exclusive, and none can be combined with the repair options.
+`--api`, `--manual`, and `--clean-images-only` are mutually exclusive, and none can be combined with the repair options. `--context` and `--refine` cannot be used with cleanup or repair.
 
 ---
 

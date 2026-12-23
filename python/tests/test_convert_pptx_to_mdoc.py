@@ -108,7 +108,9 @@ class ExtractTests(unittest.TestCase):
                         self.assertEqual(extract.main(), 0)
                     menu.assert_not_called()
                     configure.assert_not_called()
-                    run.assert_called_once_with("manual", True, config, None, False, yes)
+                    run.assert_called_once_with(
+                        "manual", True, config, None, False, yes, context=None, refine=False,
+                    )
 
     def test_dry_run_generates_prompt_without_final_files(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -410,7 +412,7 @@ class ExtractTests(unittest.TestCase):
         self.assertFalse(extract._stop_event.is_set())
         self.assertEqual({sig: signal.getsignal(sig) for sig in previous}, previous)
 
-        def terminate(*_args):
+        def terminate(*_args, **_kwargs):
             signal.raise_signal(signal.SIGTERM)
             extract.check_interrupted()
 
@@ -1524,6 +1526,153 @@ class ExtractTests(unittest.TestCase):
             self.assertEqual(mdoc.read_text(encoding="utf-8"), '{% arasaac id="7" alt="House" /%}\n')
             self.assertTrue((assets / "a.png").is_file())  # No confirmation without a terminal.
             self.assertIn("Unused images were not deleted", output)
+
+    @contextlib.contextmanager
+    def llm_workspace(self, draft=None, response="Markdoc"):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            pptx = root / "10.5 - Reliability Game.pptx"
+            presentation = Presentation()
+            slide = presentation.slides.add_slide(presentation.slide_layouts[6])
+            slide.shapes.add_textbox(100000, 100000, 3000000, 500000).text = "Source story card"
+            presentation.save(pptx)
+            content = root / "content" / "en" / "courses"
+            content.mkdir(parents=True)
+            mdoc = content / "10-5.mdoc"
+            if draft is not None:
+                mdoc.write_text(draft, encoding="utf-8")
+            client = Mock()
+            client.chat.completions.create.return_value = SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(content=response))]
+            )
+            config = {"api_key": "key", "base_url": None, "model": "model"}
+            with patch.object(extract, "CONTENT_DIR", str(content)), \
+                    patch.object(extract, "ASSETS_DIR", str(root / "assets")), \
+                    patch.object(extract, "LOCAL_IMG_DIR", str(root / "local")), \
+                    patch.object(extract, "get_llms_schema_context", return_value=("schema", True)), \
+                    patch.object(extract, "resolve_config", return_value=config), \
+                    patch.object(extract, "OpenAI", return_value=client):
+                yield SimpleNamespace(
+                    root=root, pptx=pptx, mdoc=mdoc, client=client,
+                    checkpoint=root / "local" / "10-5" / ".pptx-conversion-checkpoint.json",
+                )
+
+    def run_conversion(self, pptx, *arguments):
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with patch.object(sys, "argv", ["converter", "-f", str(pptx), "-y", *arguments]), \
+                patch.object(sys.stdin, "isatty", return_value=False), \
+                contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            code = extract.main()
+        return code, stdout.getvalue(), stderr.getvalue()
+
+    def sent_prompt(self, client):
+        return client.chat.completions.create.call_args.kwargs["messages"][0]["content"]
+
+    def test_context_is_appended_from_inline_text_and_files(self):
+        with self.llm_workspace() as work:
+            (work.root / "notes.txt").write_text("Guidance from file\n", encoding="utf-8")
+            with patch.dict(os.environ, {"INIT_CWD": str(work.root)}):
+                code, _, _ = self.run_conversion(
+                    work.pptx, "--api", "--context", "Story cards are an OrderGame", "--context", "@notes.txt",
+                )
+            self.assertEqual(code, 0)
+            self.assertIn(
+                "<extra_context>\nStory cards are an OrderGame\n\nGuidance from file\n</extra_context>",
+                self.sent_prompt(work.client),
+            )
+            self.assertNotIn("<existing_mdoc>", self.sent_prompt(work.client))
+
+            self.assertEqual(self.run_conversion(work.pptx, "--api")[0], 0)
+            self.assertNotIn("<extra_context>", self.sent_prompt(work.client))
+            # Without the "@" prefix, a value naming an existing file stays literal.
+            self.assertEqual(extract.load_context([str(work.root / "notes.txt")]), str(work.root / "notes.txt"))
+
+    def test_context_and_refine_argument_validation(self):
+        with self.llm_workspace() as work:
+            for value in ("@missing.txt", "  "):
+                with self.subTest(value=value):
+                    self.assertEqual(self.run_conversion(work.pptx, "--api", "--context", value)[0], 1)
+            code, _, stderr = self.run_conversion(work.pptx, "--api", "--refine")
+            self.assertEqual(code, 1)
+            self.assertIn("needs an existing Markdoc file", stderr)
+            work.client.chat.completions.create.assert_not_called()
+        for arguments in (
+            ["--refine", "--api"], ["--clean-images-only", "--unit", "1", "--context", "x"],
+            ["--unit", "1", "--replace-arasaac", "a.png=1:A", "--context", "x"],
+        ):
+            with self.subTest(arguments=arguments), self.assertRaises(SystemExit) as error:
+                self.run_cli(*arguments)
+            self.assertEqual(error.exception.code, 2)
+
+    def test_changed_context_never_reuses_checkpoint(self):
+        with self.llm_workspace() as work:
+            arguments = (work.pptx, "1", "Title", "api", {}, False, True)
+            self.assertEqual(len({
+                extract.checkpoint_fingerprint(*arguments),
+                extract.checkpoint_fingerprint(*arguments, context="first"),
+                extract.checkpoint_fingerprint(*arguments, context="second"),
+                extract.checkpoint_fingerprint(*arguments, context="first", draft="draft"),
+            }), 4)
+
+            with patch.object(extract, "postprocess_and_save", side_effect=OSError("publication failed")):
+                self.assertEqual(self.run_conversion(work.pptx, "--api", "--context", "first")[0], 1)
+            self.assertTrue(work.checkpoint.is_file())
+            for changed in (["--context", "second"], []):
+                code, _, stderr = self.run_conversion(work.pptx, "--api", *changed)
+                self.assertEqual(code, 1)
+                self.assertIn("input or settings do not match", stderr)
+            self.assertEqual(self.run_conversion(work.pptx, "--api", "--context", "first")[0], 0)
+            self.assertEqual(work.client.chat.completions.create.call_count, 1)
+            self.assertFalse(work.checkpoint.exists())
+
+    def test_refine_sends_source_and_draft_and_preserves_frontmatter(self):
+        frontmatter = "---\nunit: '10.5'\ntitle: 'Hand-edited title'\n---\n\n"
+        draft = frontmatter + "Good existing slide\n"
+        response = (
+            "<think>plan</think>\n```markdoc\n---\nunit: '10.5'\ntitle: 'Model title'\n---\n\n"
+            "Good existing slide\\u0021\u00a0Done\n```"
+        )
+        with self.llm_workspace(draft, response) as work:
+            code, _, _ = self.run_conversion(
+                work.pptx, "--api", "--refine", "--context", "Use an OrderGame",
+            )
+            self.assertEqual(code, 0)
+            prompt = self.sent_prompt(work.client)
+            self.assertIn("Source story card", prompt)
+            self.assertIn("<existing_mdoc>\nGood existing slide\n</existing_mdoc>", prompt)
+            self.assertIn("<extra_context>\nUse an OrderGame\n</extra_context>", prompt)
+            self.assertIn("<schema>\nschema\n</schema>", prompt)
+            self.assertNotIn("Hand-edited title", prompt)
+            self.assertEqual(work.mdoc.read_text(encoding="utf-8"), frontmatter + "Good existing slide! Done")
+            self.assertFalse(work.checkpoint.exists())
+
+    def test_refine_dry_run_prints_prompt_without_writing(self):
+        with self.llm_workspace("Good existing slide\n") as work:
+            with patch.object(extract, "atomic_write") as write:
+                code, stdout, _ = self.run_conversion(
+                    work.pptx, "--refine", "--dry-run", "--context", "Use an OrderGame",
+                )
+            self.assertEqual(code, 0)
+            for expected in ("Source story card", "Good existing slide", "Use an OrderGame"):
+                self.assertIn(expected, stdout)
+            write.assert_not_called()
+            work.client.chat.completions.create.assert_not_called()
+            self.assertEqual(work.mdoc.read_text(encoding="utf-8"), "Good existing slide\n")
+            self.assertFalse((work.root / "local").exists())
+
+    def test_refine_does_not_overwrite_draft_edited_during_request(self):
+        with self.llm_workspace("Draft\n") as work:
+            response = work.client.chat.completions.create.return_value
+
+            def edit_then_respond(**_):
+                work.mdoc.write_text("Edited meanwhile\n", encoding="utf-8")
+                return response
+
+            work.client.chat.completions.create.side_effect = edit_then_respond
+            code, _, stderr = self.run_conversion(work.pptx, "--api", "--refine")
+            self.assertEqual(code, 1)
+            self.assertIn("changed during refinement", stderr)
+            self.assertEqual(work.mdoc.read_text(encoding="utf-8"), "Edited meanwhile\n")
 
 
 if __name__ == "__main__":

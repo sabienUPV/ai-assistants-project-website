@@ -9,3 +9,6 @@
   - `--unit` targets the English file; repair other locales individually with `-f`. Images still referenced by any locale are not considered unused.
   - Use `--dry-run` first. Unused-image cleanup follows `--prune-images`, the interactive prompt, and `-y`; run `npm run web:sync-arasaac` after writing tags.
   - Example: `npm run pptx:convert -- --unit 8.2 --dry-run --replace-arasaac "slide_2_Picture_3.png=12345:House"`.
+- `--context "TEXT"` or `--context "@file"` (repeatable) adds manual guidance in a delimited prompt section; only a leading `@` reads a file. It is part of the checkpoint fingerprint.
+- `--refine -f source.pptx` revises the existing English `<unit>.mdoc` from both the PPTX extraction and the draft, keeping its frontmatter. Preview with `--dry-run`, then review the diff.
+- Neither prompt section may state tag syntax or attributes; those stay in `llms.txt`.

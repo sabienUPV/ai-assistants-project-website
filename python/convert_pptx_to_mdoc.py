@@ -137,13 +137,14 @@ def file_hash(path):
     return digest.hexdigest()
 
 
-def checkpoint_fingerprint(pptx_path, unit, title, mode, config, prune_images, no_prompt):
+def checkpoint_fingerprint(pptx_path, unit, title, mode, config, prune_images, no_prompt,
+                           context=None, draft=None):
     settings = [
         file_hash(pptx_path), file_hash(__file__), unit, title, mode,
         config.get("base_url") if mode == "api" else None,
         config.get("model") if mode == "api" else None,
         str(Path(CONTENT_DIR).resolve()), str(Path(ASSETS_DIR).resolve()),
-        prune_images, no_prompt,
+        prune_images, no_prompt, context, draft,
     ]
     return hashlib.sha256(json.dumps(settings).encode("utf-8")).hexdigest()
 
@@ -268,6 +269,14 @@ def build_parser():
     parser.add_argument(
         "--replace-arasaac-file", metavar="JSON",
         help='JSON mappings for the same repair: {"image.png": {"id": "12345", "alt": "Alt text"}}.',
+    )
+    parser.add_argument(
+        "--context", action="append", metavar="TEXT|@FILE",
+        help="Manual guidance for the LLM: inline text, or @path to read a UTF-8 file (repeatable).",
+    )
+    parser.add_argument(
+        "--refine", action="store_true",
+        help="Revise the existing .mdoc of the unit using its source .pptx (requires -f).",
     )
     parser.add_argument("--api-key", help="Override LLM_API_KEY.")
     parser.add_argument("--base-url", help="Override LLM_BASE_URL.")
@@ -643,6 +652,9 @@ MARKDOWN_IMAGE = re.compile(r"!\[(?:\\.|[^\]\\\n])*\]\((<[^>\n]*>|(?:[^()\n]|\([
 MARKDOC_TAG = re.compile(r'\{%(?:"(?:\\.|[^"\\])*"|(?!%\})[^"])*%\}')
 
 
+FRONTMATTER = re.compile(r"\A---[ \t]*\r?\n.*?^---[ \t]*(?:\r?\n|\Z)\s*", re.DOTALL | re.MULTILINE)
+
+
 def normalize_image_key(key):
     key = unquote(key.strip()).replace("\\", "/")
     # Accept @admin-assets and repository paths by keeping the part below the courses folder.
@@ -706,6 +718,30 @@ def resolve_input_path(value):
         if candidate.is_file():
             return candidate
     return path
+
+
+def load_context(values):
+    """Join --context values; only a leading "@" marks a file path."""
+    parts = []
+    for value in values or []:
+        text = value
+        if value.startswith("@"):
+            path = resolve_input_path(value[1:])
+            if not path.is_file():
+                raise ValueError(f"Context file not found: {value[1:]!r}")
+            text = path.read_text(encoding="utf-8-sig")
+        if not text.strip():
+            raise ValueError(f"Empty --context value: {value!r}")
+        parts.append(text.strip())
+    return "\n\n".join(parts) or None
+
+
+def split_frontmatter(text):
+    """Return (frontmatter block or None, body)."""
+    match = FRONTMATTER.match(text)
+    if not match:
+        return None, text
+    return match.group(0).rstrip() + "\n\n", text[match.end():]
 
 
 def _blank(text):
@@ -903,10 +939,16 @@ def repair_arasaac(args):
 
 
 def postprocess_and_save(llm_output, unit_str, title_str, unit_folder, output_img_dir,
-                         extracted_images=None, prune_images=False, no_prompt=False):
+                         extracted_images=None, prune_images=False, no_prompt=False,
+                         frontmatter=None):
     # --- POST-PROCESSING ---
     # Decode first so quote sanitization and space normalization see the real characters.
     llm_output = decode_unicode_escapes(llm_output)
+    if frontmatter is not None:
+        # The preserved frontmatter replaces any the model returns (a leading --- may also be a separator).
+        generated, body = split_frontmatter(llm_output.lstrip())
+        if generated and re.search(r"(?m)^(?:unit|title):", generated):
+            llm_output = body
 
     # 1. Resolve extracted image paths in Markdown and Markdoc attributes.
     astro_asset_path = f"@admin-assets/images/courses/{unit_folder}"
@@ -960,8 +1002,9 @@ def postprocess_and_save(llm_output, unit_str, title_str, unit_folder, output_im
     processed_mdoc = re.sub(slide_pattern, clean_slide, processed_mdoc, flags=re.DOTALL)
 
     # 3. Append Frontmatter
-    yaml_title = title_str.replace("'", "''")
-    frontmatter = f"---\nunit: '{unit_str}'\ntitle: '{yaml_title}'\n---\n\n"
+    if frontmatter is None:
+        yaml_title = title_str.replace("'", "''")
+        frontmatter = f"---\nunit: '{unit_str}'\ntitle: '{yaml_title}'\n---\n\n"
     final_mdoc = re.sub(r"\u00a0|&nbsp;", " ", frontmatter + processed_mdoc, flags=re.IGNORECASE)
 
     # Copy assets before publishing the Markdoc that references them.
@@ -1099,7 +1142,8 @@ def infer_unit_and_title(pptx_path, config):
     return unit, title
 
 
-def extract_pptx_data(mode, dry_run, config, selected_file=None, prune_images=False, no_prompt=False):
+def extract_pptx_data(mode, dry_run, config, selected_file=None, prune_images=False, no_prompt=False,
+                      context=None, refine=False):
     """
     Extract slide text and images, then route generated prompts through the chosen mode.
     """
@@ -1149,6 +1193,9 @@ def extract_pptx_data(mode, dry_run, config, selected_file=None, prune_images=Fa
         if len(filenames) > 1:
             print(f"⚠️ Conflicting unit folder '{folder}'; skipping files: {', '.join(filenames)}", file=sys.stderr)
 
+    if refine and not resolved_files:
+        return 1
+
     arasaac_found = False
     checkpoints = []
     for pptx_path, unit_str, title_str, unit_folder in resolved_files:
@@ -1161,6 +1208,13 @@ def extract_pptx_data(mode, dry_run, config, selected_file=None, prune_images=Fa
         print(f"🚀 Processing: Unit {unit_str} - {title_str}", file=sys.stderr)
         print(f"{'='*60}", file=sys.stderr)
         
+        draft_path = Path(CONTENT_DIR) / f"{unit_folder}.mdoc"
+        draft = None
+        if refine:
+            if not draft_path.is_file():
+                raise ValueError(f"--refine needs an existing Markdoc file: {draft_path}")
+            draft = draft_path.read_text(encoding="utf-8-sig")
+
         # Local temp directory for images before post-processing
         output_img_dir = os.path.join(LOCAL_IMG_DIR, unit_folder)
         if not dry_run:
@@ -1168,6 +1222,7 @@ def extract_pptx_data(mode, dry_run, config, selected_file=None, prune_images=Fa
             checkpoint_path = Path(output_img_dir) / ".pptx-conversion-checkpoint.json"
             fingerprint = checkpoint_fingerprint(
                 pptx_path, unit_str, title_str, mode, config, prune_images, no_prompt,
+                context, draft,
             )
             checkpoint = load_checkpoint(checkpoint_path, fingerprint)
             checkpoints.append(checkpoint_path)
@@ -1450,6 +1505,32 @@ def extract_pptx_data(mode, dry_run, config, selected_file=None, prune_images=Fa
         )
         check_interrupted()
 
+        # Optional sections; the prompt is unchanged when neither option is used.
+        extra_sections = ""
+        if refine:
+            draft_frontmatter, draft_body = split_frontmatter(draft)
+            extra_sections += f"""Refinement Task:
+An existing draft of this unit is provided below. Revise it instead of converting from scratch:
+* Keep sections that are already correct exactly as they are, including their structure, tags and image paths.
+* Change only what the manual guidance requests, or what conflicts with the schema or the slide data.
+* The slide data in <input> remains the authoritative source for wording and follows the rules above.
+* Return the complete revised document without frontmatter; never abbreviate or omit unchanged sections.
+
+<existing_mdoc>
+{draft_body.strip()}
+</existing_mdoc>
+
+"""
+        if context:
+            extra_sections += f"""Manual Guidance:
+The author supplied the domain guidance below. It takes precedence over your own interpretation of the slide layout and choice of components. Markdoc syntax still follows the schema.
+
+<extra_context>
+{context}
+</extra_context>
+
+"""
+
         prompt_text = f"""System Role:
 You are an expert content architect. Convert a spatial coordinate map extracted from PowerPoint slides into a structured Markdoc (.mdoc) file for an e-training platform.
 
@@ -1477,7 +1558,7 @@ You must apply these PPTX-specific extraction and layout rules:
 8. Quiz Slide Merging: Recognize evaluation sequences (`Question N` or `True or False N` followed by `Answer N`) and sequential multiple-choice game or reflection slides (`Title 1/N` through `Title N/N`). Combine each sequence as one logical quiz, correlating its questions, options, answers, and feedback across slides. Use the fetched schema for the output structure.
 9. Written Answers and Reflection: Detect underscore blanks and drawn lines or boxes intended for learner responses. Use slide text, coordinates, and dimensions to distinguish answer areas from illustrations and decoration; a "Possible answer box" hint only indicates overlap with underscore text and is not proof. Preserve genuine illustrations and do not create response inputs on slides that do not ask learners to write. Use the fetched schema for the output structure.
 
-Input Data:
+{extra_sections}Input Data:
 Process the following slides and generate the clean Markdoc code. Do not include explanations, just output the .mdoc code.
 
 <input>
@@ -1536,11 +1617,17 @@ Process the following slides and generate the clean Markdoc code. Do not include
             checkpoint["result"] = {"prompt_hash": prompt_hash, "response": llm_output}
             save_checkpoint(checkpoint_path, checkpoint)
         check_interrupted()
+        if refine and draft_path.read_text(encoding="utf-8-sig") != draft:
+            raise ValueError(
+                f"{draft_path} changed during refinement and was not overwritten; "
+                f"remove {checkpoint_path} to restart."
+            )
             
         print("\n🔄 Starting post-processing...", file=sys.stderr)
         has_arasaac = postprocess_and_save(
             llm_output, unit_str, title_str, unit_folder, output_img_dir,
             extracted_images, prune_images, no_prompt,
+            frontmatter=draft_frontmatter if refine else None,
         )
         arasaac_found |= has_arasaac
         checkpoint["result"]["completed"] = completed_output(unit_folder, extracted_images, has_arasaac)
@@ -1564,7 +1651,12 @@ def run_main():
     try:
         parser = build_parser()
         cli_args = parser.parse_args()
-        if cli_args.replace_arasaac is not None or cli_args.replace_arasaac_file is not None:
+        repairing = cli_args.replace_arasaac is not None or cli_args.replace_arasaac_file is not None
+        if (cli_args.context is not None or cli_args.refine) and (repairing or cli_args.clean_images_only):
+            parser.error("--context and --refine cannot be used with --clean-images-only or ARASAAC replacement.")
+        if cli_args.refine and not cli_args.file:
+            parser.error("--refine requires -f/--file with the source .pptx.")
+        if repairing:
             if cli_args.api or cli_args.manual or cli_args.clean_images_only:
                 parser.error("ARASAAC replacement cannot be used with --api, --manual or --clean-images-only.")
             if (cli_args.file is None) == (cli_args.unit is None):
@@ -1586,6 +1678,7 @@ def run_main():
             return 0
         if cli_args.unit:
             parser.error("--unit is only used with --clean-images-only or ARASAAC replacement.")
+        context = load_context(cli_args.context)
         resolved_config = resolve_config(cli_args)
 
         if cli_args.api:
@@ -1609,6 +1702,8 @@ def run_main():
             cli_args.file,
             cli_args.prune_images,
             cli_args.no_prompt,
+            context=context,
+            refine=cli_args.refine,
         )
     except KeyboardInterrupt:
         print("\n⚠️ Extraction cancelled by user.", file=sys.stderr)
