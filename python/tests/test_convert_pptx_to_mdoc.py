@@ -1390,6 +1390,141 @@ class ExtractTests(unittest.TestCase):
             api.assert_not_called()
             self.assertNotIn("Processing: Unit 2", stderr.getvalue())
 
+    @contextlib.contextmanager
+    def arasaac_workspace(self, text, images=("a.png",)):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            content = root / "content" / "en" / "courses"
+            assets = root / "assets" / "8-2"
+            content.mkdir(parents=True)
+            assets.mkdir(parents=True)
+            for name in images:
+                (assets / name).write_bytes(b"image")
+            mdoc = content / "8-2.mdoc"
+            mdoc.write_bytes(text.encode("utf-8"))
+            with patch.object(extract, "CONTENT_DIR", str(content)), \
+                    patch.object(extract, "ASSETS_DIR", str(root / "assets")), \
+                    patch.object(extract, "LOCAL_IMG_DIR", str(root / "local")):
+                yield root, mdoc, assets
+
+    def run_cli(self, *arguments):
+        stderr = io.StringIO()
+        with patch.object(sys, "argv", ["converter", *arguments]), \
+                patch.object(sys.stdin, "isatty", return_value=False), \
+                patch.object(extract, "resolve_config") as config, \
+                patch.object(extract, "call_llm_api") as api, \
+                contextlib.redirect_stderr(stderr):
+            code = extract.main()
+        config.assert_not_called()
+        api.assert_not_called()
+        return code, stderr.getvalue()
+
+    def test_replace_arasaac_standalone_lines_preserve_formatting_and_escape_alt(self):
+        path = "@admin-assets/images/courses/8-2/"
+        source = (
+            f"---\r\nunit: '8.2'\r\n---\r\n\r\n![old]({path}a.png)\r\n\r\n"
+            f"{{% question %}}\r\n{{% answer isCorrect=true %}}\r\n  ![](<{path}b (1).png>)\r\n"
+            "{% /answer %}\r\n{% /question %}\r\n"
+        )
+        with self.arasaac_workspace(source, ("a.png", "b (1).png")) as (_, mdoc, assets):
+            mdoc.chmod(0o644)
+            mode = mdoc.stat().st_mode
+            code, output = self.run_cli(
+                "--unit", "8.2", "--prune-images", "--replace-arasaac", r'a.png=123:Say "hi": a\b',
+                "--replace-arasaac", "8-2/b (1).png=456:yes = no",
+            )
+            self.assertEqual(code, 0)
+            expected = source.replace(f"![old]({path}a.png)", r'{% arasaac id="123" alt="Say \"hi\": a\\b" /%}')
+            expected = expected.replace(f"![](<{path}b (1).png>)", '{% arasaac id="456" alt="yes = no" /%}')
+            self.assertEqual(mdoc.read_bytes().decode("utf-8"), expected)
+            self.assertEqual(mdoc.stat().st_mode, mode)
+            self.assertEqual(list(assets.iterdir()), [])
+            self.assertEqual(list(mdoc.parent.iterdir()), [mdoc])
+            self.assertIn("npm run web:sync-arasaac", output)
+            self.assertNotIn("did not match", output)
+
+    def test_replace_arasaac_skips_unsafe_references_and_reports_unmatched(self):
+        source = "\n".join([
+            "Text ![](a.png) inline",
+            "",
+            "A paragraph",
+            "![](a.png)",
+            "",
+            '{% flashcard image="a.png" %}',
+            "{% /flashcard %}",
+            "{% imageContainer",
+            "    width=10 %}",
+            "![](a.png)",
+            "{% /imageContainer %}",
+            "```",
+            "![](a.png)",
+            "```",
+            "![](other-a.png)",
+            "",
+        ])
+        with self.arasaac_workspace(source) as (_, mdoc, assets):
+            code, output = self.run_cli(
+                "--unit", "8-2", "--prune-images",
+                "--replace-arasaac", "a.png=1:A", "--replace-arasaac", "missing.png=2:B",
+            )
+            self.assertEqual(code, 0)
+            self.assertEqual(mdoc.read_text(encoding="utf-8"), source)
+            self.assertTrue((assets / "a.png").is_file())
+            for number, reason in (
+                (1, "inline image"), (4, "text paragraph"), (6, "tag attribute"),
+                (10, "imageContainer"), (13, "code block"),
+            ):
+                self.assertRegex(output, rf"Line {number}: skipped a\.png \([^)]*{reason}")
+            self.assertEqual(output.count(": skipped "), 5)
+            self.assertIn("did not match anything in 8-2.mdoc: missing.png", output)
+            self.assertNotIn("did not match anything in 8-2.mdoc: a.png", output)
+            self.assertNotIn("sync-arasaac", output)
+
+    def test_replace_arasaac_dry_run_reports_future_unused_images_without_writing(self):
+        source = "![](a.png)\n\n![](kept.png)\n"
+        with self.arasaac_workspace(source, ("a.png", "kept.png")) as (_, mdoc, assets):
+            with patch.object(extract, "atomic_write") as write:
+                code, output = self.run_cli(
+                    "-f", str(mdoc), "--dry-run", "--prune-images", "--replace-arasaac", "a.png=1:A",
+                )
+            self.assertEqual(code, 0)
+            write.assert_not_called()
+            self.assertEqual(mdoc.read_text(encoding="utf-8"), source)
+            self.assertTrue((assets / "a.png").is_file())
+            self.assertIn("Line 1: would replace a.png", output)
+            self.assertIn(str(assets / "a.png"), output)
+            self.assertNotIn(str(assets / "kept.png"), output)
+            self.assertNotIn("sync-arasaac", output)
+
+    def test_replace_arasaac_json_file_and_validation(self):
+        with self.arasaac_workspace("![](a.png)\n") as (root, mdoc, assets):
+            mapping = root / "mapping.json"
+            mapping.write_text('{"a.png": {"id": 7, "alt": "House"}}', encoding="utf-8")
+            for value in ("a.png", "a.png=abc:A", "a.png=1:  ", "=1:A"):
+                with self.subTest(value=value):
+                    self.assertEqual(self.run_cli("--unit", "8-2", "--replace-arasaac", value)[0], 1)
+            self.assertEqual(self.run_cli(
+                "--unit", "8-2", "--replace-arasaac-file", str(mapping), "--replace-arasaac", "a.png=1:A",
+            )[0], 1)
+            for arguments in (
+                [], ["--unit", "8-2", "-f", str(mdoc)], ["--unit", "../8"],
+                ["--unit", "8-2", "--api"], ["--unit", "8-2", "--manual"],
+                ["--unit", "8-2", "--clean-images-only"],
+            ):
+                with self.subTest(arguments=arguments), self.assertRaises(SystemExit) as error:
+                    self.run_cli("--replace-arasaac", "a.png=1:A", *arguments)
+                self.assertEqual(error.exception.code, 2)
+            self.assertEqual(mdoc.read_text(encoding="utf-8"), "![](a.png)\n")
+
+            with patch.dict(os.environ, {"INIT_CWD": str(root)}):
+                code, output = self.run_cli(
+                    "-f", "content/en/courses/8-2.mdoc", "--replace-arasaac-file", "mapping.json",
+                )
+            self.assertEqual(code, 0)
+            self.assertEqual(mdoc.read_text(encoding="utf-8"), '{% arasaac id="7" alt="House" /%}\n')
+            self.assertTrue((assets / "a.png").is_file())  # No confirmation without a terminal.
+            self.assertIn("Unused images were not deleted", output)
+
 
 if __name__ == "__main__":
     unittest.main()

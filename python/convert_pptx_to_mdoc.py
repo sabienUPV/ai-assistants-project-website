@@ -119,6 +119,9 @@ def atomic_write(path, data):
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
+        if path.exists():
+            # Temporary files are created as 0600; keep the permissions of the replaced file.
+            os.chmod(temporary, path.stat().st_mode & 0o7777)
         os.replace(temporary, path)
     finally:
         if temporary is not None:
@@ -258,12 +261,20 @@ def build_parser():
     mode_group.add_argument("--api", action="store_true", help="Generate Markdoc using the LLM API.")
     mode_group.add_argument("--manual", action="store_true", help="Print prompts and read responses from stdin.")
     mode_group.add_argument("--clean-images-only", action="store_true", help="Check an existing unit for unused images without converting a PPTX.")
+    parser.add_argument(
+        "--replace-arasaac", action="append", metavar="IMAGE=ID:ALT",
+        help="Without an LLM, replace an image in an existing .mdoc with an ARASAAC tag (repeatable).",
+    )
+    parser.add_argument(
+        "--replace-arasaac-file", metavar="JSON",
+        help='JSON mappings for the same repair: {"image.png": {"id": "12345", "alt": "Alt text"}}.',
+    )
     parser.add_argument("--api-key", help="Override LLM_API_KEY.")
     parser.add_argument("--base-url", help="Override LLM_BASE_URL.")
     parser.add_argument("--model", help="Override LLM_MODEL.")
-    parser.add_argument("-f", "--file", help="Process one .pptx file instead of scanning input/.")
+    parser.add_argument("-f", "--file", help="Process one .pptx file instead of scanning input/, or the .mdoc file to repair.")
     parser.add_argument("-y", "--no-prompt", action="store_true", help="Disable mode, configuration and deletion prompts; do not delete images unless --prune-images is set.")
-    parser.add_argument("--unit", help="Unit number for cleanup-only mode, e.g. 8.2 or 8-2.")
+    parser.add_argument("--unit", help="Unit number for cleanup-only or ARASAAC repair mode, e.g. 8.2 or 8-2.")
     parser.add_argument("--prune-images", action="store_true", help="Delete detected unused images without confirmation.")
     parser.add_argument("--dry-run", action="store_true", help="Print prompts or report unused images without writing or deleting files.")
     return parser
@@ -558,7 +569,8 @@ def _is_escaped(text, index):
     return backslashes % 2 == 1
 
 
-def clean_unused_images(unit_folder, dry_run=False, prune_images=False, no_prompt=False):
+def clean_unused_images(unit_folder, dry_run=False, prune_images=False, no_prompt=False,
+                        planned_contents=None):
     check_interrupted()
     mdoc_path = Path(CONTENT_DIR) / f"{unit_folder}.mdoc"
     if not mdoc_path.is_file():
@@ -568,7 +580,10 @@ def clean_unused_images(unit_folder, dry_run=False, prune_images=False, no_promp
     contents = []
     for path in content_root.rglob("*.mdoc"):
         check_interrupted()
-        content = unquote(path.read_text(encoding="utf-8")).casefold().replace("\\", "/")
+        content = (planned_contents or {}).get(path.resolve())
+        if content is None:
+            content = path.read_text(encoding="utf-8")
+        content = unquote(content).casefold().replace("\\", "/")
         is_unit = path.parent.name == "courses" and path.name.casefold() == f"{unit_folder.casefold()}.mdoc"
         contents.append((is_unit, content))
     image_extensions = {
@@ -622,6 +637,269 @@ def remind_arasaac():
         "to fetch pictograms (runs sync-arasaac.mjs).",
         file=sys.stderr,
     )
+
+
+MARKDOWN_IMAGE = re.compile(r"!\[(?:\\.|[^\]\\\n])*\]\((<[^>\n]*>|(?:[^()\n]|\([^()\n]*\))*)\)")
+MARKDOC_TAG = re.compile(r'\{%(?:"(?:\\.|[^"\\])*"|(?!%\})[^"])*%\}')
+
+
+def normalize_image_key(key):
+    key = unquote(key.strip()).replace("\\", "/")
+    # Accept @admin-assets and repository paths by keeping the part below the courses folder.
+    key = key.split("assets/images/courses/")[-1]
+    while key.startswith("./"):
+        key = key[2:]
+    return key
+
+
+def load_arasaac_mappings(specs, mapping_file=None):
+    """Validate CLI and JSON mappings into {image key: (ARASAAC ID, alt text)}."""
+    entries = []
+    for spec in specs or []:
+        match = re.fullmatch(r"(.+?)=\s*(\d+)\s*:(.*)", spec, re.DOTALL)
+        if not match:
+            raise ValueError(f'Invalid --replace-arasaac value {spec!r}; expected "image.png=12345:Alt text".')
+        entries.append(match.groups())
+
+    if mapping_file:
+        def reject_duplicates(pairs):
+            keys = [key for key, _ in pairs]
+            if len(keys) != len(set(keys)):
+                raise ValueError(f"Duplicate keys in {mapping_file}.")
+            return dict(pairs)
+
+        data = json.loads(
+            resolve_input_path(mapping_file).read_text(encoding="utf-8-sig"),
+            object_pairs_hook=reject_duplicates,
+        )
+        if not isinstance(data, dict):
+            raise ValueError(f"{mapping_file} must contain a JSON object keyed by image filename or path.")
+        for key, value in data.items():
+            if (not isinstance(value, dict) or set(value) != {"id", "alt"}
+                    or type(value["id"]) not in (str, int) or not isinstance(value["alt"], str)):
+                raise ValueError(f'Invalid mapping for {key!r}; expected {{"id": "12345", "alt": "Alt text"}}.')
+            entries.append((key, str(value["id"]), value["alt"]))
+
+    mappings = {}
+    for raw_key, arasaac_id, alt in entries:
+        key = normalize_image_key(raw_key)
+        alt = " ".join(alt.split())
+        if not key or key.endswith("/"):
+            raise ValueError(f"Invalid image filename or path: {raw_key!r}.")
+        if not re.fullmatch(r"[0-9]+", arasaac_id):
+            raise ValueError(f"Invalid ARASAAC ID for {raw_key!r}: {arasaac_id!r} must be numeric.")
+        if not alt:
+            raise ValueError(f"Missing alt text for {raw_key!r}.")
+        if key in mappings:
+            raise ValueError(f"Duplicate mapping for image {key!r}.")
+        mappings[key] = (arasaac_id, alt)
+    if not mappings:
+        raise ValueError("No ARASAAC mappings were provided.")
+    return mappings
+
+
+def resolve_input_path(value):
+    """Resolve a relative path, also against the directory where npm was invoked."""
+    path = Path(value)
+    if not path.is_file() and os.getenv("INIT_CWD"):
+        candidate = Path(os.environ["INIT_CWD"]) / path
+        if candidate.is_file():
+            return candidate
+    return path
+
+
+def _blank(text):
+    return re.sub(r"[^\r\n]", " ", text)
+
+
+def replace_arasaac_images(text, mappings):
+    """Return (new_text, replaced, skipped, unmatched keys) without touching the filesystem."""
+    lines = text.split("\n")
+    offsets = [0]
+    for line in lines:
+        offsets.append(offsets[-1] + len(line) + 1)
+
+    def line_of(position):
+        return text.count("\n", 0, position)
+
+    frontmatter_end = -1
+    if lines[0].lstrip("\ufeff").rstrip() == "---":
+        frontmatter_end = next((i for i in range(1, len(lines)) if lines[i].rstrip() == "---"), -1)
+
+    # Blank out code fences and comments so that their contents are never treated as markup.
+    code_lines = set()
+    fence = None
+    masked_lines = list(lines)
+    for index in range(frontmatter_end + 1, len(lines)):
+        marker = re.match(r"\s*(`{3,}|~{3,})", lines[index])
+        if fence or marker:
+            code_lines.add(index)
+            masked_lines[index] = _blank(lines[index])
+            if not fence:
+                fence = marker.group(1)
+            elif marker and marker.group(1).startswith(fence) and not lines[index][marker.end():].strip():
+                fence = None
+    masked = "\n".join(masked_lines)
+    for comment in re.finditer(r"<!--.*?-->", masked, re.DOTALL):
+        code_lines.update(range(line_of(comment.start()), line_of(comment.end()) + 1))
+    masked = re.sub(r"<!--.*?-->", lambda match: _blank(match.group(0)), masked, flags=re.DOTALL)
+
+    tags = list(MARKDOC_TAG.finditer(masked))
+    residue = MARKDOC_TAG.sub(lambda match: _blank(match.group(0)), masked).split("\n")
+
+    def inside_tag(position):
+        return any(tag.start() < position < tag.end() for tag in tags)
+
+    def inside_image_container(position):
+        depth = 0
+        for tag in tags:
+            if tag.start() >= position:
+                break
+            name = re.match(r"\{%\s*(/?)imageContainer\b", tag.group(0))
+            if name and not tag.group(0).endswith("/%}"):
+                depth += -1 if name.group(1) else 1
+        return depth > 0
+
+    def is_image_line(index):
+        return MARKDOWN_IMAGE.fullmatch(lines[index].strip()) is not None
+
+    def joins_paragraph(index):
+        for step in (-1, 1):
+            neighbor = index + step
+            while 0 <= neighbor < len(lines) and is_image_line(neighbor):
+                neighbor += step
+            if not 0 <= neighbor < len(lines) or neighbor <= frontmatter_end:
+                continue
+            content = residue[neighbor].strip()
+            boundary = not content or re.match(r"#{1,6}(?:\s|$)", content)
+            if step == -1:
+                boundary = boundary or re.fullmatch(r"([-*_])(?:\s*\1){2,}", content)
+            if not boundary:
+                return True
+        return False
+
+    def matching_keys(destination):
+        return [
+            key for key in mappings
+            if destination == key or ("://" not in destination and destination.endswith(f"/{key}"))
+        ]
+
+    matched = set()
+    replaced = []
+    skipped = []
+    new_lines = list(lines)
+    image_spans = []
+    for image in MARKDOWN_IMAGE.finditer(text):
+        destination = re.sub(r"""\s+(?:"[^"]*"|'[^']*')\s*$""", "", image.group(1)).strip()
+        if destination.startswith("<") and destination.endswith(">"):
+            destination = destination[1:-1]
+        destination = normalize_image_key(destination)
+        keys = matching_keys(destination)
+        if not keys:
+            continue
+        image_spans.append(image.span())
+        matched.update(keys)
+        index = line_of(image.start())
+        if len({mappings[key] for key in keys}) > 1:
+            raise ValueError(f"Line {index + 1}: conflicting mappings for one image: {', '.join(keys)}.")
+
+        reason = None
+        if index <= frontmatter_end:
+            reason = "image is in the frontmatter"
+        elif index in code_lines:
+            reason = "image is in a code block or comment"
+        elif inside_tag(image.start()):
+            reason = "image is referenced in a tag attribute"
+        elif lines[index].strip() != image.group(0):
+            reason = "inline image shares its line with other content"
+        elif inside_image_container(image.start()):
+            reason = "imageContainer requires a Markdown image"
+        elif joins_paragraph(index):
+            reason = "image is part of a text paragraph"
+        if reason:
+            skipped.append((index + 1, keys[0], reason))
+            continue
+
+        arasaac_id, alt = mappings[keys[0]]
+        alt = alt.replace("\\", "\\\\").replace('"', '\\"')
+        tag = f'{{% arasaac id="{arasaac_id}" alt="{alt}" /%}}'
+        column = image.start() - offsets[index]
+        new_lines[index] = lines[index][:column] + tag + lines[index][column + len(image.group(0)):]
+        replaced.append((index + 1, keys[0], tag))
+
+    # Report references that are not Markdown images, e.g. tag attributes or links.
+    remainder = text
+    for start, end in image_spans:
+        remainder = remainder[:start] + _blank(remainder[start:end]) + remainder[end:]
+    for index, line in enumerate(remainder.split("\n")):
+        decoded = unquote(line).replace("\\", "/")
+        for key in mappings:
+            found = re.search(rf"(?<![\w.-]){re.escape(key)}(?![\w-]|\.\w)", decoded)
+            if not found:
+                continue
+            matched.add(key)
+            if index <= frontmatter_end:
+                reason = "referenced in the frontmatter"
+            elif any(tag.start() < offsets[index + 1] - 1 and tag.end() > offsets[index] for tag in tags):
+                reason = "referenced in a tag attribute or on a tag line"
+            else:
+                reason = "referenced outside a Markdown image"
+            skipped.append((index + 1, key, reason))
+
+    unmatched = [key for key in mappings if key not in matched]
+    return "\n".join(new_lines), replaced, sorted(skipped), unmatched
+
+
+def repair_arasaac(args):
+    check_interrupted()
+    mappings = load_arasaac_mappings(args.replace_arasaac, args.replace_arasaac_file)
+    if args.unit:
+        path = Path(CONTENT_DIR) / f"{args.unit.replace('.', '-')}.mdoc"
+    else:
+        path = resolve_input_path(args.file)
+        if not path.is_file():
+            path = Path(CONTENT_DIR) / args.file
+    if not path.is_file() or path.suffix.lower() != ".mdoc":
+        raise ValueError(f"Markdoc file not found or is not a .mdoc file: {path}")
+    path = path.resolve()
+
+    text = path.read_bytes().decode("utf-8")
+    new_text, replaced, skipped, unmatched = replace_arasaac_images(text, mappings)
+    for number, key, tag in replaced:
+        action = "would replace" if args.dry_run else "replacing"
+        print(f"Line {number}: {action} {key} with {tag}", file=sys.stderr)
+    for number, key, reason in skipped:
+        print(f"⚠️ Line {number}: skipped {key} ({reason}); review manually.", file=sys.stderr)
+    for key in unmatched:
+        print(f"⚠️ Mapping did not match anything in {path.name}: {key}", file=sys.stderr)
+
+    if not replaced:
+        print(f"No replacements to make in {path}.", file=sys.stderr)
+        return 0
+
+    check_interrupted()
+    if args.dry_run:
+        print(f"Dry run: {len(replaced)} planned replacement(s) in {path}; nothing was written.", file=sys.stderr)
+    else:
+        atomic_write(path, new_text.encode("utf-8"))
+        print(f"✔️ Replaced {len(replaced)} image(s) in: {path}", file=sys.stderr)
+
+    try:
+        content_root = Path(CONTENT_DIR).resolve().parent.parent
+        unit_folder = path.stem
+        if (path.parent.name == "courses" and path.parent.parent.parent == content_root
+                and re.fullmatch(r"\d+(?:-\d+)*", unit_folder)
+                and (Path(CONTENT_DIR) / f"{unit_folder}.mdoc").is_file()):
+            clean_unused_images(
+                unit_folder, args.dry_run, args.prune_images, args.no_prompt,
+                planned_contents={path: new_text},
+            )
+        else:
+            print("Skipping image cleanup: the file is not a unit in the courses content directory.", file=sys.stderr)
+    finally:
+        if not args.dry_run:
+            remind_arasaac()
+    return 0
 
 
 def postprocess_and_save(llm_output, unit_str, title_str, unit_folder, output_img_dir,
@@ -1286,6 +1564,14 @@ def run_main():
     try:
         parser = build_parser()
         cli_args = parser.parse_args()
+        if cli_args.replace_arasaac is not None or cli_args.replace_arasaac_file is not None:
+            if cli_args.api or cli_args.manual or cli_args.clean_images_only:
+                parser.error("ARASAAC replacement cannot be used with --api, --manual or --clean-images-only.")
+            if (cli_args.file is None) == (cli_args.unit is None):
+                parser.error("ARASAAC replacement requires exactly one of -f/--file or --unit.")
+            if cli_args.unit is not None and not re.fullmatch(r"\d+(?:[.-]\d+)*", cli_args.unit):
+                parser.error("--unit must be a unit number, e.g. 8.2 or 8-2.")
+            return repair_arasaac(cli_args)
         if cli_args.clean_images_only:
             if not cli_args.unit or not re.fullmatch(r"\d+(?:[.-]\d+)*", cli_args.unit):
                 parser.error("--clean-images-only requires --unit with a unit number, e.g. 8.2 or 8-2.")
@@ -1299,7 +1585,7 @@ def run_main():
                 remind_arasaac()
             return 0
         if cli_args.unit:
-            parser.error("--unit is only used with --clean-images-only.")
+            parser.error("--unit is only used with --clean-images-only or ARASAAC replacement.")
         resolved_config = resolve_config(cli_args)
 
         if cli_args.api:

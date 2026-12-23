@@ -143,6 +143,27 @@ Check or prune unused images for an existing unit without a `.pptx` file or LLM 
 .\convert_pptx_to_mdoc.ps1 --clean-images-only --unit 8.2 --prune-images
 ```
 
+### ARASAAC Repair Mode (`--replace-arasaac`)
+
+Replace images in an existing `.mdoc` with `{% arasaac %}` tags without a `.pptx` file or LLM, for example when a shape had missing or malformed ARASAAC alt text. Select the file with either `--unit` (English unit) or `-f` (any `.mdoc`, including other locales), and preview with `--dry-run` first:
+
+```bash
+npm run pptx:convert -- --unit 8.2 --dry-run --replace-arasaac "slide_2_Picture_3.png=12345:House"
+npm run pptx:convert -- -f ../packages/admin/src/content/es/courses/8-2.mdoc --replace-arasaac-file mapping.json
+```
+
+`--replace-arasaac` takes an image filename or path, a numeric ARASAAC ID, and non-empty alt text, and can be repeated. The JSON file can be used instead or as well, with each image mapped only once:
+
+```json
+{
+  "slide_2_Picture_3.png": { "id": "12345", "alt": "House" }
+}
+```
+
+- Only images forming their own block are replaced, including inside tags such as `{% question %}` and `{% answer %}`.
+- Inline or paragraph images, tag attributes, frontmatter, code, comments, and `imageContainer` contents are skipped and reported with their line number for manual review. Mappings that match nothing are also reported.
+- When something is replaced in a course unit, unused images are checked as in `--clean-images-only`.
+
 ### CLI Options Reference
 
 | Flag | Description |
@@ -150,8 +171,10 @@ Check or prune unused images for an existing unit without a `.pptx` file or LLM 
 | `--api` | Generate Markdoc automatically using the configured LLM API. |
 | `--manual` | Print prompts to `stdout` and read Markdoc responses from `stdin`. |
 | `--clean-images-only` | Check an existing unit for unused images without converting a PPTX. |
-| `-f`, `--file <path>` | Process one `.pptx` file instead of scanning `python/input/`. |
-| `--unit <unit>` | Unit number for `--clean-images-only` (e.g., `8.2` or `8-2`). |
+| `--replace-arasaac <image=id:alt>` | Replace an image in an existing `.mdoc` with an ARASAAC tag (repeatable). |
+| `--replace-arasaac-file <path>` | Read the replacement mappings from a JSON file. |
+| `-f`, `--file <path>` | Process one `.pptx` file instead of scanning `python/input/`, or select the `.mdoc` file to repair. |
+| `--unit <unit>` | Unit number for `--clean-images-only` or ARASAAC repair (e.g., `8.2` or `8-2`). |
 | `--dry-run` | Print prompts or report unused images without writing or deleting files. |
 | `-y`, `--no-prompt` | Disable mode, configuration, and deletion prompts (does not authorize deletion unless `--prune-images` is set). |
 | `--prune-images` | Delete detected unused images without confirmation (`--dry-run` always takes precedence). |
