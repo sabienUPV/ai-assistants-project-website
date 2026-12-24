@@ -53,6 +53,7 @@
     "arasaac:setup": "node python/run.mjs arasaac-setup",
     "arasaac:index": "node python/run.mjs arasaac-index",
     "arasaac:match": "node python/run.mjs arasaac-match",
+    "arasaac:check": "node python/run.mjs arasaac-check",
     "arasaac:test": "node python/run.mjs arasaac-test",
     "pptx:docker:build": "docker compose --profile pptx build pptx",
     "pptx:docker:bg": "docker compose --profile pptx up -d --build pptx",

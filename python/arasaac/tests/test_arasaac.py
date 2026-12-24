@@ -17,7 +17,7 @@ from urllib.error import HTTPError, URLError
 
 from PIL import Image, ImageDraw
 
-from arasaac import db, index_arasaac, match_arasaac
+from arasaac import check_arasaac, db, index_arasaac, match_arasaac
 from arasaac.fingerprint import dhash_hex, fingerprint, hamming, normalize, thumb_mae
 
 _network_block = mock.patch.object(socket.socket, "connect", side_effect=AssertionError("network access"))
@@ -442,6 +442,217 @@ class MatcherTests(TempDirTestCase):
         (self.images / "a.png").write_bytes(self.server.images[1])
         self.assertEqual(match_arasaac.main([str(self.images), "--db", str(missing)]), 1)
         self.assertFalse(missing.exists())
+
+
+class CheckTests(TempDirTestCase):
+    def setUp(self):
+        super().setUp()
+        self.server = FakeArasaac({1: "circle", 2: "bars", 2239: "triangle"})
+        self.images = self.root / "images"
+        self.images.mkdir()
+        self.report = self.root / "report.json"
+
+    def image(self, name, data):
+        path = self.images / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        return path
+
+    def check(self, *argv, server=None):
+        """Run the checker and return (exit code, stdout, JSON report or None)."""
+        self.report.unlink(missing_ok=True)
+        with (mock.patch.object(index_arasaac, "urlopen", server or self.server),
+              contextlib.redirect_stdout(io.StringIO()) as stdout):
+            code = check_arasaac.main([
+                *map(str, argv), "--db", str(self.db_path), "--delay", "0", "--output", str(self.report),
+            ])
+        data = json.loads(self.report.read_text(encoding="utf-8")) if self.report.exists() else None
+        return code, stdout.getvalue(), data
+
+    def build_index(self):
+        self.assertEqual(self.index(self.server), 0)
+        self.server.requests.clear()
+
+    def test_explicit_id_without_index_reports_every_verdict(self):
+        strict = ("--confident-mae", "0", "--confident-hamming", "0")
+        cases = (
+            ("exact", self.server.images[2239], ()),
+            ("confident", png("triangle", size=170), ()),
+            ("ambiguous", png("triangle", size=170), strict),
+            ("no_match", png("steps"), ()),
+            ("no_match", png("none"), ()),
+        )
+        for verdict, data, extra in cases:
+            with self.subTest(verdict=verdict, extra=extra):
+                self.server.requests.clear()
+                path = self.image("query.png", data)
+                code, stdout, report = self.check(path, "--id", "2239", *extra)
+                self.assertEqual(code, 0)
+                self.assertEqual([r.full_url for r in self.server.requests],
+                                 [index_arasaac.IMAGE_URL.format(id=2239)])
+                self.assertEqual(self.server.requests[0].get_header("User-agent"), index_arasaac.USER_AGENT)
+                result = report["results"][0]
+                self.assertEqual((result["verdict"], result["source"], result["expected_id"]),
+                                 (verdict, "cdn", "2239"))
+                self.assertEqual(report["summary"][verdict], 1)
+                self.assertRegex(stdout, rf"Verdict:\s+{verdict}\n")
+                self.assertFalse(self.db_path.exists())
+        self.assertEqual([path.name for path in self.root.rglob("*.png")], ["query.png"])
+
+    def test_threshold_and_blank_failures_are_reported_per_signal(self):
+        path = self.image("query.png", png("steps"))
+        _, stdout, report = self.check(path, "--id", "2239")
+        result = report["results"][0]
+        self.assertGreater(result["hamming"]["distance"], 10)
+        self.assertGreater(result["thumb_mae"]["value"], 20)
+        self.assertFalse(result["hamming"]["candidate_pass"])
+        self.assertFalse(result["thumb_mae"]["no_match_pass"])
+        self.assertIn("SHA-256:     FAIL", stdout)
+
+        loose_hamming = ("--candidate-hamming", "64", "--confident-hamming", "64")
+        loose_mae = ("--no-match-mae", "255", "--confident-mae", "255")
+        # Each limit rejects on its own.
+        for extra in (loose_hamming, loose_mae):
+            _, _, report = self.check(path, "--id", "2239", *extra)
+            self.assertEqual(report["results"][0]["verdict"], "no_match")
+
+        # A blank image is rejected even when both limits accept it.
+        self.image("query.png", png("none"))
+        _, stdout, report = self.check(path, "--id", "2239", *loose_hamming, *loose_mae)
+        self.assertEqual(report["results"][0]["verdict"], "no_match")
+        self.assertEqual(report["results"][0]["blank"], {"local": True, "reference": False})
+        self.assertIn("local: yes, ref: no", stdout)
+
+    def test_directory_infers_ids_and_fetches_each_once(self):
+        data = self.server.images[2239]
+        for name in ("2239.png", "2239_bee.png", "2239-bee.png", "nested/2239 bee.png", "bee.png"):
+            self.image(name, data)
+        self.image("notes.txt", b"ignored")
+        code, stdout, report = self.check(self.images)
+        self.assertEqual(code, 1)
+        self.assertEqual(self.server.image_requests(), [index_arasaac.IMAGE_URL.format(id=2239)])
+        self.assertEqual([(r["expected_id"], r["verdict"]) for r in report["results"]],
+                         [("2239", "exact")] * 4)
+        self.assertEqual(report["summary"],
+                         {"exact": 4, "confident": 0, "ambiguous": 0, "no_match": 0, "errors": 1})
+        self.assertTrue(report["errors"][0]["image"].endswith("bee.png"))
+        self.assertIsNone(report["errors"][0]["expected_id"])
+        self.assertIn("--id", report["errors"][0]["error"])
+        self.assertIn("--id", stdout)
+
+    def test_failed_fetch_and_unreadable_image_do_not_stop_the_run(self):
+        url = index_arasaac.IMAGE_URL.format(id=7)
+        self.server.failures[url] = [HTTPError(url, 404, "Not Found", Message(), None)]
+        data = self.server.images[1]
+        for name in ("1.png", "7_a.png", "7_b.png"):
+            self.image(name, data)
+        self.image("2.png", b"not a png")
+        code, _, report = self.check(self.images)
+        self.assertEqual(code, 1)
+        self.assertEqual(self.server.image_requests(), [index_arasaac.IMAGE_URL.format(id=1), url])
+        self.assertEqual(report["summary"]["exact"], 1)
+        self.assertEqual(report["summary"]["errors"], 3)
+
+    def test_index_is_used_first_and_never_modified(self):
+        self.build_index()
+        before = self.db_path.read_bytes()
+        path = self.image("1.png", self.server.images[1])
+
+        code, stdout, report = self.check(path)
+        self.assertEqual((code, self.server.requests), (0, []))
+        result = report["results"][0]
+        keys = ("verdict", "source", "url", "alt", "last_updated", "has_skin", "has_hair", "schematic")
+        self.assertEqual([result[key] for key in keys],
+                         ["exact", "db", None, "en-1", "2024-01-01", True, False, False])
+        self.assertIn("db (alt: en-1", stdout)
+
+        unused = mock.Mock(side_effect=AssertionError("urlopen called"))
+        code, _, report = self.check(path, "--id", "999", "--offline", server=unused)
+        self.assertEqual(code, 1)
+        self.assertIn("--offline", report["errors"][0]["error"])
+        unused.assert_not_called()
+
+        code, _, report = self.check(path, "--fetch")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.server.image_requests(), [index_arasaac.IMAGE_URL.format(id=1)])
+        self.assertEqual(report["results"][0]["source"], "cdn")
+        self.assertEqual(self.db_path.read_bytes(), before)
+
+    def test_cached_missing_id_is_only_rechecked_with_fetch(self):
+        url = index_arasaac.IMAGE_URL.format(id=2)
+        self.server.failures[url] = [HTTPError(url, 404, "Not Found", Message(), None)]
+        self.build_index()
+        path = self.image("2.png", self.server.images[2])
+
+        code, _, report = self.check(path)
+        self.assertEqual((code, self.server.requests), (1, []))
+        self.assertIn("HTTP 404", report["errors"][0]["error"])
+
+        code, _, report = self.check(path, "--fetch")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.server.image_requests(), [url])
+        self.assertEqual(report["results"][0]["verdict"], "exact")
+
+    def test_invalid_index_is_reported_and_left_untouched(self):
+        path = self.image("1.png", self.server.images[1])
+        for content in (b"", b"not a database" * 100):
+            self.db_path.write_bytes(content)
+            with contextlib.redirect_stderr(io.StringIO()) as stderr:
+                code, _, report = self.check(path)
+            self.assertEqual((code, report, self.server.requests), (1, None, []))
+            self.assertIn("Check failed:", stderr.getvalue())
+            self.assertEqual(self.db_path.read_bytes(), content)
+
+    def test_argument_validation(self):
+        path = self.image("1.png", self.server.images[1])
+        for argv in (
+            [str(self.images), "--id", "1"],
+            [str(path), str(path), "--id", "1"],
+            [str(path), "--id", "-1"],
+            [str(path), "--output", str(self.root / "report.mdoc")],
+            [str(path), "--db", str(self.report), "--output", str(self.report)],
+            [str(path), "--fetch", "--offline"],
+            [str(path), "--delay", "61"],
+            [str(path), "--confident-hamming", "11"],
+            [str(path), "--confident-mae", "21"],
+        ):
+            with self.subTest(argv=argv), self.assertRaises(SystemExit) as raised:
+                check_arasaac.main(argv)
+            self.assertEqual(raised.exception.code, 2)
+        self.assertEqual(self.server.requests, [])
+
+    def test_report_contains_license_thresholds_and_caveat(self):
+        path = self.image("1.png", self.server.images[1])
+        with contextlib.redirect_stderr(io.StringIO()) as stderr:
+            code, stdout, report = self.check(path)
+        self.assertEqual(code, 0)
+        self.assertEqual(sorted(report), ["errors", "license", "note", "results", "summary", "thresholds"])
+        self.assertEqual(report["license"], match_arasaac.LICENSE_NOTICE)
+        self.assertEqual(report["thresholds"], {
+            "candidate_hamming": 10, "confident_hamming": 6, "confident_mae": 6.0, "no_match_mae": 20.0,
+        })
+        self.assertIn("min_margin", report["note"])
+        self.assertIn(report["note"], stdout)
+        result = report["results"][0]
+        self.assertTrue(result["sha256"]["match"])
+        self.assertEqual(result["hamming"], {"distance": 0, "candidate_pass": True, "confident_pass": True})
+        self.assertEqual(result["thumb_mae"], {"value": 0, "confident_pass": True, "no_match_pass": True})
+        self.assertEqual((result["verdict"], result["source"], report["errors"]), ("exact", "cdn", []))
+        self.assertIn("exact: 1, confident: 0, ambiguous: 0, no_match: 0, errors: 0", stderr.getvalue())
+
+    def test_signal_stops_the_run_without_writing_a_report(self):
+        for name in ("1.png", "2.png"):
+            self.image(name, self.server.images[1])
+
+        def interrupting(request, timeout):
+            signal.raise_signal(signal.SIGTERM)
+            return self.server(request, timeout)
+
+        previous = signal.getsignal(signal.SIGTERM)
+        code, _, report = self.check(self.images, server=interrupting)
+        self.assertEqual((code, report), (128 + signal.SIGTERM, None))
+        self.assertEqual(signal.getsignal(signal.SIGTERM), previous)
+        self.assertEqual(self.server.image_requests(), [index_arasaac.IMAGE_URL.format(id=1)])
 
 
 if __name__ == "__main__":

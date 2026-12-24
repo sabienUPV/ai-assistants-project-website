@@ -18,6 +18,7 @@ const commands = {
   setup: { profile: 'pptx' },
   'arasaac-index': { profile: 'arasaac', argv: ['-m', 'arasaac.index_arasaac'] },
   'arasaac-match': { profile: 'arasaac', argv: ['-m', 'arasaac.match_arasaac'] },
+  'arasaac-check': { profile: 'arasaac', argv: ['-m', 'arasaac.check_arasaac'] },
   'arasaac-test': { profile: 'arasaac', argv: ['-m', 'unittest', 'discover', '-s', 'arasaac/tests', '-t', '.', '-v'] },
   'arasaac-setup': { profile: 'arasaac' },
 };

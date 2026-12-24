@@ -18,7 +18,7 @@
 Standalone, deterministic tool in `python/arasaac/` (perceptual hashes + SQLite; no ML, embeddings, or LLM calls). It runs in its own `python/.venv-arasaac` with `requirements-arasaac.txt` (Pillow only). Keep it separate from the converter's requirements, and keep its tests in `python/arasaac/tests/` so `pptx:test` never imports them.
 
 - License: ARASAAC pictograms (author Sergio Palao, https://arasaac.org, property of the Government of Aragon) are `CC BY-NC-SA`: non-commercial use only, with attribution and share-alike. Never commit the database or downloaded images.
-- Commands (from the repository root): `npm run arasaac:setup`, `arasaac:index`, `arasaac:match`, `arasaac:test`. Pass options after `--`; relative paths are resolved from where npm was invoked.
+- Commands (from the repository root): `npm run arasaac:setup`, `arasaac:index`, `arasaac:match`, `arasaac:check`, `arasaac:test`. Pass options after `--`; relative paths are resolved from where npm was invoked.
 - Tests must stay offline (mocked `urlopen`, synthetic images).
 
 ## Indexing
@@ -30,6 +30,21 @@ Standalone, deterministic tool in `python/arasaac/` (perceptual hashes + SQLite;
 - Ctrl+C or `SIGTERM` saves completed work (exit code 130 or 143); re-run to resume (a `--force` run starts over).
 - Only the metadata API and the static `{id}_300.png` CDN files are requested; images are processed in memory. Keep the rate limits polite.
 - Changing normalization or hashing in `fingerprint.py` requires bumping `SCHEMA_VERSION` in `db.py` and rebuilding the index.
+
+## Checking specific images
+
+Verify images against their expected IDs before indexing the full catalog:
+
+```bash
+npm run arasaac:check -- path/to/2239_bee.png path/to/folder
+npm run arasaac:check -- path/to/bee.png --id 2239 --output python/.cache/arasaac-report-check.json
+```
+
+- The expected ID is the leading number of the file name (`2239.png`, `2239_bee.png`, `2239-bee.png`, `2239 bee.png`). `--id` overrides it and requires a single file. Directories are scanned recursively.
+- References are read from the index first (`--db`, read-only, never created). IDs not in it are fetched with a single CDN `{id}_300.png` request per run and kept in memory; the metadata API is never called.
+- IDs cached as HTTP `404` report an error. `--fetch` ignores the index and always uses the CDN; `--offline` never contacts it (the two are exclusive).
+- The readable report goes to standard output and the summary to standard error; `--output FILE.json` also writes JSON. Any per-image error gives exit code 1.
+- Verdicts and thresholds follow the matcher, but this is a 1-to-1 check: there is **no `min_margin` or collision check** against other pictograms, so `confident` does not prove the ID is the best match.
 
 ## Matching
 
