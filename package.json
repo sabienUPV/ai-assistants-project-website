@@ -55,6 +55,7 @@
     "arasaac:match": "node python/run.mjs arasaac-match",
     "arasaac:check": "node python/run.mjs arasaac-check",
     "arasaac:review": "node python/run.mjs arasaac-review",
+    "arasaac:review:demo": "node python/run.mjs arasaac-review-demo",
     "arasaac:test": "node python/run.mjs arasaac-test",
     "pptx:docker:build": "docker compose --profile pptx build pptx",
     "pptx:docker:bg": "docker compose --profile pptx up -d --build pptx",

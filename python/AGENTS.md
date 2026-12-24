@@ -18,7 +18,7 @@
 Standalone, deterministic tool in `python/arasaac/` (perceptual hashes + SQLite; no ML, embeddings, or LLM calls). It runs in its own `python/.venv-arasaac` with `requirements-arasaac.txt` (Pillow only). Keep it separate from the converter's requirements, and keep its tests in `python/arasaac/tests/` so `pptx:test` never imports them.
 
 - License: ARASAAC pictograms (author Sergio Palao, https://arasaac.org, property of the Government of Aragon) are `CC BY-NC-SA`: non-commercial use only, with attribution and share-alike. Never commit the database or downloaded images.
-- Commands (from the repository root): `npm run arasaac:setup`, `arasaac:index`, `arasaac:match`, `arasaac:check`, `arasaac:review`, `arasaac:test`. Pass options after `--`; relative paths are resolved from where npm was invoked.
+- Commands (from the repository root): `npm run arasaac:setup`, `arasaac:index`, `arasaac:match`, `arasaac:check`, `arasaac:review`, `arasaac:review:demo`, `arasaac:test`. Pass options after `--`; relative paths are resolved from where npm was invoked.
 - Tests must stay offline (mocked `urlopen`, synthetic images).
 
 ## Indexing
@@ -68,6 +68,7 @@ npm run arasaac:match -- --unit 8.2 \
 npm run arasaac:review -- --report python/.cache/arasaac-report.json
 ```
 
+- Try the UI without an index: `npm run arasaac:review:demo` builds a synthetic offline demo in `python/.cache/review-demo/` (`--dir`) and reviews it. Saved decisions are kept between runs; `--reset` regenerates it and discards them. `--port` picks the port and `--no-serve` only prepares the files.
 - Flags: `--report` (required), `--db` (read-only, never created), `--decisions` (default `<report>-decisions.json`), `--mapping-output` (default `<report>-reviewed-mapping.json`), `--local-arasaac-dir` (default `packages/web/public/arasaac`, flat `{id}.png` files written by `web:sync-arasaac`), `--port` (default 8765; 0 picks a free one).
 - Zero-dependency stdlib server bound to `127.0.0.1` only; open the printed URL and stop it with Ctrl+C. `POST` requests require the per-process token embedded in the page, so reload the page after a restart.
 - The browser loads CDN previews for pictograms that are not synced locally; untick `Allow CDN previews` to prevent it.

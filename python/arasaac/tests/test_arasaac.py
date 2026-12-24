@@ -18,7 +18,7 @@ from urllib.error import HTTPError, URLError
 
 from PIL import Image, ImageDraw
 
-from arasaac import check_arasaac, db, index_arasaac, match_arasaac, review_arasaac
+from arasaac import check_arasaac, db, demo_review, index_arasaac, match_arasaac, review_arasaac
 from arasaac.fingerprint import dhash_hex, fingerprint, hamming, normalize, thumb_mae
 
 _real_connect = socket.socket.connect
@@ -1068,6 +1068,91 @@ class ReviewTests(TempDirTestCase):
         missing = self.root / "missing.sqlite"
         self.assertEqual(review_arasaac.main(["--report", str(self.report), "--db", str(missing)]), 1)
         self.assertFalse(missing.exists())
+
+
+class DemoReviewTests(TempDirTestCase):
+    def setUp(self):
+        super().setUp()
+        self.demo = self.root / "demo"
+        self.report = self.demo / "report.json"
+
+    def run_demo(self, *extra):
+        with contextlib.redirect_stdout(io.StringIO()) as stdout:
+            code = demo_review.main(["--dir", str(self.demo), *extra])
+        return code, stdout.getvalue()
+
+    def test_generates_every_review_state(self):
+        code, stdout = self.run_demo("--no-serve")
+        self.assertEqual(code, 0)
+        self.assertIn("npm run arasaac:review -- --report", stdout)
+        for name in (".arasaac-demo", "index.sqlite", "report.json"):
+            self.assertTrue((self.demo / name).is_file(), name)
+        self.assertEqual(sorted(path.name for path in (self.demo / "images").iterdir()),
+                         list(demo_review.IMAGE_NAMES))
+        self.assertEqual([path.name for path in (self.demo / "synced").iterdir()],
+                         [f"{demo_review.SYNCED_ID}.png"])
+
+        results = {
+            Path(item["image"]).name: item
+            for item in json.loads(self.report.read_text(encoding="utf-8"))["results"]
+        }
+        self.assertEqual({name: item["status"] for name, item in results.items()}, {
+            "exact-skin.png": "exact", "confident.png": "confident", "ambiguous-dup.png": "ambiguous",
+            "ambiguous-visual.png": "ambiguous", "no-match.png": "no_match", "blank.png": "no_match",
+        })
+        self.assertTrue(results["exact-skin.png"]["signals"]["variant_warning"])
+        self.assertEqual(results["confident.png"]["id"], str(demo_review.SYNCED_ID))
+        self.assertEqual(results["ambiguous-dup.png"]["signals"]["exact_match_count"], 2)
+        self.assertFalse(results["ambiguous-visual.png"]["signals"]["margin_pass"])
+        self.assertTrue(results["blank.png"]["signals"]["blank"])
+        self.assertFalse(results["no-match.png"]["signals"]["blank"])
+
+    def test_reuses_the_demo_until_reset(self):
+        self.assertEqual(self.run_demo("--no-serve")[0], 0)
+        outputs = [self.demo / name for name in ("report-decisions.json", "report-reviewed-mapping.json")]
+        for path in outputs:
+            path.write_text("saved", encoding="utf-8")
+        before = (self.report.read_bytes(), self.report.stat().st_mtime_ns)
+
+        self.assertEqual(self.run_demo("--no-serve")[0], 0)
+        self.assertEqual((self.report.read_bytes(), self.report.stat().st_mtime_ns), before)
+        self.assertEqual([path.read_text(encoding="utf-8") for path in outputs], ["saved", "saved"])
+
+        # Regenerating a missing report without --reset keeps the review outputs.
+        self.report.unlink()
+        self.assertEqual(self.run_demo("--no-serve")[0], 0)
+        self.assertTrue(self.report.is_file())
+        self.assertTrue(all(path.is_file() for path in outputs))
+
+        self.report.write_text("outdated", encoding="utf-8")
+        unrelated = self.demo / "notes.txt"
+        unrelated.write_text("mine", encoding="utf-8")
+        self.assertEqual(self.run_demo("--reset", "--no-serve")[0], 0)
+        self.assertEqual(len(json.loads(self.report.read_text(encoding="utf-8"))["results"]), 6)
+        self.assertFalse(any(path.exists() for path in outputs))
+        self.assertEqual(unrelated.read_text(encoding="utf-8"), "mine")
+
+    def test_never_touches_a_directory_without_the_marker(self):
+        self.demo.mkdir()
+        for name in ("index.sqlite", "report.json"):
+            path = self.demo / name
+            path.write_bytes(b"real data")
+            for extra in (("--reset",), ()):
+                with self.subTest(name=name, extra=extra):
+                    self.assertEqual(self.run_demo("--no-serve", *extra)[0], 1)
+                    self.assertEqual(path.read_bytes(), b"real data")
+                    self.assertEqual(list(self.demo.iterdir()), [path])
+            path.unlink()
+
+    def test_serving_delegates_to_the_review_server(self):
+        with mock.patch.object(review_arasaac, "main", return_value=0) as review:
+            code, stdout = self.run_demo("--port", "0")
+        self.assertEqual(code, 0)
+        self.assertIn("synthetic", stdout)
+        review.assert_called_once_with([
+            "--report", str(self.report), "--db", str(self.demo / "index.sqlite"),
+            "--local-arasaac-dir", str(self.demo / "synced"), "--port", "0",
+        ])
 
 
 if __name__ == "__main__":

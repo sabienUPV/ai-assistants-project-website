@@ -20,6 +20,7 @@ const commands = {
   'arasaac-match': { profile: 'arasaac', argv: ['-m', 'arasaac.match_arasaac'] },
   'arasaac-check': { profile: 'arasaac', argv: ['-m', 'arasaac.check_arasaac'] },
   'arasaac-review': { profile: 'arasaac', argv: ['-m', 'arasaac.review_arasaac'] },
+  'arasaac-review-demo': { profile: 'arasaac', argv: ['-m', 'arasaac.demo_review'] },
   'arasaac-test': { profile: 'arasaac', argv: ['-m', 'unittest', 'discover', '-s', 'arasaac/tests', '-t', '.', '-v'] },
   'arasaac-setup': { profile: 'arasaac' },
 };
