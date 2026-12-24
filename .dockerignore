@@ -9,6 +9,8 @@ packages/*/.astro
 .translator
 .pptx-converter
 python/.venv
+python/.venv-arasaac/
+python/.cache/
 .env
 .env.*
 !.env.example

@@ -1,6 +1,8 @@
 {
   "$schema": "./scripts/schemas/project-manifest.schema.json",
-  "projectPaths": [],
+  "projectPaths": [
+    ".dockerignore"
+  ],
   "projectPrefixes": [],
   "bootstrapFiles": []
 }

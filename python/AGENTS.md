@@ -12,3 +12,35 @@
 - `--context "TEXT"` or `--context "@file"` (repeatable) adds manual guidance in a delimited prompt section; only a leading `@` reads a file. It is part of the checkpoint fingerprint.
 - `--refine -f source.pptx` revises the existing English `<unit>.mdoc` from both the PPTX extraction and the draft, keeping its frontmatter. Preview with `--dry-run`, then review the diff.
 - Neither prompt section may state tag syntax or attributes; those stay in `llms.txt`.
+
+# ARASAAC indexer and matcher
+
+Standalone, deterministic tool in `python/arasaac/` (perceptual hashes + SQLite; no ML, embeddings, or LLM calls). It runs in its own `python/.venv-arasaac` with `requirements-arasaac.txt` (Pillow only). Keep it separate from the converter's requirements, and keep its tests in `python/arasaac/tests/` so `pptx:test` never imports them.
+
+- License: ARASAAC pictograms (author Sergio Palao, https://arasaac.org, property of the Government of Aragon) are `CC BY-NC-SA`: non-commercial use only, with attribution and share-alike. Never commit the database or downloaded images.
+- Commands (from the repository root): `npm run arasaac:setup`, `arasaac:index`, `arasaac:match`, `arasaac:test`. Pass options after `--`; relative paths are resolved from where npm was invoked.
+- Tests must stay offline (mocked `urlopen`, synthetic images).
+
+## Indexing
+
+- Smoke test first: `npm run arasaac:index -- --limit 20`. `--limit` caps image downloads; catalog metadata is always stored in full.
+- Options: `--db PATH` (default `python/.cache/arasaac-index.sqlite`), `--langs en,es` (default: `de,en,es,fr,hr,it,pt`), `--concurrency N` (default 4, max 8), `--delay SECONDS` (default 0.1 between request starts), `--batch-size N`, `--force`.
+- Incremental updates: run the same command again. Catalogs are requested conditionally (`304 Not Modified`), and only images that are new, unfinished, or have a different `lastUpdated` are fetched. IDs removed from all stored catalogs are dropped. `--force` re-fetches everything.
+- Ctrl+C or `SIGTERM` saves completed work (exit code 130 or 143); re-run to resume (a `--force` run starts over).
+- Only the metadata API and the static `{id}_300.png` CDN files are requested; images are processed in memory. Keep the rate limits polite.
+- Changing normalization or hashing in `fingerprint.py` requires bumping `SCHEMA_VERSION` in `db.py` and rebuilding the index.
+
+## Matching
+
+```bash
+npm run arasaac:match -- --unit 8.2 \
+  --output python/.cache/arasaac-report.json \
+  --mapping-output python/.cache/arasaac-mapping.json
+```
+
+- Inputs are image files, directories (recursive), or `--unit` (extracted and course images). Without `--output` the report goes to standard output; use `npm run --silent` when piping it.
+- Statuses: `exact` (same bytes), `confident`, `ambiguous`, `no_match`. `id` on an ambiguous result is only the best candidate; check `candidates`.
+- Thresholds: `--candidate-hamming` (10), `--confident-hamming` (6), `--confident-mae` (6), `--no-match-mae` (20), `--min-margin` (4). Prefer `ambiguous` over a wrong ID when tuning; the defaults are not yet calibrated against real course images.
+- Matching is grayscale: color, skin, and hair variants can be indistinguishable. Review results flagged `has_skin`/`has_hair` and any result from a partial index.
+- The matcher opens the database read-only and never edits `.mdoc` files or deletes images. The mapping contains only exact or confident matches with an English alt. Keep generated reports and custom `--db` files under `python/`, preferably in `python/.cache/`: the ignore rules are in the project-owned `python/.gitignore`, so files written elsewhere are not ignored. Reports outside `python/.cache/` must be named `*arasaac-report*.json` or `*arasaac-mapping*.json`.
+- After review, preview the repair with `npm run pptx:convert -- --unit 8.2 --dry-run --replace-arasaac-file python/.cache/arasaac-mapping.json`.

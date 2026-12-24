@@ -11,3 +11,10 @@ input/
 
 # Resumable conversion checkpoints
 .pptx-conversion-checkpoint.json
+
+# ARASAAC indexer: isolated environment, local index and generated match reports
+.venv-arasaac/
+.cache/
+*.sqlite*
+*arasaac-report*.json
+*arasaac-mapping*.json
