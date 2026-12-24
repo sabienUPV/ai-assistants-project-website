@@ -871,6 +871,28 @@ class ReviewTests(TempDirTestCase):
         self.assertIn("(<= ${limits.no_match_mae})", page)
         self.assertIn("'No images match this filter.'", page)
 
+    def test_ui_offers_a_persisted_theme_selector(self):
+        page = review_arasaac.UI_PATH.read_text(encoding="utf-8")
+        self.assertIn('<select id="theme" aria-label="Color theme">', page)
+        for value, label in (("system", "System"), ("light", "Light"), ("dark", "Dark")):
+            self.assertIn(f'<option value="{value}">{label}</option>', page)
+        self.assertIn(':root[data-theme="dark"]', page)
+        self.assertIn(':root:not([data-theme="light"])', page)
+        self.assertIn("'arasaac-review-theme'", page)
+        # The stored theme is applied before the body is painted.
+        self.assertLess(page.index("localStorage.getItem('arasaac-review-theme')"), page.index("<body>"))
+
+    def test_ui_previews_pictograms_without_flashing(self):
+        page = review_arasaac.UI_PATH.read_text(encoding="utf-8")
+        for text in (
+            "const failedCdnUrls = new Set()", "failedCdnUrls.add(url)", "failedCdnUrls.has(url)",
+            "failedCdnUrls.clear()", "++previewToken", "token === previewToken", "badge.hidden = !source",
+            "'Loading CDN…'", "'CDN unavailable'", 'class="preview-frame"',
+            '<img class="preview" id="pictogram" alt="ARASAAC pictogram" hidden>',
+        ):
+            with self.subTest(text=text):
+                self.assertIn(text, page)
+
     def test_state_rebuilds_explanations_for_older_reports(self):
         report = json.loads(self.report.read_text(encoding="utf-8"))
         expected = [(item.pop("signals"), item.pop("explanation")) for item in report["results"]]

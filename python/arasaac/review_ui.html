@@ -5,6 +5,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="review-token" content="__REVIEW_TOKEN__">
 <title>ARASAAC match review</title>
+<script>
+  // Applied before the body is painted so a reload does not flash the wrong theme.
+  try {
+    const theme = localStorage.getItem('arasaac-review-theme');
+    if (theme === 'light' || theme === 'dark') document.documentElement.setAttribute('data-theme', theme);
+    else document.documentElement.removeAttribute('data-theme');
+  } catch {
+    // Storage is unavailable: follow the system theme.
+  }
+</script>
 <style>
   :root {
     color-scheme: light dark;
@@ -12,11 +22,18 @@
     --accent: #2563eb; --ok: #15803d; --bad: #b91c1c; --warn: #a16207;
   }
   @media (prefers-color-scheme: dark) {
-    :root {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
       --bg: #12141a; --panel: #1b1e26; --text: #e7e9ee; --muted: #a2a9b8; --line: #313643;
       --accent: #7aa2ff; --ok: #4ade80; --bad: #f87171; --warn: #facc15;
     }
   }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #12141a; --panel: #1b1e26; --text: #e7e9ee; --muted: #a2a9b8; --line: #313643;
+    --accent: #7aa2ff; --ok: #4ade80; --bad: #f87171; --warn: #facc15;
+  }
+  :root[data-theme="light"] { color-scheme: light; }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, sans-serif; }
   header, footer { padding: 12px 16px; background: var(--panel); border-bottom: 1px solid var(--line); }
@@ -27,7 +44,7 @@
   .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
   .spacer { flex: 1; }
   progress { width: 180px; accent-color: var(--accent); }
-  button, input, textarea { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; }
+  button, input, select, textarea { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; }
   button { cursor: pointer; }
   button:disabled { opacity: .45; cursor: not-allowed; }
   button.active { border-color: var(--accent); color: var(--accent); font-weight: 600; }
@@ -45,6 +62,11 @@
   .compare { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin-bottom: 12px; }
   .compare section { margin: 0; }
   .preview { width: 100%; height: 220px; object-fit: contain; background: #fff; border-radius: 6px; }
+  .preview-frame { display: flex; align-items: center; justify-content: center; height: 220px; background: var(--bg); border: 1px dashed var(--line); border-radius: 6px; text-align: center; color: var(--muted); }
+  .preview-frame .preview { height: 100%; }
+  /* Same heading height with and without the source badge. */
+  .preview-heading { line-height: 20px; }
+  .preview-heading .badge { margin-top: 0; margin-bottom: 0; line-height: 18px; }
   .pair { display: flex; flex-wrap: wrap; gap: 8px; }
   figure { margin: 0; text-align: center; color: var(--muted); font-size: 12px; }
   canvas { display: block; image-rendering: pixelated; image-rendering: crisp-edges; border: 1px solid var(--line); }
@@ -74,6 +96,13 @@
     <span id="counts" aria-live="polite"></span>
     <span class="spacer"></span>
     <label><input type="checkbox" id="cdn" checked> Allow CDN previews</label>
+    <label>Theme
+      <select id="theme" aria-label="Color theme">
+        <option value="system">System</option>
+        <option value="light">Light</option>
+        <option value="dark">Dark</option>
+      </select>
+    </label>
     <button type="button" id="export">Export mapping JSON</button>
   </div>
   <div id="export-status" role="status"></div>
@@ -113,8 +142,11 @@
           </div>
         </section>
         <section>
-          <h3>ARASAAC pictogram <span class="badge" id="source"></span></h3>
-          <img class="preview" id="pictogram" alt="ARASAAC pictogram">
+          <h3 class="preview-heading">ARASAAC pictogram <span class="badge" id="source" hidden></span></h3>
+          <div class="preview-frame">
+            <span id="pictogram-status" role="status">No pictogram selected</span>
+            <img class="preview" id="pictogram" alt="ARASAAC pictogram" hidden>
+          </div>
         </section>
       </div>
 
@@ -176,6 +208,8 @@ let selectedId = null;
 let comparison = null; // Loaded comparison of the current image and selected ID.
 let request = 0;
 let saving = false;
+let previewToken = 0; // Identifies the latest preview so late image events are ignored.
+const failedCdnUrls = new Set();
 
 // A decision made on an image that changed afterwards needs a new review.
 function decisionOf(item) {
@@ -326,16 +360,55 @@ function drawGrid(id, colors) {
   });
 }
 
-function renderPictogram() {
-  const image = $('pictogram');
+// The image is visible only when there is no placeholder message.
+function setPreview(source, message) {
   const badge = $('source');
+  badge.textContent = source;
+  badge.hidden = !source;
+  $('pictogram-status').textContent = message;
+  $('pictogram-status').hidden = !message;
+  $('pictogram').hidden = Boolean(message);
+}
+
+function loadPreview(url, token, onFailure, loadedSource) {
+  const image = $('pictogram');
+  // Handlers go first: a cached image can finish as soon as src is set.
+  image.onload = () => {
+    if (token === previewToken) setPreview(loadedSource, '');
+  };
+  image.onerror = () => {
+    if (token === previewToken) onFailure();
+  };
+  image.src = url;
+}
+
+function renderPictogram() {
+  const token = ++previewToken;
+  const image = $('pictogram');
   const candidate = comparison?.candidate;
-  const url = candidate && (candidate.local_arasaac_url || ($('cdn').checked ? candidate.cdn_url : null));
-  image.hidden = !url;
-  badge.textContent = !candidate ? '' : candidate.local_arasaac_url ? 'Synced locally' : url ? 'ARASAAC CDN' : 'Offline';
-  image.onerror = () => { image.hidden = true; badge.textContent = 'Offline'; };
-  if (url) image.src = url;
-  else image.removeAttribute('src');
+  if (!candidate) {
+    image.removeAttribute('src');
+    if (selectedId) setPreview('Loading…', 'Loading preview…');
+    else setPreview('', 'No pictogram selected');
+  } else if (candidate.local_arasaac_url) {
+    setPreview('Synced locally', 'Loading preview…');
+    loadPreview(candidate.local_arasaac_url, token,
+      () => setPreview('Local unavailable', 'Local preview unavailable.'), 'Synced locally');
+  } else if (!$('cdn').checked) {
+    setPreview('Offline', 'CDN previews are disabled.');
+  } else {
+    const url = candidate.cdn_url;
+    const unavailable = () => setPreview('CDN unavailable', 'Could not load from ARASAAC CDN.');
+    if (failedCdnUrls.has(url)) {
+      unavailable();
+      return;
+    }
+    setPreview('Loading CDN…', 'Loading from ARASAAC CDN…');
+    loadPreview(url, token, () => {
+      failedCdnUrls.add(url);
+      unavailable();
+    }, 'ARASAAC CDN');
+  }
 }
 
 function renderComparison() {
@@ -417,7 +490,7 @@ function clearSelection() {
   showError();
   $('detail').hidden = true;
   $('input-image').removeAttribute('src');
-  $('pictogram').removeAttribute('src');
+  renderPictogram(); // Bumps previewToken and resets the frame.
   $('empty').textContent = 'No images match this filter.';
   $('empty').hidden = false;
 }
@@ -467,9 +540,22 @@ $('lookup').addEventListener('submit', (event) => {
   $('manual-id').blur();
   choose(String(Number($('manual-id').value)));
 });
+$('theme').value = document.documentElement.dataset.theme || 'system';
+$('theme').addEventListener('change', () => {
+  const theme = $('theme').value;
+  if (theme === 'system') document.documentElement.removeAttribute('data-theme');
+  else document.documentElement.dataset.theme = theme;
+  try {
+    if (theme === 'system') localStorage.removeItem('arasaac-review-theme');
+    else localStorage.setItem('arasaac-review-theme', theme);
+  } catch {
+    // Storage is unavailable: the choice lasts until the page is reloaded.
+  }
+});
 $('cdn').checked = localStorage.getItem('arasaac-review-cdn') !== 'off';
 $('cdn').addEventListener('change', () => {
   localStorage.setItem('arasaac-review-cdn', $('cdn').checked ? 'on' : 'off');
+  if ($('cdn').checked) failedCdnUrls.clear(); // Retry after connectivity recovers.
   renderPictogram();
 });
 $('export').addEventListener('click', async () => {
@@ -483,7 +569,7 @@ $('export').addEventListener('click', async () => {
 });
 document.addEventListener('keydown', (event) => {
   if (event.ctrlKey || event.metaKey || event.altKey || event.repeat) return;
-  if (event.target.matches?.('input:not([type="checkbox"]), textarea')) return;
+  if (event.target.matches?.('input:not([type="checkbox"]), select, textarea')) return;
   const actions = {
     a: () => decide('approved'), r: () => decide('rejected'),
     j: () => step(1), arrowdown: () => step(1), k: () => step(-1), arrowup: () => step(-1),
