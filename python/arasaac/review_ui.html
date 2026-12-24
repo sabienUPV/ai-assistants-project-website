@@ -225,7 +225,8 @@ function renderHeader() {
       const visible = state.items.filter(filter[1]);
       renderHeader();
       renderList();
-      if (visible.length && !visible.includes(current)) select(visible[0]);
+      if (!visible.length) clearSelection();
+      else if (!visible.includes(current)) select(visible[0]);
     });
     return button;
   }));
@@ -255,6 +256,7 @@ function signalBadge(label, pass) {
 }
 
 function renderSummary() {
+  if (!current) return; // A decision can finish after an empty filter cleared the selection.
   const item = current;
   const signals = item.signals || {};
   const limits = state.thresholds;
@@ -273,7 +275,7 @@ function renderSummary() {
     signalBadge(`SHA-256 (${signals.exact_match_count ?? 0} exact)`, signals.sha256_match),
     signalBadge(`dHash ${value(item.hamming)} (candidate <= ${limits.candidate_hamming})`, signals.hamming_pass),
     signalBadge(`dHash confident <= ${limits.confident_hamming}`, signals.confident_hamming_pass),
-    signalBadge(`Thumb MAE ${value(item.thumb_mae)} (no match > ${limits.no_match_mae})`, signals.mae_pass),
+    signalBadge(`Thumb MAE ${value(item.thumb_mae)} (<= ${limits.no_match_mae})`, signals.mae_pass),
     signalBadge(`MAE confident <= ${limits.confident_mae}`, signals.confident_mae_pass),
     signalBadge(`Margin ${value(item.margin)} >= ${limits.min_margin}`, signals.margin_pass),
   );
@@ -405,6 +407,19 @@ function select(item) {
   renderSummary();
   renderList();
   choose(item.decision?.selected_id || item.id || item.candidates[0]?.id || null);
+}
+
+function clearSelection() {
+  request += 1; // Discard any in-flight comparison.
+  current = null;
+  selectedId = null;
+  comparison = null;
+  showError();
+  $('detail').hidden = true;
+  $('input-image').removeAttribute('src');
+  $('pictogram').removeAttribute('src');
+  $('empty').textContent = 'No images match this filter.';
+  $('empty').hidden = false;
 }
 
 async function decide(status) {

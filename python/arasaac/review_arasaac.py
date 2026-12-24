@@ -363,10 +363,11 @@ class ReviewHandler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         pass
 
-    def _send(self, status, body, content_type):
+    def _send(self, status, body=b"", content_type=None):
         self.send_response(status)
+        entity = (("Content-Type", content_type), ("Content-Length", str(len(body)))) if content_type else ()
         for name, value in (
-            ("Content-Type", content_type), ("Content-Length", str(len(body))),
+            *entity,
             ("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"),
             ("Referrer-Policy", "no-referrer"), ("Content-Security-Policy", CONTENT_SECURITY_POLICY),
         ):
@@ -406,6 +407,8 @@ class ReviewHandler(BaseHTTPRequestHandler):
         if path == "/":
             html = UI_PATH.read_text(encoding="utf-8").replace(TOKEN_PLACEHOLDER, self.server.token)
             self._send(200, html.encode(), "text/html; charset=utf-8")
+        elif path == "/favicon.ico":
+            self._send(204)  # No icon; answering avoids a 404 in the browser console.
         elif path == "/api/state":
             self._send_json(app.state())
         elif found := re.fullmatch(r"/api/input-image/([0-9]{1,9})", path):

@@ -129,9 +129,22 @@ def build_signals(status, thresholds, *, exact_match_count, blank, hamming, thum
     }
 
 
-def explain(result, signals, thresholds):
-    """Explain in plain English why a result got its status."""
+def format_compared(value, threshold):
+    """Format a value compared to a threshold, without rounding it onto the limit."""
+    if round(value, 3) != threshold or value == threshold:
+        return f"{value:.3f}"
+    text = f"{value:.6f}".rstrip("0").rstrip(".")
+    return repr(value) if float(text) == threshold else text
+
+
+def explain(result, signals, thresholds, *, raw_mae=None, raw_margin=None):
+    """Explain in plain English why a result got its status.
+
+    `raw_mae` and `raw_margin` are the unrounded values; without them the rounded ones in `result` are used.
+    """
     status, distance, mae, margin = (result.get(key) for key in ("status", "hamming", "thumb_mae", "margin"))
+    mae = mae if raw_mae is None else raw_mae
+    margin = margin if raw_margin is None else raw_margin
     count = signals["exact_match_count"]
     if status == "exact":
         text = f"Exact: the file has the same SHA-256 as exactly one indexed pictogram (ID {result.get('id')})."
@@ -144,22 +157,25 @@ def explain(result, signals, thresholds):
         text = ("No match: no indexed pictogram is within candidate_hamming "
                 f"(dHash distance <= {thresholds.candidate_hamming}/64).")
     elif status == "no_match":
-        text = (f"No match: rejected because the best candidate has thumb_mae {mae:.3f} > "
-                f"no_match_mae {thresholds.no_match_mae}.")
+        text = (f"No match: rejected because the best candidate has thumb_mae "
+                f"{format_compared(mae, thresholds.no_match_mae)} > no_match_mae {thresholds.no_match_mae}.")
     elif status == "confident":
         runner_up = ("there is no other candidate" if margin is None
-                     else f"margin {margin:.3f} >= {thresholds.min_margin} over the runner-up")
+                     else f"margin {format_compared(margin, thresholds.min_margin)} >= "
+                          f"{thresholds.min_margin} over the runner-up")
         text = (f"Confident: visual match with Hamming {distance}/64 <= {thresholds.confident_hamming}, "
-                f"thumb_mae {mae:.3f} <= {thresholds.confident_mae} and {runner_up}.")
+                f"thumb_mae {format_compared(mae, thresholds.confident_mae)} <= {thresholds.confident_mae} "
+                f"and {runner_up}.")
     else:
         reasons = []
         if signals["confident_hamming_pass"] is False:
             reasons.append(f"Hamming {distance}/64 > confident_hamming {thresholds.confident_hamming}")
         if signals["confident_mae_pass"] is False:
-            reasons.append(f"thumb_mae {mae:.3f} > confident_mae {thresholds.confident_mae}")
+            reasons.append(f"thumb_mae {format_compared(mae, thresholds.confident_mae)} > "
+                           f"confident_mae {thresholds.confident_mae}")
         if signals["margin_pass"] is False:
-            reasons.append(f"margin {margin:.3f} < min_margin {thresholds.min_margin}, "
-                           "so the runner-up is too close")
+            reasons.append(f"margin {format_compared(margin, thresholds.min_margin)} < "
+                           f"min_margin {thresholds.min_margin}, so the runner-up is too close")
         text = f"Ambiguous: {'; '.join(reasons) or 'the best candidate is not conclusive'}."
     if status != "no_match" and not result.get("alt"):
         text += " The best candidate has no English alt, so a reviewer must provide one."
@@ -199,7 +215,8 @@ def describe(connection, path, status, scored, margin, *, query, thresholds):
         blank=query.blank, hamming=best_distance, thumb_mae=best_mae, margin=margin,
         has_skin=result["has_skin"], has_hair=result["has_hair"],
     )
-    result.update(signals=signals, explanation=explain(result, signals, thresholds))
+    explanation = explain(result, signals, thresholds, raw_mae=best_mae, raw_margin=margin)
+    result.update(signals=signals, explanation=explanation)
     return result
 
 

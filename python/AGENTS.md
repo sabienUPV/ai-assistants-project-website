@@ -18,7 +18,7 @@
 Standalone, deterministic tool in `python/arasaac/` (perceptual hashes + SQLite; no ML, embeddings, or LLM calls). It runs in its own `python/.venv-arasaac` with `requirements-arasaac.txt` (Pillow only). Keep it separate from the converter's requirements, and keep its tests in `python/arasaac/tests/` so `pptx:test` never imports them.
 
 - License: ARASAAC pictograms (author Sergio Palao, https://arasaac.org, property of the Government of Aragon) are `CC BY-NC-SA`: non-commercial use only, with attribution and share-alike. Never commit the database or downloaded images.
-- Commands (from the repository root): `npm run arasaac:setup`, `arasaac:index`, `arasaac:match`, `arasaac:check`, `arasaac:test`. Pass options after `--`; relative paths are resolved from where npm was invoked.
+- Commands (from the repository root): `npm run arasaac:setup`, `arasaac:index`, `arasaac:match`, `arasaac:check`, `arasaac:review`, `arasaac:test`. Pass options after `--`; relative paths are resolved from where npm was invoked.
 - Tests must stay offline (mocked `urlopen`, synthetic images).
 
 ## Indexing

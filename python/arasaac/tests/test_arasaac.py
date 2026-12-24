@@ -408,6 +408,45 @@ class MatcherTests(TempDirTestCase):
         self.assertEqual((gap["status"], gap["signals"]["confident_mae_pass"]), ("ambiguous", False))
         self.assertIn("> confident_mae 0.0", gap["explanation"])
 
+    def test_explanations_never_round_a_value_onto_its_threshold(self):
+        limits = match_arasaac.Thresholds()
+
+        def explain(status, mae, margin, *, raw=True):
+            result = {
+                "status": status, "id": "1", "alt": "x", "hamming": 0, "thumb_mae": round(mae, 3),
+                "margin": None if margin is None else round(margin, 3),
+            }
+            signals = match_arasaac.build_signals(
+                status, limits, exact_match_count=0, blank=False, hamming=0, thumb_mae=mae, margin=margin,
+                has_skin=False, has_hair=False,
+            )
+            values = {"raw_mae": mae, "raw_margin": margin} if raw else {}
+            return match_arasaac.explain(result, signals, limits, **values)
+
+        for args, expected in (
+            (("ambiguous", 6.0004, None), "thumb_mae 6.0004 > confident_mae 6.0"),
+            (("ambiguous", 6.0000000001, None), "thumb_mae 6.0000000001 > confident_mae 6.0"),
+            (("no_match", 20.0004, None), "thumb_mae 20.0004 > no_match_mae 20.0"),
+            (("ambiguous", 1.0, 3.9996), "margin 3.9996 < min_margin 4.0"),
+            (("confident", 5.9996, 4.0004), "thumb_mae 5.9996 <= 6.0 and margin 4.0004 >= 4.0"),
+            (("confident", 6.0, 4.0), "thumb_mae 6.000 <= 6.0 and margin 4.000 >= 4.0"),
+            (("ambiguous", 7.12345, 1.5), "thumb_mae 7.123 > confident_mae 6.0; margin 1.500 < min_margin 4.0"),
+        ):
+            with self.subTest(args=args):
+                self.assertIn(expected, explain(*args))
+
+        # Without raw values (older reports), the rounded ones in the result are used.
+        self.assertIn("thumb_mae 5.000 <= 6.0 and margin 4.500 >= 4.0",
+                      explain("confident", 5.0, 4.5, raw=False))
+        self.assertIn("thumb_mae 7.123 > confident_mae 6.0", explain("ambiguous", 7.12345, None, raw=False))
+
+    def test_report_explanations_use_unrounded_values(self):
+        with mock.patch.object(match_arasaac, "thumb_mae", return_value=6.0004):
+            _, _, results, _ = self.run_match({"near.png": png("triangle", size=170)})
+        near = results["near.png"]
+        self.assertEqual((near["thumb_mae"], near["signals"]["confident_mae_pass"]), (6.0, False))
+        self.assertIn("thumb_mae 6.0004 > confident_mae 6.0", near["explanation"])
+
     def test_duplicate_sha256_hair_warning_and_missing_alt(self):
         self.server.images[5] = self.server.images[4]
         self.server.etag, self.server.updated[5] = '"v2"', "2025-01-01"
@@ -798,7 +837,7 @@ class ReviewTests(TempDirTestCase):
             response = connection.getresponse()
             data = response.read()
         kind = response.getheader("Content-Type")
-        return response.status, kind, json.loads(data) if kind.startswith("application/json") else data
+        return response.status, kind, json.loads(data) if (kind or "").startswith("application/json") else data
 
     def post(self, path, body):
         return self.request(path, body, {"X-Review-Token": self.server.token})
@@ -822,6 +861,15 @@ class ReviewTests(TempDirTestCase):
         self.assertEqual(state["items"][1]["local_arasaac"], {"3": True})
         self.assertTrue(state["items"][0]["explanation"].startswith("Exact:"))
         self.assertEqual(self.request("/", headers={"Host": "evil.example"})[0], 403)
+
+    def test_favicon_is_empty_and_checks_the_host(self):
+        self.assertEqual(self.request("/favicon.ico"), (204, None, b""))
+        self.assertEqual(self.request("/favicon.ico", headers={"Host": "evil.example"})[0], 403)
+
+    def test_ui_labels_the_mae_limit_and_handles_an_empty_filter(self):
+        page = review_arasaac.UI_PATH.read_text(encoding="utf-8")
+        self.assertIn("(<= ${limits.no_match_mae})", page)
+        self.assertIn("'No images match this filter.'", page)
 
     def test_state_rebuilds_explanations_for_older_reports(self):
         report = json.loads(self.report.read_text(encoding="utf-8"))
