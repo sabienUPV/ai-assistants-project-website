@@ -19,7 +19,7 @@ from PIL import Image
 
 from arasaac import db
 from arasaac.fingerprint import fingerprint, hamming, thumb_mae
-from arasaac.index_arasaac import IMAGE_URL, USER_AGENT, Client, Interrupted, stop_on_signals
+from arasaac.index_arasaac import IMAGE_URL, Client, Interrupted, stop_on_signals
 from arasaac.match_arasaac import (
     IMAGE_SUFFIXES,
     LICENSE_NOTICE,
@@ -103,7 +103,7 @@ class References:
             raise ValueError("not in the local index and --offline forbids fetching it.")
 
         url = IMAGE_URL.format(id=pictogram_id)
-        _, _, body = self.client.get(url, {"User-Agent": USER_AGENT})
+        _, _, body = self.client.get(url)
         if not body:
             raise ValueError("empty image response")
         result = fingerprint(body)
@@ -190,7 +190,7 @@ def format_result(result, thresholds):
         f"  dHash:       Hamming {distance['distance']}/64; "
         f"candidate (<= {thresholds.candidate_hamming}) {_passed(distance['candidate_pass'])}, "
         f"confident (<= {thresholds.confident_hamming}) {_passed(distance['confident_pass'])}",
-        f"  Thumb MAE:   {mae['value']:.2f}/255; "
+        f"  Thumb MAE:   {mae['value']:.3f}/255; "
         f"confident (<= {thresholds.confident_mae}) {_passed(mae['confident_pass'])}, "
         f"no_match (<= {thresholds.no_match_mae}) {_passed(mae['no_match_pass'])}",
         f"  Verdict:     {result['verdict']}",

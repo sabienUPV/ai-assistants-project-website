@@ -60,3 +60,16 @@ npm run arasaac:match -- --unit 8.2 \
 - Matching is grayscale: color, skin, and hair variants can be indistinguishable. Review results flagged `has_skin`/`has_hair` and any result from a partial index.
 - The matcher opens the database read-only and never edits `.mdoc` files or deletes images. The mapping contains only exact or confident matches with an English alt. Keep generated reports and custom `--db` files under `python/`, preferably in `python/.cache/`: the ignore rules are in the project-owned `python/.gitignore`, so files written elsewhere are not ignored. Reports outside `python/.cache/` must be named `*arasaac-report*.json` or `*arasaac-mapping*.json`.
 - After review, preview the repair with `npm run pptx:convert -- --unit 8.2 --dry-run --replace-arasaac-file python/.cache/arasaac-mapping.json`.
+- Each result also has `signals` (which checks passed; `null` means not applicable) and a plain-English `explanation` of its status.
+
+## Reviewing matches visually
+
+```bash
+npm run arasaac:review -- --report python/.cache/arasaac-report.json
+```
+
+- Flags: `--report` (required), `--db` (read-only, never created), `--decisions` (default `<report>-decisions.json`), `--mapping-output` (default `<report>-reviewed-mapping.json`), `--local-arasaac-dir` (default `packages/web/public/arasaac`, flat `{id}.png` files written by `web:sync-arasaac`), `--port` (default 8765; 0 picks a free one).
+- Zero-dependency stdlib server bound to `127.0.0.1` only; open the printed URL and stop it with Ctrl+C. `POST` requests require the per-process token embedded in the page, so reload the page after a restart.
+- The browser loads CDN previews for pictograms that are not synced locally; untick `Allow CDN previews` to prevent it.
+- Decisions are saved atomically on every action and reloaded on restart. A decision becomes pending again if its image file changes.
+- `Export mapping JSON` writes only approved entries with an ID and alt text. An image whose mapping key is shared by rejected or differing copies is omitted with a warning. No `.mdoc` file is modified: apply the export manually with `npm run pptx:convert -- --unit 8.2 --dry-run --replace-arasaac-file python/.cache/arasaac-report-reviewed-mapping.json`.

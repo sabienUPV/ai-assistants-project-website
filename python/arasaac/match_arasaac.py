@@ -110,7 +110,65 @@ def display_path(path):
     return (path.relative_to(REPO_DIR) if path.is_relative_to(REPO_DIR) else path).as_posix()
 
 
-def describe(connection, path, status, scored, margin):
+def build_signals(status, thresholds, *, exact_match_count, blank, hamming, thumb_mae, margin,
+                  has_skin, has_hair):
+    """Summarize every check behind a status; None means the check did not apply."""
+    def check(value, passes):
+        return None if value is None else passes(value)
+
+    return {
+        "sha256_match": exact_match_count > 0,
+        "exact_match_count": exact_match_count,
+        "blank": blank,
+        "hamming_pass": check(hamming, lambda value: value <= thresholds.candidate_hamming),
+        "confident_hamming_pass": check(hamming, lambda value: value <= thresholds.confident_hamming),
+        "mae_pass": check(thumb_mae, lambda value: value <= thresholds.no_match_mae),
+        "confident_mae_pass": check(thumb_mae, lambda value: value <= thresholds.confident_mae),
+        "margin_pass": check(margin, lambda value: value >= thresholds.min_margin),
+        "variant_warning": status != "no_match" and bool(has_skin or has_hair),
+    }
+
+
+def explain(result, signals, thresholds):
+    """Explain in plain English why a result got its status."""
+    status, distance, mae, margin = (result.get(key) for key in ("status", "hamming", "thumb_mae", "margin"))
+    count = signals["exact_match_count"]
+    if status == "exact":
+        text = f"Exact: the file has the same SHA-256 as exactly one indexed pictogram (ID {result.get('id')})."
+    elif count > 1:
+        text = (f"Ambiguous: {count} pictogram IDs share the exact same SHA-256 as this file, "
+                "so its bytes cannot pick one.")
+    elif status == "no_match" and signals["blank"]:
+        text = "No match: the input image is blank (no visible content on a white background)."
+    elif status == "no_match" and distance is None:
+        text = ("No match: no indexed pictogram is within candidate_hamming "
+                f"(dHash distance <= {thresholds.candidate_hamming}/64).")
+    elif status == "no_match":
+        text = (f"No match: rejected because the best candidate has thumb_mae {mae:.3f} > "
+                f"no_match_mae {thresholds.no_match_mae}.")
+    elif status == "confident":
+        runner_up = ("there is no other candidate" if margin is None
+                     else f"margin {margin:.3f} >= {thresholds.min_margin} over the runner-up")
+        text = (f"Confident: visual match with Hamming {distance}/64 <= {thresholds.confident_hamming}, "
+                f"thumb_mae {mae:.3f} <= {thresholds.confident_mae} and {runner_up}.")
+    else:
+        reasons = []
+        if signals["confident_hamming_pass"] is False:
+            reasons.append(f"Hamming {distance}/64 > confident_hamming {thresholds.confident_hamming}")
+        if signals["confident_mae_pass"] is False:
+            reasons.append(f"thumb_mae {mae:.3f} > confident_mae {thresholds.confident_mae}")
+        if signals["margin_pass"] is False:
+            reasons.append(f"margin {margin:.3f} < min_margin {thresholds.min_margin}, "
+                           "so the runner-up is too close")
+        text = f"Ambiguous: {'; '.join(reasons) or 'the best candidate is not conclusive'}."
+    if status != "no_match" and not result.get("alt"):
+        text += " The best candidate has no English alt, so a reviewer must provide one."
+    if signals["variant_warning"]:
+        text += " Check the skin/hair color variants: matching is grayscale."
+    return text
+
+
+def describe(connection, path, status, scored, margin, *, query, thresholds):
     result = {
         "image": display_path(path), "status": status, "id": None, "alt": None, "keywords": {},
         "hamming": None, "thumb_mae": None, "margin": None if margin is None else round(margin, 3),
@@ -133,6 +191,15 @@ def describe(connection, path, status, scored, margin):
                 id=str(entry.id), alt=default_alt(top_keywords), keywords=top_keywords,
                 has_skin=entry.has_skin, has_hair=entry.has_hair, schematic=entry.schematic,
             )
+    best_mae, best_distance = scored[0][:2] if scored else (None, None)
+    signals = build_signals(
+        status, thresholds,
+        # Every exact ID is always ranked, even beyond the five reported candidates.
+        exact_match_count=sum(entry.sha256 == query.sha256 for _, _, entry in scored),
+        blank=query.blank, hamming=best_distance, thumb_mae=best_mae, margin=margin,
+        has_skin=result["has_skin"], has_hair=result["has_hair"],
+    )
+    result.update(signals=signals, explanation=explain(result, signals, thresholds))
     return result
 
 
@@ -214,7 +281,8 @@ def build_report(connection, images, thresholds):
         except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as error:
             errors.append({"image": display_path(path), "error": str(error)})
             continue
-        matches.append((path, describe(connection, path, *match(query, entries, thresholds))))
+        matched = match(query, entries, thresholds)
+        matches.append((path, describe(connection, path, *matched, query=query, thresholds=thresholds)))
 
     counts = Counter(result["status"] for _, result in matches)
     report = {

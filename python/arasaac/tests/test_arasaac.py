@@ -1,6 +1,7 @@
 """Offline tests: synthetic Pillow PNGs, mocked urlopen and blocked sockets."""
 
 import contextlib
+import http.client
 import io
 import json
 import re
@@ -17,9 +18,10 @@ from urllib.error import HTTPError, URLError
 
 from PIL import Image, ImageDraw
 
-from arasaac import check_arasaac, db, index_arasaac, match_arasaac
+from arasaac import check_arasaac, db, index_arasaac, match_arasaac, review_arasaac
 from arasaac.fingerprint import dhash_hex, fingerprint, hamming, normalize, thumb_mae
 
+_real_connect = socket.socket.connect
 _network_block = mock.patch.object(socket.socket, "connect", side_effect=AssertionError("network access"))
 
 
@@ -365,6 +367,63 @@ class MatcherTests(TempDirTestCase):
         self.assertEqual(self.db_path.read_bytes(), before)
         self.assertEqual(len(list(self.images.iterdir())), 6)
 
+    def test_signals_and_explanations(self):
+        _, data, results, _ = self.run_match({
+            "exact.png": self.server.images[1],
+            "confident.png": png("triangle", size=170),
+            "tie.png": png("corner", size=240),
+            "far.png": png("steps"),
+            "blank.png": png("none"),
+        })
+        signals = {name: item["signals"] for name, item in results.items()}
+        text = {name: item["explanation"] for name, item in results.items()}
+        self.assertEqual(signals["exact.png"], {
+            "sha256_match": True, "exact_match_count": 1, "blank": False,
+            "hamming_pass": True, "confident_hamming_pass": True,
+            "mae_pass": True, "confident_mae_pass": True,
+            "margin_pass": None, "variant_warning": True,
+        })
+        self.assertIn("same SHA-256 as exactly one indexed pictogram (ID 1)", text["exact.png"])
+        self.assertIn("skin/hair", text["exact.png"])
+        self.assertTrue(signals["confident.png"]["confident_mae_pass"])
+        self.assertFalse(signals["confident.png"]["sha256_match"])
+        self.assertFalse(signals["confident.png"]["variant_warning"])
+        self.assertIn(f"thumb_mae {results['confident.png']['thumb_mae']:.3f} <= 6.0", text["confident.png"])
+        self.assertFalse(signals["tie.png"]["margin_pass"])
+        self.assertIn("margin 0.000 < min_margin 4.0", text["tie.png"])
+        self.assertTrue(signals["blank.png"]["blank"])
+        self.assertIsNone(signals["blank.png"]["hamming_pass"])
+        self.assertIn("blank", text["blank.png"])
+        self.assertIsNone(signals["far.png"]["mae_pass"])
+        self.assertIn("within candidate_hamming", text["far.png"])
+        self.assertNotIn("thumb", json.dumps(data["results"]).replace("thumb_mae", ""))
+
+        _, _, results, _ = self.run_match({}, "--candidate-hamming", "64")
+        far = results["far.png"]
+        self.assertEqual((far["status"], far["signals"]["mae_pass"]), ("no_match", False))
+        self.assertIn(f"thumb_mae {far['thumb_mae']:.3f} > no_match_mae 20.0", far["explanation"])
+
+        _, _, results, _ = self.run_match({}, "--confident-mae", "0", "--confident-hamming", "0")
+        gap = results["confident.png"]
+        self.assertEqual((gap["status"], gap["signals"]["confident_mae_pass"]), ("ambiguous", False))
+        self.assertIn("> confident_mae 0.0", gap["explanation"])
+
+    def test_duplicate_sha256_hair_warning_and_missing_alt(self):
+        self.server.images[5] = self.server.images[4]
+        self.server.etag, self.server.updated[5] = '"v2"', "2025-01-01"
+        self.assertEqual(self.index(self.server), 0)
+        with contextlib.closing(sqlite3.connect(self.db_path)) as connection, connection:
+            connection.execute("UPDATE pictograms SET has_hair = 1 WHERE id = 4")
+            connection.execute("DELETE FROM pictogram_keywords WHERE pictogram_id = 4 AND locale = 'en'")
+        _, _, results, mapping = self.run_match({"twin.png": self.server.images[4]})
+        twin = results["twin.png"]
+        self.assertEqual((twin["status"], twin["signals"]["exact_match_count"]), ("ambiguous", 2))
+        self.assertTrue(twin["signals"]["variant_warning"])
+        self.assertIn("2 pictogram IDs share the exact same SHA-256", twin["explanation"])
+        self.assertIn("no English alt", twin["explanation"])
+        self.assertIn("skin/hair", twin["explanation"])
+        self.assertEqual(mapping, {})
+
     def test_unreadable_image_and_strict_thresholds(self):
         code, data, results, mapping = self.run_match(
             {"broken.png": b"not a png", "resized.png": png("triangle", size=170)},
@@ -431,7 +490,10 @@ class MatcherTests(TempDirTestCase):
             query = fingerprint(png("corner", size=240))
             matched = match_arasaac.match(query, entries, match_arasaac.Thresholds())
             with mock.patch.object(match_arasaac, "keywords_for", wraps=match_arasaac.keywords_for) as spy:
-                result = match_arasaac.describe(connection, self.images / "tie.png", *matched)
+                result = match_arasaac.describe(
+                    connection, self.images / "tie.png", *matched,
+                    query=query, thresholds=match_arasaac.Thresholds(),
+                )
         requested = [call.args[1] for call in spy.call_args_list]
         self.assertEqual(requested, [int(item["id"]) for item in result["candidates"]])
         self.assertEqual(len(requested), len(set(requested)))
@@ -621,6 +683,21 @@ class CheckTests(TempDirTestCase):
             self.assertEqual(raised.exception.code, 2)
         self.assertEqual(self.server.requests, [])
 
+    def test_thumb_mae_is_printed_with_the_json_precision(self):
+        path = self.image("query.png", png("triangle", size=170))
+        # 6.0004 rounds to the limit; 1537/256 is the first real thumbnail value above it.
+        for mae, shown in ((6.0004, "6.000"), (1537 / 256, "6.004")):
+            with mock.patch.object(check_arasaac, "thumb_mae", return_value=mae):
+                _, stdout, report = self.check(path, "--id", "2239")
+            self.assertEqual(report["results"][0]["thumb_mae"]["value"], round(mae, 3))
+            self.assertIn(f"Thumb MAE:   {shown}/255; confident (<= 6.0) FAIL", stdout)
+
+    def test_fetch_relies_on_the_client_default_headers(self):
+        client = mock.Mock()
+        client.get.return_value = (200, {}, png("circle"))
+        check_arasaac.References(None, client, False).get(1)
+        client.get.assert_called_once_with(index_arasaac.IMAGE_URL.format(id=1))
+
     def test_report_contains_license_thresholds_and_caveat(self):
         path = self.image("1.png", self.server.images[1])
         with contextlib.redirect_stderr(io.StringIO()) as stderr:
@@ -653,6 +730,274 @@ class CheckTests(TempDirTestCase):
         self.assertEqual((code, report), (128 + signal.SIGTERM, None))
         self.assertEqual(signal.getsignal(signal.SIGTERM), previous)
         self.assertEqual(self.server.image_requests(), [index_arasaac.IMAGE_URL.format(id=1)])
+
+
+def _loopback_only(sock, address):
+    if address[0] != "127.0.0.1":
+        raise AssertionError("network access")
+    return _real_connect(sock, address)
+
+
+class ReviewTests(TempDirTestCase):
+    def setUp(self):
+        super().setUp()
+        server = FakeArasaac({1: "circle", 2: "bars", 3: "triangle"})
+        self.assertEqual(self.index(server), 0)
+        self.courses = self.root / "courses"
+        self.synced = self.root / "synced"
+        (self.courses / "8-2").mkdir(parents=True)
+        self.synced.mkdir()
+        (self.synced / "3.png").write_bytes(server.images[3])
+        (self.root / "secret.png").write_bytes(b"secret")
+        for patcher in (
+            mock.patch.object(socket.socket, "connect", _loopback_only),
+            # Report paths become repository-relative, as display_path() writes them.
+            mock.patch.object(match_arasaac, "REPO_DIR", self.root),
+            mock.patch.object(match_arasaac, "ASSETS_DIR", self.courses),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+        self.files = {
+            "a.png": server.images[1], "b.png": png("triangle", size=170),
+            "c.png": png("steps"), "d.png": server.images[2],
+        }
+        for name, data in self.files.items():
+            (self.courses / "8-2" / name).write_bytes(data)
+        self.report = self.root / "report.json"
+        self.decisions = self.root / "report-decisions.json"
+        self.mapping = self.root / "report-reviewed-mapping.json"
+        self.assertEqual(match_arasaac.main(
+            [str(self.courses), "--db", str(self.db_path), "--output", str(self.report)]
+        ), 0)
+        self.before = self.db_path.read_bytes()
+        self.start()
+
+    def start(self):
+        app = review_arasaac.ReviewApp(
+            self.report, self.db_path, self.decisions, self.mapping, self.synced
+        )
+        self.server = review_arasaac.create_server(app, 0)
+        thread = threading.Thread(target=self.server.serve_forever, args=(0.05,), daemon=True)
+        thread.start()
+
+        def stop(server=self.server):
+            server.shutdown()
+            server.server_close()
+            thread.join()
+
+        self.addCleanup(stop)
+
+    def request(self, path, body=None, headers=None):
+        connection = http.client.HTTPConnection("127.0.0.1", self.server.server_address[1], timeout=10)
+        with contextlib.closing(connection):
+            connection.request(
+                "GET" if body is None else "POST", path,
+                None if body is None else json.dumps(body), headers or {},
+            )
+            response = connection.getresponse()
+            data = response.read()
+        kind = response.getheader("Content-Type")
+        return response.status, kind, json.loads(data) if kind.startswith("application/json") else data
+
+    def post(self, path, body):
+        return self.request(path, body, {"X-Review-Token": self.server.token})
+
+    def decide(self, index, status, selected_id=None, alt="", note=""):
+        return self.post("/api/decision", {
+            "index": index, "status": status, "selected_id": selected_id, "alt": alt, "note": note,
+        })
+
+    def test_page_and_state(self):
+        self.assertEqual(self.server.server_address[0], "127.0.0.1")
+        status, kind, page = self.request("/")
+        self.assertEqual((status, kind), (200, "text/html; charset=utf-8"))
+        self.assertIn(self.server.token.encode(), page)
+        self.assertNotIn(review_arasaac.TOKEN_PLACEHOLDER.encode(), page)
+        status, _, state = self.request("/api/state")
+        self.assertEqual(status, 200)
+        self.assertEqual([item["image"] for item in state["items"]],
+                         [f"courses/8-2/{name}" for name in sorted(self.files)])
+        self.assertEqual(state["mapping_path"], str(self.mapping))
+        self.assertEqual(state["items"][1]["local_arasaac"], {"3": True})
+        self.assertTrue(state["items"][0]["explanation"].startswith("Exact:"))
+        self.assertEqual(self.request("/", headers={"Host": "evil.example"})[0], 403)
+
+    def test_state_rebuilds_explanations_for_older_reports(self):
+        report = json.loads(self.report.read_text(encoding="utf-8"))
+        expected = [(item.pop("signals"), item.pop("explanation")) for item in report["results"]]
+        self.report.write_text(json.dumps(report), encoding="utf-8")
+        self.start()
+        items = self.request("/api/state")[2]["items"]
+        self.assertEqual([(item["signals"], item["explanation"]) for item in items], expected)
+
+    def test_images_are_served_only_by_index_or_id(self):
+        status, kind, body = self.request("/api/input-image/0")
+        self.assertEqual((status, kind, body), (200, "image/png", self.files["a.png"]))
+        self.assertEqual(self.request("/api/arasaac-local/3")[:2], (200, "image/png"))
+        for path in (
+            "/api/input-image/4", "/api/input-image/-1", "/api/input-image/x",
+            "/api/input-image/../secret.png", "/api/input-image/%2e%2e%2fsecret.png",
+            "/api/arasaac-local/1", "/api/arasaac-local/-3", "/api/arasaac-local/../secret",
+            "/api/arasaac-local/..%2Fsecret", "/secret.png", "/api/compare/9/1",
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(self.request(path)[0], 404)
+
+        # Symlinks must not escape the synced directory or redirect a report image.
+        (self.synced / "5.png").symlink_to(self.root / "secret.png")
+        self.assertEqual(self.request("/api/arasaac-local/5")[0], 404)
+        image = self.courses / "8-2" / "a.png"
+        image.unlink()
+        image.symlink_to(self.root / "secret.png")
+        self.assertEqual(self.request("/api/input-image/0")[0], 404)
+
+    def test_relative_report_paths_cannot_leave_the_repository(self):
+        for value in ("../outside.png", "courses/notes.txt", "", None):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                review_arasaac.resolve_report_image(value)
+        absolute = self.courses / "8-2" / "a.png"
+        self.assertEqual(review_arasaac.resolve_report_image(str(absolute)), absolute)
+
+    def test_compare_matches_the_fingerprint_algorithm(self):
+        local = fingerprint(self.files["c.png"])
+        status, _, data = self.request("/api/compare/2/3")
+        self.assertEqual(status, 200)
+        candidate, comparison = data["candidate"], data["comparison"]
+        self.assertEqual((len(data["local"]["thumb_pixels"]), len(candidate["thumb_pixels"])), (256, 256))
+        self.assertEqual(data["local"]["thumb_pixels"], list(local.thumb))
+        bits = comparison["dhash_diff_bits"]
+        self.assertEqual(len(bits), 64)
+        self.assertEqual(sum(bits), hamming(local.dhash, candidate["dhash"]))
+        self.assertEqual(sum(bits), comparison["hamming"])
+        first = f"{int(local.dhash, 16):064b}"
+        second = f"{int(candidate['dhash'], 16):064b}"
+        self.assertEqual(bits, [a != b for a, b in zip(first, second)])
+        self.assertEqual(candidate["local_arasaac_url"], "/api/arasaac-local/3")
+        self.assertEqual(candidate["cdn_url"], index_arasaac.IMAGE_URL.format(id=3))
+        self.assertEqual((candidate["alt"], candidate["exists_in_db"]), ("en-3", True))
+
+        unknown = self.request("/api/compare/2/999")[2]
+        self.assertEqual((unknown["candidate"]["exists_in_db"], unknown["comparison"]), (False, None))
+        self.assertIsNone(unknown["candidate"]["local_arasaac_url"])
+
+    def test_posts_require_the_token_and_same_origin(self):
+        token = {"X-Review-Token": self.server.token}
+        body = {"index": 0, "status": "rejected", "selected_id": None}
+        for path in ("/api/decision", "/api/export-mapping"):
+            for headers in (
+                {}, {"X-Review-Token": "wrong"}, token | {"Origin": "http://evil.example"},
+                token | {"Sec-Fetch-Site": "cross-site"}, token | {"Host": "evil.example"},
+            ):
+                with self.subTest(path=path, headers=headers):
+                    self.assertEqual(self.request(path, body, headers)[0], 403)
+        self.assertFalse(self.decisions.exists())
+        self.assertFalse(self.mapping.exists())
+        origin = f"http://127.0.0.1:{self.server.server_address[1]}"
+        self.assertEqual(self.request("/api/decision", body, token | {"Origin": origin})[0], 200)
+
+    def test_invalid_decisions_are_not_saved(self):
+        for args in (
+            (9, "approved", "1", "x"), (0, "maybe"), (0, "approved"), (0, "approved", "999", "x"),
+            (0, "approved", "../1", "x"), (0, "approved", 1, "x"), (0, "rejected", None, 5),
+        ):
+            with self.subTest(args=args):
+                self.assertEqual(self.decide(*args)[0], 400)
+        self.assertFalse(self.decisions.exists())
+
+    def test_decisions_persist_and_only_approved_entries_are_exported(self):
+        status, _, data = self.post("/api/export-mapping", {})
+        self.assertEqual((status, data["count"]), (200, 0))
+        self.assertIn("empty", data["note"])
+        self.assertEqual(self.mapping.read_text(encoding="utf-8"), "{}\n")
+
+        self.assertEqual(self.decide(0, "approved", "1", "  A   circle ", "ok")[0], 200)
+        self.assertEqual(self.decide(1, "rejected", "3", "Triangle")[0], 200)
+        # A manually promoted candidate for an image the matcher rejected.
+        self.assertEqual(self.decide(2, "approved", "2", "Bars")[0], 200)
+        self.assertEqual(self.decide(3, "approved", "2", "   ")[0], 200)
+        saved = json.loads(self.decisions.read_text(encoding="utf-8"))["decisions"]
+        promoted = saved["courses/8-2/c.png"]
+        self.assertEqual((promoted["matcher"]["status"], promoted["selected_id"]), ("no_match", "2"))
+        self.assertGreater(promoted["selected_metrics"]["hamming"], 0)
+        self.assertRegex(promoted["updated_at"], r"\+00:00$")
+        self.assertEqual(list(self.root.glob("*.tmp")) + list(self.root.glob(".*.tmp")), [])
+
+        self.start()  # Restart.
+        items = self.request("/api/state")[2]["items"]
+        self.assertEqual([item["decision"]["status"] for item in items],
+                         ["approved", "rejected", "approved", "approved"])
+        self.assertEqual(items[0]["decision"]["note"], "ok")
+        status, _, data = self.post("/api/export-mapping", {})
+        self.assertEqual((status, data["count"], data["path"]), (200, 2, str(self.mapping)))
+        self.assertEqual(json.loads(self.mapping.read_text(encoding="utf-8")), {
+            "8-2/a.png": {"id": "1", "alt": "A circle"}, "8-2/c.png": {"id": "2", "alt": "Bars"},
+        })
+        self.assertEqual(self.db_path.read_bytes(), self.before)
+
+        # A replaced image invalidates its approval.
+        (self.courses / "8-2" / "a.png").write_bytes(self.files["c.png"])
+        data = self.post("/api/export-mapping", {})[2]
+        self.assertEqual(data["count"], 1)
+        self.assertIn("changed after approval", data["warnings"][0])
+
+    def test_failed_save_keeps_the_previous_file(self):
+        self.assertEqual(self.decide(0, "rejected")[0], 200)
+        before = self.decisions.read_bytes()
+        with mock.patch.object(review_arasaac.os, "replace", side_effect=OSError("disk full")):
+            self.assertEqual(self.decide(1, "rejected")[0], 500)
+        self.assertEqual(self.decisions.read_bytes(), before)
+        self.assertEqual(list(self.root.glob(".*.tmp")), [])
+
+    def test_copies_of_one_mapping_key_must_agree(self):
+        extracted = self.root / "extracted"
+        (extracted / "8-2").mkdir(parents=True)
+        (extracted / "8-2" / "a.png").write_bytes(self.files["c.png"])
+        with mock.patch.object(match_arasaac, "EXTRACTED_DIR", extracted):
+            self.assertEqual(match_arasaac.main([
+                str(self.courses / "8-2" / "a.png"), str(extracted), "--db", str(self.db_path),
+                "--output", str(self.report),
+            ]), 0)
+            self.start()
+            self.decide(0, "approved", "1", "Circle")
+            data = self.post("/api/export-mapping", {})[2]
+            self.assertEqual(data["count"], 0)
+            self.assertIn("different content", data["warnings"][0])
+            self.decide(1, "approved", "1", "Circle")
+            self.assertEqual(self.post("/api/export-mapping", {})[2]["count"], 1)
+            self.decide(1, "rejected")
+            self.assertEqual(self.post("/api/export-mapping", {})[2]["count"], 0)
+
+    def test_cli_prints_the_url_and_stops_on_a_signal(self):
+        class Output(io.StringIO):
+            def flush(self):  # The URL is flushed once the signal handlers are installed.
+                signal.raise_signal(signal.SIGTERM)
+
+        previous = signal.getsignal(signal.SIGTERM)
+        with contextlib.redirect_stdout(Output()) as stdout:
+            code = review_arasaac.main(
+                ["--report", str(self.report), "--db", str(self.db_path), "--port", "0"]
+            )
+            self.assertRegex(stdout.getvalue(), r"http://127\.0\.0\.1:\d+/\n")
+        self.assertEqual(code, 0)
+        self.assertEqual(signal.getsignal(signal.SIGTERM), previous)
+
+    def test_cli_defaults_validation_and_missing_index(self):
+        args = review_arasaac.parse_args(["--report", str(self.report)])
+        self.assertEqual((args.decisions, args.mapping_output, args.port), (self.decisions, self.mapping, 8765))
+        self.assertEqual(args.local_arasaac_dir, review_arasaac.DEFAULT_LOCAL_DIR)
+        for extra in (
+            ["--mapping-output", str(self.db_path)],
+            ["--mapping-output", str(self.report), "--db", str(self.db_path)],
+            ["--db", str(self.mapping)],
+            ["--decisions", str(self.root / "unit.mdoc")],
+            ["--port", "70000"],
+        ):
+            with self.subTest(extra=extra), self.assertRaises(SystemExit):
+                review_arasaac.parse_args(["--report", str(self.report), *extra])
+        missing = self.root / "missing.sqlite"
+        self.assertEqual(review_arasaac.main(["--report", str(self.report), "--db", str(missing)]), 1)
+        self.assertFalse(missing.exists())
 
 
 if __name__ == "__main__":

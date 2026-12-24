@@ -1,0 +1,496 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="review-token" content="__REVIEW_TOKEN__">
+<title>ARASAAC match review</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f5f6f8; --panel: #fff; --text: #1c1f26; --muted: #5d6573; --line: #d9dde4;
+    --accent: #2563eb; --ok: #15803d; --bad: #b91c1c; --warn: #a16207;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #12141a; --panel: #1b1e26; --text: #e7e9ee; --muted: #a2a9b8; --line: #313643;
+      --accent: #7aa2ff; --ok: #4ade80; --bad: #f87171; --warn: #facc15;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, sans-serif; }
+  header, footer { padding: 12px 16px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  footer { border-top: 1px solid var(--line); border-bottom: 0; color: var(--muted); font-size: 12px; }
+  h1 { margin: 0; font-size: 18px; }
+  h2 { margin: 0 0 8px; font-size: 16px; overflow-wrap: anywhere; }
+  h3 { margin: 0 0 8px; font-size: 13px; color: var(--muted); }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+  .spacer { flex: 1; }
+  progress { width: 180px; accent-color: var(--accent); }
+  button, input, textarea { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; }
+  button { cursor: pointer; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  button.active { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+  .filters { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .layout { display: grid; grid-template-columns: minmax(220px, 300px) 1fr; gap: 12px; padding: 12px; }
+  aside { max-height: calc(100vh - 160px); overflow-y: auto; position: sticky; top: 12px; align-self: start; }
+  aside button { display: block; width: 100%; text-align: left; margin-bottom: 6px; overflow-wrap: anywhere; }
+  main { min-width: 0; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; margin-bottom: 12px; }
+  .badge { display: inline-block; border: 1px solid currentColor; border-radius: 99px; padding: 0 8px; margin: 2px 4px 2px 0; font-size: 12px; color: var(--muted); }
+  .badge.ok { color: var(--ok); }
+  .badge.bad { color: var(--bad); }
+  .badge.warn { color: var(--warn); }
+  .explanation { border-left: 4px solid var(--accent); padding: 8px 12px; margin: 8px 0; }
+  .compare { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin-bottom: 12px; }
+  .compare section { margin: 0; }
+  .preview { width: 100%; height: 220px; object-fit: contain; background: #fff; border-radius: 6px; }
+  .pair { display: flex; flex-wrap: wrap; gap: 8px; }
+  figure { margin: 0; text-align: center; color: var(--muted); font-size: 12px; }
+  canvas { display: block; image-rendering: pixelated; image-rendering: crisp-edges; border: 1px solid var(--line); }
+  canvas.thumb { width: 112px; height: 112px; }
+  canvas.grid { width: 72px; height: 72px; }
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--line); }
+  tbody tr { cursor: pointer; }
+  tr.selected { outline: 2px solid var(--accent); outline-offset: -2px; }
+  label { display: block; margin: 8px 0; }
+  label input, label textarea { display: block; width: 100%; margin-top: 2px; }
+  header label { display: inline; margin: 0; }
+  header label input { display: inline; width: auto; }
+  [hidden] { display: none !important; }
+  @media (max-width: 760px) {
+    .layout { grid-template-columns: 1fr; }
+    aside { max-height: 220px; position: static; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="row">
+    <h1>ARASAAC match review</h1>
+    <progress id="progress" max="1" value="0" aria-label="Review progress"></progress>
+    <span id="counts" aria-live="polite"></span>
+    <span class="spacer"></span>
+    <label><input type="checkbox" id="cdn" checked> Allow CDN previews</label>
+    <button type="button" id="export">Export mapping JSON</button>
+  </div>
+  <div id="export-status" role="status"></div>
+  <nav class="filters" id="filters" aria-label="Filters"></nav>
+</header>
+
+<div class="layout">
+  <aside id="list" aria-label="Images"></aside>
+  <main>
+    <div id="error" class="badge bad" role="alert" hidden></div>
+    <div id="detail" hidden>
+      <section>
+        <h2 id="title"></h2>
+        <div id="status"></div>
+        <p class="explanation" id="explanation"></p>
+        <div id="signals"></div>
+      </section>
+
+      <div class="compare">
+        <section>
+          <h3>Input image</h3>
+          <img class="preview" id="input-image" alt="Input image (preview unavailable if the browser cannot show this format)">
+        </section>
+        <section>
+          <h3>Normalized 16x16 thumb</h3>
+          <div class="pair">
+            <figure><canvas class="thumb" id="thumb-local" width="16" height="16"></canvas>Local</figure>
+            <figure><canvas class="thumb" id="thumb-candidate" width="16" height="16"></canvas>DB candidate</figure>
+          </div>
+        </section>
+        <section>
+          <h3>8x8 dHash bits</h3>
+          <div class="pair">
+            <figure><canvas class="grid" id="hash-local" width="72" height="72"></canvas>Local</figure>
+            <figure><canvas class="grid" id="hash-candidate" width="72" height="72"></canvas>Candidate</figure>
+            <figure><canvas class="grid" id="hash-diff" width="72" height="72"></canvas>Diff (red = differs)</figure>
+          </div>
+        </section>
+        <section>
+          <h3>ARASAAC pictogram <span class="badge" id="source"></span></h3>
+          <img class="preview" id="pictogram" alt="ARASAAC pictogram">
+        </section>
+      </div>
+
+      <section>
+        <div id="metrics" aria-live="polite"></div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Candidate</th><th>English alt</th><th>Hamming</th><th>Thumb MAE</th><th>Synced</th></tr></thead>
+            <tbody id="candidates"></tbody>
+          </table>
+        </div>
+        <form class="row" id="lookup">
+          <label for="manual-id">Look up ID</label>
+          <input id="manual-id" inputmode="numeric" pattern="[0-9]{1,12}" required>
+          <button type="submit">Compare</button>
+        </form>
+      </section>
+
+      <section>
+        <label>Alt text<input id="alt" autocomplete="off"></label>
+        <label>Note (optional)<textarea id="note" rows="2"></textarea></label>
+        <div class="row">
+          <button type="button" id="approve">Approve (A)</button>
+          <button type="button" id="reject">Reject (R)</button>
+          <button type="button" id="reset">Reset to pending</button>
+          <span class="spacer"></span>
+          <button type="button" id="previous">Previous (K / &uarr;)</button>
+          <button type="button" id="next">Next (J / &darr;)</button>
+        </div>
+      </section>
+    </div>
+    <p id="empty">Loading&hellip;</p>
+  </main>
+</div>
+
+<footer id="license"></footer>
+
+<script>
+'use strict';
+const TOKEN = document.querySelector('meta[name="review-token"]').content;
+const $ = (id) => document.getElementById(id);
+const FILTERS = [
+  ['All', () => true],
+  ['Needs review', (item) => decisionOf(item) === 'pending'],
+  ['Ambiguous', (item) => item.status === 'ambiguous'],
+  ['Confident', (item) => item.status === 'confident'],
+  ['Exact', (item) => item.status === 'exact'],
+  ['No match', (item) => item.status === 'no_match'],
+  ['Skin/hair variants', (item) => Boolean(item.signals?.variant_warning)],
+  ['Approved', (item) => decisionOf(item) === 'approved'],
+  ['Rejected', (item) => decisionOf(item) === 'rejected'],
+];
+const DECISION_CLASS = { approved: 'ok', rejected: 'bad', pending: '' };
+
+let state;
+let filter = FILTERS[0];
+let current = null;
+let selectedId = null;
+let comparison = null; // Loaded comparison of the current image and selected ID.
+let request = 0;
+let saving = false;
+
+// A decision made on an image that changed afterwards needs a new review.
+function decisionOf(item) {
+  return !item.decision || item.decision.stale ? 'pending' : item.decision.status;
+}
+
+function element(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+
+async function api(url, body) {
+  const options = body && {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Review-Token': TOKEN },
+    body: JSON.stringify(body),
+  };
+  const response = await fetch(url, options);
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+  return data;
+}
+
+function showError(error) {
+  $('error').hidden = !error;
+  $('error').textContent = error ? error.message : '';
+}
+
+function renderHeader() {
+  const counts = { approved: 0, rejected: 0, pending: 0 };
+  state.items.forEach((item) => { counts[decisionOf(item)] += 1; });
+  $('counts').textContent = `Approved: ${counts.approved} · Rejected: ${counts.rejected} · Pending: ${counts.pending}`;
+  $('progress').max = state.items.length || 1;
+  $('progress').value = counts.approved + counts.rejected;
+  $('export').textContent = `Export mapping JSON (${state.exportable})`;
+  $('export').title = `Writes ${state.exportable} approved mapping(s) to ${state.mapping_path}`;
+  if (!$('export-status').textContent) $('export-status').textContent = `Export target: ${state.mapping_path}`;
+  $('filters').replaceChildren(...FILTERS.map((entry) => {
+    const button = element('button', `${entry[0]} (${state.items.filter(entry[1]).length})`);
+    button.type = 'button';
+    button.className = entry === filter ? 'active' : '';
+    button.setAttribute('aria-pressed', String(entry === filter));
+    button.addEventListener('click', () => {
+      filter = entry;
+      const visible = state.items.filter(filter[1]);
+      renderHeader();
+      renderList();
+      if (visible.length && !visible.includes(current)) select(visible[0]);
+    });
+    return button;
+  }));
+}
+
+function renderList() {
+  $('list').replaceChildren(...state.items.filter(filter[1]).map((item) => {
+    const button = element('button');
+    button.type = 'button';
+    button.className = item === current ? 'active' : '';
+    const decision = decisionOf(item);
+    button.append(
+      element('div', item.image.split('/').slice(-2).join('/')),
+      element('span', item.status, 'badge'),
+      element('span', decision, `badge ${DECISION_CLASS[decision]}`),
+    );
+    button.addEventListener('click', () => select(item));
+    return button;
+  }));
+  $('list').querySelector('.active')?.scrollIntoView({ block: 'nearest' });
+}
+
+function signalBadge(label, pass) {
+  const known = pass === true || pass === false;
+  const text = `${label}: ${known ? (pass ? 'pass' : 'fail') : 'n/a'}`;
+  return element('span', text, `badge ${known ? (pass ? 'ok' : 'bad') : ''}`);
+}
+
+function renderSummary() {
+  const item = current;
+  const signals = item.signals || {};
+  const limits = state.thresholds;
+  const decision = decisionOf(item);
+  const value = (number) => number ?? 'n/a';
+  $('title').textContent = item.image;
+  $('status').replaceChildren(
+    element('span', `matcher: ${item.status}`, 'badge'),
+    element('span', `decision: ${decision}`, `badge ${DECISION_CLASS[decision]}`),
+  );
+  if (item.decision?.stale) {
+    $('status').append(element('span', 'image changed since the last decision', 'badge warn'));
+  }
+  $('explanation').textContent = item.explanation;
+  $('signals').replaceChildren(
+    signalBadge(`SHA-256 (${signals.exact_match_count ?? 0} exact)`, signals.sha256_match),
+    signalBadge(`dHash ${value(item.hamming)} (candidate <= ${limits.candidate_hamming})`, signals.hamming_pass),
+    signalBadge(`dHash confident <= ${limits.confident_hamming}`, signals.confident_hamming_pass),
+    signalBadge(`Thumb MAE ${value(item.thumb_mae)} (no match > ${limits.no_match_mae})`, signals.mae_pass),
+    signalBadge(`MAE confident <= ${limits.confident_mae}`, signals.confident_mae_pass),
+    signalBadge(`Margin ${value(item.margin)} >= ${limits.min_margin}`, signals.margin_pass),
+  );
+  if (item.has_skin) $('signals').append(element('span', 'has_skin: check color variants', 'badge warn'));
+  if (item.has_hair) $('signals').append(element('span', 'has_hair: check color variants', 'badge warn'));
+}
+
+function renderCandidates() {
+  $('candidates').replaceChildren(...current.candidates.map((candidate) => {
+    const row = element('tr', undefined, candidate.id === selectedId ? 'selected' : '');
+    const cell = element('td');
+    const button = element('button', candidate.id);
+    button.type = 'button';
+    button.setAttribute('aria-pressed', String(candidate.id === selectedId));
+    cell.append(button);
+    row.append(
+      cell,
+      element('td', candidate.alt || '(no English alt)'),
+      element('td', candidate.hamming),
+      element('td', candidate.thumb_mae),
+      element('td', current.local_arasaac[candidate.id] ? 'yes' : 'no'),
+    );
+    row.addEventListener('click', () => choose(candidate.id));
+    return row;
+  }));
+}
+
+function drawThumb(id, pixels) {
+  const context = $(id).getContext('2d');
+  context.clearRect(0, 0, 16, 16);
+  if (!pixels) return;
+  const image = context.createImageData(16, 16);
+  pixels.forEach((value, index) => image.data.set([value, value, value, 255], index * 4));
+  context.putImageData(image, 0, 0);
+}
+
+// Same order as fingerprint.py: row-major, most significant bit first.
+function hashBits(hex) {
+  return [...hex].flatMap((digit) => [...parseInt(digit, 16).toString(2).padStart(4, '0')].map(Number));
+}
+
+function drawGrid(id, colors) {
+  const context = $(id).getContext('2d');
+  context.clearRect(0, 0, 72, 72);
+  colors?.forEach((color, index) => {
+    context.fillStyle = color;
+    context.fillRect((index % 8) * 9, Math.floor(index / 8) * 9, 8, 8);
+  });
+}
+
+function renderPictogram() {
+  const image = $('pictogram');
+  const badge = $('source');
+  const candidate = comparison?.candidate;
+  const url = candidate && (candidate.local_arasaac_url || ($('cdn').checked ? candidate.cdn_url : null));
+  image.hidden = !url;
+  badge.textContent = !candidate ? '' : candidate.local_arasaac_url ? 'Synced locally' : url ? 'ARASAAC CDN' : 'Offline';
+  image.onerror = () => { image.hidden = true; badge.textContent = 'Offline'; };
+  if (url) image.src = url;
+  else image.removeAttribute('src');
+}
+
+function renderComparison() {
+  const local = comparison?.local;
+  const candidate = comparison?.candidate;
+  const result = comparison?.comparison;
+  const shade = (bit) => (bit ? '#222' : '#ddd');
+  drawThumb('thumb-local', local?.thumb_pixels);
+  drawThumb('thumb-candidate', candidate?.thumb_pixels);
+  drawGrid('hash-local', local && hashBits(local.dhash).map(shade));
+  drawGrid('hash-candidate', candidate?.dhash && hashBits(candidate.dhash).map(shade));
+  drawGrid('hash-diff', result && result.dhash_diff_bits.map((differs) => (differs ? '#dc2626' : '#16a34a')));
+  renderPictogram();
+
+  const metrics = $('metrics');
+  if (!comparison) {
+    metrics.textContent = selectedId ? 'Loading comparison…' : 'No candidate selected; look up an ID.';
+  } else if (!candidate.exists_in_db) {
+    metrics.replaceChildren(element('span', `ID ${candidate.id} is not in the local index.`, 'badge bad'));
+  } else {
+    metrics.replaceChildren(
+      element('span', `Selected ID ${candidate.id}`, 'badge'),
+      element('span', `SHA-256 ${result.sha256_match ? 'identical' : 'differs'}`, `badge ${result.sha256_match ? 'ok' : ''}`),
+      element('span', `Hamming ${result.hamming}/64`, 'badge'),
+      element('span', `Thumb MAE ${result.thumb_mae.toFixed(3)}`, 'badge'),
+    );
+    if (candidate.has_skin) metrics.append(element('span', 'has_skin', 'badge warn'));
+    if (candidate.has_hair) metrics.append(element('span', 'has_hair', 'badge warn'));
+    if (candidate.schematic) metrics.append(element('span', 'schematic', 'badge'));
+  }
+  updateButtons();
+}
+
+function updateButtons() {
+  $('approve').disabled = saving || !comparison?.candidate.exists_in_db || !$('alt').value.trim();
+  $('reject').disabled = saving;
+  $('reset').disabled = saving;
+}
+
+async function choose(id) {
+  const item = current;
+  const token = ++request;
+  selectedId = id;
+  comparison = null;
+  const saved = item.decision?.selected_id === id ? item.decision.alt : null;
+  $('alt').value = saved ?? item.candidates.find((candidate) => candidate.id === id)?.alt ?? '';
+  showError();
+  renderCandidates();
+  renderComparison();
+  if (!id) return;
+  try {
+    const data = await api(`/api/compare/${item.index}/${id}`);
+    if (token !== request) return; // The reviewer has already moved on.
+    comparison = data;
+    if (!$('alt').value) $('alt').value = data.candidate.alt || '';
+    renderComparison();
+  } catch (error) {
+    if (token === request) showError(error);
+  }
+}
+
+function select(item) {
+  current = item;
+  $('detail').hidden = false;
+  $('empty').hidden = true;
+  $('input-image').src = `/api/input-image/${item.index}`;
+  $('note').value = item.decision?.note || '';
+  $('manual-id').value = '';
+  renderSummary();
+  renderList();
+  choose(item.decision?.selected_id || item.id || item.candidates[0]?.id || null);
+}
+
+async function decide(status) {
+  if (!current || saving || (status === 'approved' && $('approve').disabled)) return;
+  const item = current;
+  saving = true;
+  updateButtons();
+  try {
+    const data = await api('/api/decision', {
+      index: item.index, status, selected_id: selectedId, alt: $('alt').value, note: $('note').value,
+    });
+    item.decision = data.decision;
+    state.exportable = data.exportable;
+    showError();
+    $('export-status').textContent = '';
+    renderHeader();
+    renderSummary();
+    renderList();
+  } catch (error) {
+    showError(error);
+  } finally {
+    saving = false;
+    updateButtons();
+  }
+}
+
+function step(direction) {
+  if (!current) return;
+  // Relative to the report order, so it works after the current item leaves the filter.
+  const visible = state.items.filter(filter[1]);
+  const target = direction > 0
+    ? visible.find((item) => item.index > current.index)
+    : visible.findLast((item) => item.index < current.index);
+  if (target) select(target);
+}
+
+$('approve').addEventListener('click', () => decide('approved'));
+$('reject').addEventListener('click', () => decide('rejected'));
+$('reset').addEventListener('click', () => decide('pending'));
+$('next').addEventListener('click', () => step(1));
+$('previous').addEventListener('click', () => step(-1));
+$('alt').addEventListener('input', updateButtons);
+$('lookup').addEventListener('submit', (event) => {
+  event.preventDefault();
+  $('manual-id').blur();
+  choose(String(Number($('manual-id').value)));
+});
+$('cdn').checked = localStorage.getItem('arasaac-review-cdn') !== 'off';
+$('cdn').addEventListener('change', () => {
+  localStorage.setItem('arasaac-review-cdn', $('cdn').checked ? 'on' : 'off');
+  renderPictogram();
+});
+$('export').addEventListener('click', async () => {
+  try {
+    const data = await api('/api/export-mapping', {});
+    $('export-status').textContent = [`Wrote ${data.count} mapping(s) to ${data.path}.`, data.note, ...data.warnings]
+      .filter(Boolean).join(' ');
+  } catch (error) {
+    $('export-status').textContent = `Export failed: ${error.message}`;
+  }
+});
+document.addEventListener('keydown', (event) => {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.repeat) return;
+  if (event.target.matches?.('input:not([type="checkbox"]), textarea')) return;
+  const actions = {
+    a: () => decide('approved'), r: () => decide('rejected'),
+    j: () => step(1), arrowdown: () => step(1), k: () => step(-1), arrowup: () => step(-1),
+  };
+  const action = actions[event.key.toLowerCase()];
+  if (action) {
+    event.preventDefault();
+    action();
+  }
+});
+
+api('/api/state').then((data) => {
+  state = data;
+  $('license').textContent = data.license;
+  renderHeader();
+  renderList();
+  if (data.items.length) select(data.items[0]);
+  else $('empty').textContent = 'The report contains no images.';
+}).catch((error) => {
+  $('empty').textContent = '';
+  showError(error);
+});
+</script>
+</body>
+</html>
