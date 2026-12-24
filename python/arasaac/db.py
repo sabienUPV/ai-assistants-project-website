@@ -4,7 +4,7 @@ import os
 import sqlite3
 from pathlib import Path
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 LICENSE = "CC BY-NC-SA"
 PYTHON_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_DB = PYTHON_DIR / ".cache" / "arasaac-index.sqlite"
@@ -42,6 +42,12 @@ CREATE TABLE IF NOT EXISTS pictograms (
     schematic INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS pictograms_sha256 ON pictograms (sha256);
+-- Pictograms whose image returned HTTP 404, retried only when lastUpdated changes.
+CREATE TABLE IF NOT EXISTS missing_pictograms (
+    id INTEGER PRIMARY KEY,
+    last_updated TEXT NOT NULL,
+    checked_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS pictogram_keywords (
     pictogram_id INTEGER NOT NULL,
     locale TEXT NOT NULL,

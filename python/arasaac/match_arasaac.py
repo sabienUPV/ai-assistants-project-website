@@ -16,7 +16,7 @@ from pathlib import Path
 from PIL import Image
 
 from arasaac import db
-from arasaac.fingerprint import fingerprint, hamming, thumb_mae
+from arasaac.fingerprint import fingerprint, thumb_mae
 
 REPO_DIR = db.PYTHON_DIR.parent
 EXTRACTED_DIR = db.PYTHON_DIR / "input" / "extracted_images"
@@ -42,7 +42,7 @@ class Thresholds:
 class Entry:
     id: int
     sha256: str
-    dhash: str
+    dhash_int: int
     thumb: bytes
     has_skin: bool
     has_hair: bool
@@ -53,7 +53,10 @@ def load_entries(connection):
     rows = connection.execute(
         "SELECT id, sha256, dhash, thumb, has_skin, has_hair, schematic FROM pictograms ORDER BY id"
     )
-    return [Entry(*row[:4], *map(bool, row[4:])) for row in rows]
+    return [
+        Entry(pictogram_id, sha256, int(dhash, 16), thumb, *map(bool, flags))
+        for pictogram_id, sha256, dhash, thumb, *flags in rows
+    ]
 
 
 def match(query, entries, thresholds):
@@ -63,8 +66,9 @@ def match(query, entries, thresholds):
         return "no_match", [], None
 
     scored = []
+    query_dhash = int(query.dhash, 16)
     for entry in entries:
-        distance = hamming(query.dhash, entry.dhash)
+        distance = (query_dhash ^ entry.dhash_int).bit_count()
         if entry.id in exact_ids or distance <= thresholds.candidate_hamming:
             scored.append((thumb_mae(query.thumb, entry.thumb), distance, entry))
     scored.sort(key=lambda item: (item[2].id not in exact_ids, item[0], item[1], item[2].id))
@@ -112,18 +116,21 @@ def describe(connection, path, status, scored, margin):
         "hamming": None, "thumb_mae": None, "margin": None if margin is None else round(margin, 3),
         "has_skin": None, "has_hair": None, "schematic": None, "candidates": [],
     }
-    for mae, distance, entry in scored[:5]:
+    top_keywords = None
+    for rank, (mae, distance, entry) in enumerate(scored[:5]):
+        keywords = keywords_for(connection, entry.id)
+        if rank == 0:
+            top_keywords = keywords
         result["candidates"].append({
-            "id": str(entry.id), "alt": default_alt(keywords_for(connection, entry.id)),
+            "id": str(entry.id), "alt": default_alt(keywords),
             "hamming": distance, "thumb_mae": round(mae, 3),
         })
     if scored:
         mae, distance, entry = scored[0]
         result.update(hamming=distance, thumb_mae=round(mae, 3))
         if status != "no_match":
-            keywords = keywords_for(connection, entry.id)
             result.update(
-                id=str(entry.id), alt=default_alt(keywords), keywords=keywords,
+                id=str(entry.id), alt=default_alt(top_keywords), keywords=top_keywords,
                 has_skin=entry.has_skin, has_hair=entry.has_hair, schematic=entry.schematic,
             )
     return result
@@ -188,7 +195,12 @@ def build_report(connection, images, thresholds):
     if not entries:
         raise ValueError("The index contains no pictograms. Run `npm run arasaac:index` first.")
     catalog = connection.execute("SELECT count(DISTINCT id) FROM catalog").fetchone()[0]
-    if len(entries) < catalog:
+    # IDs cached as missing (HTTP 404) cannot be indexed, so they do not make the index partial.
+    unindexed = connection.execute(
+        "SELECT count(DISTINCT id) FROM catalog WHERE id NOT IN (SELECT id FROM pictograms) "
+        "AND id NOT IN (SELECT id FROM missing_pictograms)"
+    ).fetchone()[0]
+    if unindexed:
         print(
             f"Warning: partial index ({len(entries)}/{catalog} pictograms); "
             "look-alikes may be missing, so review every match.",
@@ -274,6 +286,12 @@ def main(argv=None):
             mapping = build_mapping(matches)
             write_json(db.resolve_path(args.mapping_output), mapping)
             print(f"Wrote {len(mapping)} mapping(s); review them before any repair.", file=sys.stderr)
+            if not mapping:
+                print(
+                    "Note: the mapping is empty and --replace-arasaac-file will reject it "
+                    "(`No ARASAAC mappings were provided.`).",
+                    file=sys.stderr,
+                )
     except (OSError, ValueError, sqlite3.Error) as error:
         print(f"Matching failed: {error}", file=sys.stderr)
         return 1

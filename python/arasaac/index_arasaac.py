@@ -161,6 +161,7 @@ def synchronize_pictograms(connection):
     """Drop pictograms removed from every catalog and refresh their flags."""
     with connection:
         connection.execute("DELETE FROM pictograms WHERE id NOT IN (SELECT id FROM catalog)")
+        connection.execute("DELETE FROM missing_pictograms WHERE id NOT IN (SELECT id FROM catalog)")
         connection.execute("""
             UPDATE pictograms SET (has_skin, has_hair, schematic) = (
                 SELECT max(has_skin), max(has_hair), max(schematic)
@@ -173,12 +174,15 @@ def pending_pictograms(connection, langs, force):
     placeholders = ",".join("?" * len(langs))
     query = f"""
         SELECT c.id, max(c.last_updated), max(c.has_skin), max(c.has_hair), max(c.schematic),
-               p.last_updated
-        FROM catalog c LEFT JOIN pictograms p ON p.id = c.id
+               p.last_updated, m.last_updated
+        FROM catalog c
+        LEFT JOIN pictograms p ON p.id = c.id
+        LEFT JOIN missing_pictograms m ON m.id = c.id
         WHERE c.id IN (SELECT id FROM catalog WHERE locale IN ({placeholders}))
         GROUP BY c.id ORDER BY c.id
     """
-    return [row[:5] for row in connection.execute(query, langs) if force or row[1] != row[5]]
+    # Column 1 is the current lastUpdated; 5 and 6 are the indexed and missing (404) ones.
+    return [row[:5] for row in connection.execute(query, langs) if force or row[1] not in row[5:]]
 
 
 def fetch_fingerprint(client, pictogram_id):
@@ -188,10 +192,36 @@ def fetch_fingerprint(client, pictogram_id):
     return fingerprint(body)
 
 
+def format_duration(seconds):
+    """Format a duration as `34s`, `12m 34s` or `1h 02m`."""
+    minutes, seconds = divmod(round(seconds), 60)
+    hours, minutes = divmod(minutes, 60)
+    if hours:
+        return f"{hours}h {minutes:02d}m"
+    return f"{minutes}m {seconds:02d}s" if minutes else f"{seconds}s"
+
+
 def index_images(connection, client, pending, concurrency, batch_size):
     """Fingerprint pending pictograms; only this (main) thread writes to the database."""
     queue = iter(pending)
     indexed = missing = failed = consecutive = uncommitted = 0
+    started = time.monotonic()
+
+    def record_write():
+        nonlocal uncommitted
+        uncommitted += 1
+        if uncommitted < batch_size:
+            return
+        connection.commit()
+        uncommitted = 0
+        processed = indexed + missing + failed
+        rate = processed / max(time.monotonic() - started, 1e-6)
+        print(
+            f"Indexed {indexed}/{len(pending)} (missing {missing}, failed {failed}); "
+            f"{rate:.1f} img/s, ETA {format_duration((len(pending) - processed) / rate)}",
+            file=sys.stderr,
+        )
+
     with ThreadPoolExecutor(max_workers=concurrency) as executor:
         running = {}
         try:
@@ -209,12 +239,18 @@ def index_images(connection, client, pending, concurrency, batch_size):
                     except Interrupted:
                         continue
                     except Exception as error:  # One bad pictogram must not abort the whole run.
+                        print(f"Skipping pictogram {pictogram_id}: {error}", file=sys.stderr)
                         if isinstance(error, HTTPError) and error.code == 404:
                             missing += 1
+                            connection.execute(
+                                "INSERT OR REPLACE INTO missing_pictograms VALUES (?, ?, ?)",
+                                (pictogram_id, last_updated,
+                                 datetime.now(timezone.utc).isoformat(timespec="seconds")),
+                            )
+                            record_write()
                         else:
                             failed += 1
                             consecutive += 1
-                        print(f"Skipping pictogram {pictogram_id}: {error}", file=sys.stderr)
                         if consecutive >= MAX_CONSECUTIVE_FAILURES and not client.stop.is_set():
                             print("Too many consecutive failures; stopping.", file=sys.stderr)
                             client.stop.set()
@@ -225,12 +261,9 @@ def index_images(connection, client, pending, concurrency, batch_size):
                         (pictogram_id, last_updated, result.sha256, result.dhash, result.thumb,
                          has_skin, has_hair, schematic),
                     )
+                    connection.execute("DELETE FROM missing_pictograms WHERE id = ?", (pictogram_id,))
                     indexed += 1
-                    uncommitted += 1
-                    if uncommitted >= batch_size:
-                        connection.commit()
-                        uncommitted = 0
-                        print(f"Indexed {indexed}/{len(pending)}...", file=sys.stderr)
+                    record_write()
         finally:
             connection.commit()
             if running:

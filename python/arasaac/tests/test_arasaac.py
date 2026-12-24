@@ -171,7 +171,7 @@ class IndexerTests(TempDirTestCase):
             [("es-1", "many", 0, "first"), ("es-1-synonym", None, 1, None)],
         )
         self.assertEqual(self.query("SELECT locale, etag, license, schema_version FROM meta ORDER BY locale"),
-                         [("en", '"v1"', "CC BY-NC-SA", 1), ("es", '"v1"', "CC BY-NC-SA", 1)])
+                         [("en", '"v1"', "CC BY-NC-SA", 2), ("es", '"v1"', "CC BY-NC-SA", 2)])
         self.assertEqual(list(self.root.rglob("*.png")), [])
         self.assertTrue(all("non-commercial" in r.get_header("User-agent") for r in server.requests))
 
@@ -218,6 +218,65 @@ class IndexerTests(TempDirTestCase):
         self.assertEqual(server.image_requests().count(first), 3)
         self.assertEqual(server.image_requests().count(second), 1)
         self.assertEqual(self.query("SELECT id FROM pictograms ORDER BY id"), [(1,)])
+        self.assertEqual(self.query("SELECT id, last_updated FROM missing_pictograms"), [(2, "2024-01-01")])
+        self.assertTrue(self.query("SELECT checked_at FROM missing_pictograms")[0][0])
+
+    def test_missing_images_are_cached_until_changed_forced_or_removed(self):
+        server = FakeArasaac({1: "circle", 2: "bars"})
+        url = index_arasaac.IMAGE_URL.format(id=2)
+        cached = "SELECT id, last_updated FROM missing_pictograms"
+
+        def not_found():
+            server.failures[url] = [HTTPError(url, 404, "Not Found", Message(), None)]
+
+        def run(*extra):
+            server.requests.clear()
+            self.assertEqual(self.index(server, *extra), 0)
+            return server.image_requests()
+
+        not_found()
+        run()
+        self.assertEqual(run(), [])
+        self.assertEqual(self.query(cached), [(2, "2024-01-01")])
+
+        server.etag, server.updated[2] = '"v2"', "2025-01-01"
+        not_found()
+        self.assertEqual(run(), [url])
+        self.assertEqual(self.query(cached), [(2, "2025-01-01")])
+        self.assertEqual(run(), [])
+
+        not_found()
+        self.assertIn(url, run("--force"))
+        self.assertEqual(self.query(cached), [(2, "2025-01-01")])
+
+        self.assertIn(url, run("--force"))  # Succeeds this time.
+        self.assertEqual(self.query(cached), [])
+        self.assertEqual(self.query("SELECT id FROM pictograms ORDER BY id"), [(1,), (2,)])
+
+        not_found()
+        run("--force")
+        self.assertEqual(self.query(cached), [(2, "2025-01-01")])
+        server.etag = '"v3"'
+        del server.updated[2]
+        self.assertEqual(run(), [])
+        self.assertEqual(self.query(cached), [])
+
+    def test_batch_progress_reports_counts_rate_and_eta(self):
+        server = FakeArasaac({1: "circle", 2: "bars"})
+        url = index_arasaac.IMAGE_URL.format(id=1)
+        server.failures[url] = [HTTPError(url, 404, "Not Found", Message(), None)]
+        with contextlib.redirect_stderr(io.StringIO()) as stderr:
+            self.assertEqual(self.index(server, "--batch-size", "1", "--concurrency", "1"), 0)
+        progress = [line for line in stderr.getvalue().splitlines() if "img/s" in line]
+        self.assertEqual(len(progress), 2)
+        self.assertRegex(progress[0], r"^Indexed 0/2 \(missing 1, failed 0\); \d+\.\d img/s, ETA \d")
+        self.assertRegex(progress[1], r"^Indexed 1/2 \(missing 1, failed 0\); \d+\.\d img/s, ETA 0s$")
+
+    def test_format_duration(self):
+        self.assertEqual(
+            [index_arasaac.format_duration(value) for value in (34, 754, 3720)],
+            ["34s", "12m 34s", "1h 02m"],
+        )
 
     def test_signal_stops_cleanly_and_keeps_progress(self):
         server = FakeArasaac({1: "circle", 2: "bars", 3: "corner"})
@@ -330,6 +389,53 @@ class MatcherTests(TempDirTestCase):
         self.assertEqual(code, 0)
         self.assertEqual(len(json.loads(stdout.getvalue())["results"]), 2)
         self.assertEqual(json.loads(output.read_text()), {"8-2/slide.png": {"id": "1", "alt": "en-1"}})
+
+    def test_cached_missing_ids_do_not_trigger_partial_index_warning(self):
+        def stderr_of_match():
+            with contextlib.redirect_stderr(io.StringIO()) as stderr:
+                self.run_match({"other.png": png("steps")})
+            return stderr.getvalue()
+
+        self.assertNotIn("partial index", stderr_of_match())
+
+        self.server.etag, self.server.updated[6] = '"v2"', "2024-01-01"
+        url = index_arasaac.IMAGE_URL.format(id=6)
+        self.server.failures[url] = [HTTPError(url, 404, "Not Found", Message(), None)]
+        self.assertEqual(self.index(self.server, "--limit", "0"), 0)
+        self.assertIn("partial index (5/6 pictograms)", stderr_of_match())
+
+        self.assertEqual(self.index(self.server), 0)
+        output = stderr_of_match()
+        self.assertNotIn("partial index", output)
+        self.assertIn("No ARASAAC mappings were provided.", output)
+        self.assertEqual((self.root / "mapping.json").read_text(encoding="utf-8"), "{}\n")
+
+    def test_integer_dhash_matching_equals_hex_hamming(self):
+        hashes = dict(self.query("SELECT id, dhash FROM pictograms"))
+        thresholds = match_arasaac.Thresholds()
+        with contextlib.closing(db.open_read_only(self.db_path)) as connection:
+            entries = match_arasaac.load_entries(connection)
+        for data in (png("circle"), png("triangle", size=170), png("corner", size=240), png("steps")):
+            query = fingerprint(data)
+            expected = {
+                entry.id: hamming(query.dhash, hashes[entry.id]) for entry in entries
+                if entry.sha256 == query.sha256
+                or hamming(query.dhash, hashes[entry.id]) <= thresholds.candidate_hamming
+            }
+            _, scored, _ = match_arasaac.match(query, entries, thresholds)
+            self.assertEqual({entry.id: distance for _, distance, entry in scored}, expected)
+
+    def test_describe_fetches_keywords_once_per_candidate(self):
+        with contextlib.closing(db.open_read_only(self.db_path)) as connection:
+            entries = match_arasaac.load_entries(connection)
+            query = fingerprint(png("corner", size=240))
+            matched = match_arasaac.match(query, entries, match_arasaac.Thresholds())
+            with mock.patch.object(match_arasaac, "keywords_for", wraps=match_arasaac.keywords_for) as spy:
+                result = match_arasaac.describe(connection, self.images / "tie.png", *matched)
+        requested = [call.args[1] for call in spy.call_args_list]
+        self.assertEqual(requested, [int(item["id"]) for item in result["candidates"]])
+        self.assertEqual(len(requested), len(set(requested)))
+        self.assertEqual((result["alt"], sorted(result["keywords"])), ("en-4", ["en", "es"]))
 
     def test_missing_index_is_not_created(self):
         missing = self.root / "missing.sqlite"

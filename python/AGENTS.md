@@ -26,6 +26,7 @@ Standalone, deterministic tool in `python/arasaac/` (perceptual hashes + SQLite;
 - Smoke test first: `npm run arasaac:index -- --limit 20`. `--limit` caps image downloads; catalog metadata is always stored in full.
 - Options: `--db PATH` (default `python/.cache/arasaac-index.sqlite`), `--langs en,es` (default: `de,en,es,fr,hr,it,pt`), `--concurrency N` (default 4, max 8), `--delay SECONDS` (default 0.1 between request starts), `--batch-size N`, `--force`.
 - Incremental updates: run the same command again. Catalogs are requested conditionally (`304 Not Modified`), and only images that are new, unfinished, or have a different `lastUpdated` are fetched. IDs removed from all stored catalogs are dropped. `--force` re-fetches everything.
+- Pictograms whose image returns HTTP `404` are cached in `missing_pictograms` and only retried when their `lastUpdated` changes or `--force` is passed.
 - Ctrl+C or `SIGTERM` saves completed work (exit code 130 or 143); re-run to resume (a `--force` run starts over).
 - Only the metadata API and the static `{id}_300.png` CDN files are requested; images are processed in memory. Keep the rate limits polite.
 - Changing normalization or hashing in `fingerprint.py` requires bumping `SCHEMA_VERSION` in `db.py` and rebuilding the index.
