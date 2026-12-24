@@ -394,8 +394,8 @@ function renderPictogram() {
     setPreview('Synced locally', 'Loading preview…');
     loadPreview(candidate.local_arasaac_url, token,
       () => setPreview('Local unavailable', 'Local preview unavailable.'), 'Synced locally');
-  } else if (!$('cdn').checked) {
-    setPreview('Offline', 'CDN previews are disabled.');
+  } else if (!candidate.cdn_url || !$('cdn').checked) {
+    setPreview('Offline', state?.offline ? 'Offline mode: CDN previews are disabled.' : 'CDN previews are disabled.');
   } else {
     const url = candidate.cdn_url;
     const unavailable = () => setPreview('CDN unavailable', 'Could not load from ARASAAC CDN.');
@@ -552,8 +552,8 @@ $('theme').addEventListener('change', () => {
     // Storage is unavailable: the choice lasts until the page is reloaded.
   }
 });
-$('cdn').checked = localStorage.getItem('arasaac-review-cdn') !== 'off';
 $('cdn').addEventListener('change', () => {
+  if (state?.offline) return; // Keep the preference saved by online sessions.
   localStorage.setItem('arasaac-review-cdn', $('cdn').checked ? 'on' : 'off');
   if ($('cdn').checked) failedCdnUrls.clear(); // Retry after connectivity recovers.
   renderPictogram();
@@ -583,6 +583,13 @@ document.addEventListener('keydown', (event) => {
 
 api('/api/state').then((data) => {
   state = data;
+  if (data.offline) {
+    $('cdn').checked = false;
+    $('cdn').disabled = true;
+    $('cdn').parentElement.title = 'Disabled by --offline';
+  } else {
+    $('cdn').checked = localStorage.getItem('arasaac-review-cdn') !== 'off';
+  }
   $('license').textContent = data.license;
   renderHeader();
   renderList();

@@ -189,7 +189,7 @@ def main(argv=None):
 
     review_argv = [
         "--report", str(report), "--db", str(db_path), "--local-arasaac-dir", str(synced),
-        "--port", str(args.port),
+        "--port", str(args.port), "--offline",
     ]
     if args.no_serve:
         print(
@@ -204,7 +204,7 @@ def main(argv=None):
         reset += ["--dir", str(directory)]
     print(
         f"ARASAAC review demo: the data in {directory} is synthetic, not real ARASAAC pictograms.\n"
-        "Untick `Allow CDN previews` in the page to stay fully offline.\n"
+        "The demo runs in offline mode and makes no external requests.\n"
         f"Reset it with `{_command_line(reset)}`; stop the server with Ctrl+C.",
         flush=True,
     )

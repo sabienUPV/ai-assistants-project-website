@@ -40,10 +40,15 @@ CONTENT_TYPES = {
     ".webp": "image/webp", ".bmp": "image/bmp", ".tif": "image/tiff", ".tiff": "image/tiff",
 }
 IMAGE_ERRORS = (OSError, ValueError, SyntaxError, Image.DecompressionBombError)
-CONTENT_SECURITY_POLICY = (
-    "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; "
-    "img-src 'self' https://static.arasaac.org; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
-)
+
+
+def content_security_policy(offline):
+    """Return the page's CSP; offline sessions may only load images from this server."""
+    image_sources = "'self'" if offline else "'self' https://static.arasaac.org"
+    return (
+        "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; "
+        f"img-src {image_sources}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    )
 
 
 class RequestError(Exception):
@@ -107,7 +112,8 @@ def load_decisions(path):
 class ReviewApp:
     """Review logic, independent of HTTP. Requests refer to report images only by index."""
 
-    def __init__(self, report_path, db_path, decisions_path, mapping_path, local_dir):
+    def __init__(self, report_path, db_path, decisions_path, mapping_path, local_dir, offline=False):
+        self.offline = bool(offline)
         self.report = load_report(report_path)
         self.db_path = db_path
         self.decisions_path = decisions_path
@@ -207,6 +213,7 @@ class ReviewApp:
                 "decisions_path": str(self.decisions_path),
                 "mapping_path": str(self.mapping_path),
                 "exportable": len(self.plan_export()[0]),
+                "offline": self.offline,
             }
 
     def _candidate(self, pictogram_id):
@@ -262,7 +269,7 @@ class ReviewApp:
                 "local_arasaac_url": (
                     f"/api/arasaac-local/{pictogram_id}" if self.local_file(pictogram_id) else None
                 ),
-                "cdn_url": IMAGE_URL.format(id=pictogram_id),
+                "cdn_url": None if self.offline else IMAGE_URL.format(id=pictogram_id),
             },
             "comparison": comparison,
         }
@@ -369,7 +376,8 @@ class ReviewHandler(BaseHTTPRequestHandler):
         for name, value in (
             *entity,
             ("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"),
-            ("Referrer-Policy", "no-referrer"), ("Content-Security-Policy", CONTENT_SECURITY_POLICY),
+            ("Referrer-Policy", "no-referrer"),
+            ("Content-Security-Policy", content_security_policy(self.server.app.offline)),
         ):
             self.send_header(name, value)
         self.end_headers()
@@ -468,6 +476,7 @@ def parse_args(argv):
     parser.add_argument("--mapping-output", metavar="JSON", help="Default: <report>-reviewed-mapping.json.")
     parser.add_argument("--local-arasaac-dir", metavar="PATH", help="Default: packages/web/public/arasaac.")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"Default: {DEFAULT_PORT}; 0 picks one.")
+    parser.add_argument("--offline", action="store_true", help="Disable ARASAAC CDN previews for this session.")
     args = parser.parse_args(argv)
 
     if not 0 <= args.port <= 65535:
@@ -492,7 +501,10 @@ def parse_args(argv):
 def main(argv=None):
     args = parse_args(argv)
     try:
-        app = ReviewApp(args.report, args.db, args.decisions, args.mapping_output, args.local_arasaac_dir)
+        app = ReviewApp(
+            args.report, args.db, args.decisions, args.mapping_output, args.local_arasaac_dir,
+            offline=args.offline,
+        )
         server = create_server(app, args.port)
     except (OSError, ValueError, TypeError, sqlite3.Error) as error:
         print(f"Review failed: {error}", file=sys.stderr)

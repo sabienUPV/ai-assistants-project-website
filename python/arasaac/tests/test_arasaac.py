@@ -812,9 +812,9 @@ class ReviewTests(TempDirTestCase):
         self.before = self.db_path.read_bytes()
         self.start()
 
-    def start(self):
+    def start(self, offline=False):
         app = review_arasaac.ReviewApp(
-            self.report, self.db_path, self.decisions, self.mapping, self.synced
+            self.report, self.db_path, self.decisions, self.mapping, self.synced, offline=offline
         )
         self.server = review_arasaac.create_server(app, 0)
         thread = threading.Thread(target=self.server.serve_forever, args=(0.05,), daemon=True)
@@ -890,6 +890,40 @@ class ReviewTests(TempDirTestCase):
             "'Loading CDN…'", "'CDN unavailable'", 'class="preview-frame"',
             '<img class="preview" id="pictogram" alt="ARASAAC pictogram" hidden>',
         ):
+            with self.subTest(text=text):
+                self.assertIn(text, page)
+
+    def test_offline_mode_removes_cdn_urls_and_blocks_the_cdn(self):
+        def policy(path):
+            connection = http.client.HTTPConnection("127.0.0.1", self.server.server_address[1], timeout=10)
+            with contextlib.closing(connection):
+                connection.request("GET", path)
+                response = connection.getresponse()
+                response.read()
+            return response.getheader("Content-Security-Policy")
+
+        for offline in (False, True):
+            self.start(offline=offline)
+            state = self.request("/api/state")[2]
+            candidate = self.request("/api/compare/2/3")[2]["candidate"]
+            self.assertIs(state["offline"], offline)
+            self.assertEqual(candidate["cdn_url"], None if offline else index_arasaac.IMAGE_URL.format(id=3))
+            for path in ("/", "/api/state"):
+                with self.subTest(offline=offline, path=path):
+                    header = policy(path)
+                    if offline:
+                        self.assertIn("img-src 'self';", header)
+                        self.assertNotIn("static.arasaac.org", header)
+                    else:
+                        self.assertIn("img-src 'self' https://static.arasaac.org;", header)
+
+        args = review_arasaac.parse_args(["--report", str(self.report), "--offline"])
+        self.assertTrue(args.offline)
+        self.assertFalse(review_arasaac.parse_args(["--report", str(self.report)]).offline)
+
+    def test_ui_handles_offline_mode(self):
+        page = review_arasaac.UI_PATH.read_text(encoding="utf-8")
+        for text in ("data.offline", "state?.offline", "!candidate.cdn_url"):
             with self.subTest(text=text):
                 self.assertIn(text, page)
 
@@ -1085,6 +1119,8 @@ class DemoReviewTests(TempDirTestCase):
         code, stdout = self.run_demo("--no-serve")
         self.assertEqual(code, 0)
         self.assertIn("npm run arasaac:review -- --report", stdout)
+        command = next(line for line in stdout.splitlines() if "npm run arasaac:review --" in line)
+        self.assertIn("--offline", command.split())
         for name in (".arasaac-demo", "index.sqlite", "report.json"):
             self.assertTrue((self.demo / name).is_file(), name)
         self.assertEqual(sorted(path.name for path in (self.demo / "images").iterdir()),
@@ -1151,7 +1187,7 @@ class DemoReviewTests(TempDirTestCase):
         self.assertIn("synthetic", stdout)
         review.assert_called_once_with([
             "--report", str(self.report), "--db", str(self.demo / "index.sqlite"),
-            "--local-arasaac-dir", str(self.demo / "synced"), "--port", "0",
+            "--local-arasaac-dir", str(self.demo / "synced"), "--port", "0", "--offline",
         ])
 
 
